@@ -1,0 +1,17 @@
+[phases.setup]
+nixPkgs = ["nodejs_22", "openssl"]
+
+[phases.install]
+cmds = [
+  "NODE_ENV=development npm install -g pnpm@12.21.0",
+  "pnpm --version",
+  "NODE_ENV=development pnpm install --frozen-lockfile"
+]
+
+[phases.build]
+cmds = [
+  "if [ \"$APP_TARGET\" = \"web\" ]; then pnpm build:web; elif [ \"$APP_TARGET\" = \"api\" ]; then pnpm build:api; else pnpm build; fi"
+]
+
+[start]
+cmd = "if [ \"$APP_TARGET\" = \"web\" ]; then pnpm start:web; else pnpm db:migrate && pnpm start:api; fi"

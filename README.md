@@ -26,18 +26,17 @@ pnpm install
 
 ### Environment
 
-Copy `.env.example` to `.env` and fill in:
+Backend API and Frontend Web use dedicated environment files:
 
 ```bash
-cp .env.example .env
+cp apps/api/.env.example apps/api/.env
+cp apps/web/.env.example apps/web/.env
 ```
 
 Required variables:
 
-- `DATABASE_URL`
-- `GEMINI_API_KEY` (or another provider key)
-- `NEXT_PUBLIC_API_URL`
-- `API_INTERNAL_URL`
+- **Backend (`apps/api/.env`):** `DATABASE_URL`, `APP_ENCRYPTION_KEY`, and at least one AI key (e.g. `GEMINI_API_KEY` or `OPENROUTER_API_KEY` — or configure via Admin BYOK).
+- **Frontend (`apps/web/.env`):** `NEXT_PUBLIC_API_URL`, `API_INTERNAL_URL` (e.g. `http://localhost:4000`).
 
 ### Database
 

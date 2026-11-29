@@ -7,6 +7,7 @@ import {
   AlertTriangle,
   Bot,
   Clock,
+  Cpu,
   FileText,
   GraduationCap,
   Layers,
@@ -25,6 +26,7 @@ const INSTRUCTOR_NAV_ITEMS = [
   { href: '/instructor/submissions', label: 'Submissions', icon: FileText, exact: false },
   { href: '/instructor/exercises', label: 'My Exercises', icon: Layers, exact: false },
   { href: '/instructor/students', label: 'My Students', icon: Users, exact: false },
+  { href: '/instructor/ai-models', label: 'AI Models', icon: Cpu, exact: false },
   { href: '/instructor/telegram', label: 'Telegram Groups', icon: Bot, exact: false }
 ] as const;
 

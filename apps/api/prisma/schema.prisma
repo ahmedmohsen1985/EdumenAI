@@ -22,6 +22,8 @@ model User {
   bio                        String?              @db.Text
   creditBalance              Int                  @default(0)
   sponsorStudentCredits      Boolean              @default(false)
+  preferredEvalModel         String?
+  preferredVisionModel       String?
   emailVerified              Boolean              @default(true)
   twoFactorEnabled           Boolean              @default(true)
   twoFactorMethod            TwoFactorMethod      @default(EMAIL_OTP)
@@ -357,31 +359,57 @@ enum CreditTransactionType {
 }
 
 model PlatformBillingConfig {
-  id                  String   @id @default(cuid())
-  key                 String   @unique @default("default")
-  tokensPerCredit     Int      @default(1000)
-  welcomeBonusCredits Int      @default(50)
-  lowCreditThreshold  Int      @default(10)
-  enforceCredits      Boolean  @default(false)
-  createdAt           DateTime @default(now())
-  updatedAt           DateTime @updatedAt
+  id                           String   @id @default(cuid())
+  key                          String   @unique @default("default")
+  tokensPerCredit              Int      @default(1000)
+  welcomeBonusCredits          Int      @default(50)
+  lowCreditThreshold           Int      @default(10)
+  enforceCredits               Boolean  @default(false)
+  creditUsdValue               Float    @default(0.002)
+  markupPercent                Float    @default(30)
+  instructorModelMode          String   @default("OPEN_CATALOG")
+  instructorMaxPricePerMillion Float?
+  createdAt                    DateTime @default(now())
+  updatedAt                    DateTime @updatedAt
+}
+
+model ModelPricingOverride {
+  id                    String   @id @default(cuid())
+  provider              String
+  model                 String
+  displayName           String?
+  inputPricePerMillion  Float
+  outputPricePerMillion Float
+  allowedForInstructors Boolean  @default(true)
+  isBlocked             Boolean  @default(false)
+  notes                 String?
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  @@unique([provider, model])
+  @@index([allowedForInstructors, isBlocked])
 }
 
 model CreditTransaction {
-  id           String                @id @default(cuid())
-  userId       String
-  user         User                  @relation("UserCreditTransactions", fields: [userId], references: [id], onDelete: Cascade)
-  actorUserId  String?
-  actor        User?                 @relation("ActorCreditTransactions", fields: [actorUserId], references: [id], onDelete: SetNull)
-  submissionId String?
-  submission   Submission?           @relation(fields: [submissionId], references: [id], onDelete: SetNull)
-  type         CreditTransactionType
-  amount       Int
-  balanceAfter Int
-  tokensUsed   Int?
-  operation    String?
-  note         String?
-  createdAt    DateTime              @default(now())
+  id               String                @id @default(cuid())
+  userId           String
+  user             User                  @relation("UserCreditTransactions", fields: [userId], references: [id], onDelete: Cascade)
+  actorUserId      String?
+  actor            User?                 @relation("ActorCreditTransactions", fields: [actorUserId], references: [id], onDelete: SetNull)
+  submissionId     String?
+  submission       Submission?           @relation(fields: [submissionId], references: [id], onDelete: SetNull)
+  type             CreditTransactionType
+  amount           Int
+  balanceAfter     Int
+  tokensUsed       Int?
+  provider         String?
+  model            String?
+  promptTokens     Int?
+  completionTokens Int?
+  estimatedCostUsd Float?
+  operation        String?
+  note             String?
+  createdAt        DateTime              @default(now())
 
   @@index([userId, createdAt])
   @@index([type, createdAt])
@@ -407,6 +435,8 @@ model EvaluationReport {
   promptTokens         Int?
   completionTokens     Int?
   totalTokens          Int?
+  estimatedCostUsd     Float?
+  creditsCharged       Int?
   latencyMs            Int?
   aiDetectionStatus    AiDetectionStatus?
   aiDetectionScore     Int?

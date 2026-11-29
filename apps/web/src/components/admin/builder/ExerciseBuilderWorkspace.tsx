@@ -75,7 +75,8 @@ type BuilderTab = 'canvas' | 'prompts' | 'preview';
 
 function createBlockInstance(
   definition: BlockDefinition,
-  existingBlocks: readonly TemplateBlock[]
+  existingBlocks: readonly TemplateBlock[],
+  promptEntries: readonly PromptEntry[] = []
 ): TemplateBlock {
   const uniqueSuffix = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
   const id = `${definition.type}_${uniqueSuffix}`;
@@ -91,8 +92,12 @@ function createBlockInstance(
   let bindings = definition.defaultBindings ? { ...definition.defaultBindings } : undefined;
 
   if (definition.type === 'examiner_evaluation') {
+    const evalPromptKeys = promptEntries
+      .filter((e) => e.taskType === 'evaluation')
+      .map((e) => e.key);
     bindings = {
       ...(bindings ?? {}),
+      promptKeys: evalPromptKeys,
       inputFieldMap: inferInputFieldMapFromCanvas(existingBlocks)
     };
   } else if (definition.type === 'action_button') {
@@ -398,7 +403,7 @@ export function ExerciseBuilderWorkspace({
   };
 
   const handleAddBlock = (definition: BlockDefinition, insertIndex?: number): void => {
-    const newBlock = createBlockInstance(definition, templateSchema.blocks);
+    const newBlock = createBlockInstance(definition, templateSchema.blocks, promptEntries);
     const nextBlocks = [...templateSchema.blocks].sort((a, b) => a.order - b.order);
     if (insertIndex !== undefined && insertIndex >= 0 && insertIndex <= nextBlocks.length) {
       nextBlocks.splice(insertIndex, 0, newBlock);
@@ -961,6 +966,7 @@ export function ExerciseBuilderWorkspace({
             <div className="lg:col-span-5">
               <BuilderCanvas
                 blocks={templateSchema.blocks}
+                promptEntries={promptEntries}
                 selectedBlockId={selectedBlockId}
                 dropIndicator={dropIndicator}
                 isPaletteDragging={isPaletteDragging}

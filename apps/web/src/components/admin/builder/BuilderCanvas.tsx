@@ -5,7 +5,7 @@ import { useDroppable } from '@dnd-kit/core';
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { getBlock } from '@edumenai/blocks';
-import type { TemplateBlock } from '@edumenai/shared';
+import type { PromptEntry, TemplateBlock } from '@edumenai/shared';
 import {
   ArrowDown,
   ArrowUp,
@@ -24,6 +24,7 @@ export interface DropIndicator {
 
 interface BuilderCanvasProps {
   blocks: TemplateBlock[];
+  promptEntries?: PromptEntry[];
   selectedBlockId: string | null;
   dropIndicator?: DropIndicator | null;
   isPaletteDragging?: boolean;
@@ -59,6 +60,7 @@ function InsertionLine({
 
 function SortableBlockItem({
   block,
+  promptEntries,
   index,
   total,
   isSelected,
@@ -70,6 +72,7 @@ function SortableBlockItem({
   onDelete
 }: {
   block: TemplateBlock;
+  promptEntries?: PromptEntry[];
   index: number;
   total: number;
   isSelected: boolean;
@@ -177,20 +180,48 @@ function SortableBlockItem({
               {(boundPromptKey || boundPromptKeys.length > 0) && (
                 <div className="flex flex-wrap items-center gap-1 pt-0.5">
                   <Sparkles className="h-3 w-3 text-zinc-600" />
-                  {boundPromptKey && (
-                    <span className="rounded-md border border-zinc-300/70 bg-zinc-100/90 px-2 py-0.5 font-mono text-[10px] font-semibold text-zinc-800">
-                      {boundPromptKey}
-                    </span>
-                  )}
-                  {boundPromptKeys.map((pk) => (
-                    <span
-                      key={pk}
-                      className="rounded-md border border-zinc-300/70 bg-zinc-100/90 px-2 py-0.5 font-mono text-[10px] font-semibold text-zinc-800"
-                    >
-                      {pk}
-                    </span>
-                  ))}
+                  {boundPromptKey && (() => {
+                    const isMissing =
+                      promptEntries !== undefined &&
+                      !promptEntries.some((entry) => entry.key === boundPromptKey);
+                    return (
+                      <span
+                        className={`rounded-md border px-2 py-0.5 font-mono text-[10px] font-semibold ${
+                          isMissing
+                            ? 'border-amber-300/85 bg-amber-50/90 text-amber-800'
+                            : 'border-zinc-300/70 bg-zinc-100/90 text-zinc-800'
+                        }`}
+                      >
+                        {boundPromptKey}
+                        {isMissing ? ' (missing)' : ''}
+                      </span>
+                    );
+                  })()}
+                  {boundPromptKeys.map((pk) => {
+                    const isMissing =
+                      promptEntries !== undefined &&
+                      !promptEntries.some((entry) => entry.key === pk);
+                    return (
+                      <span
+                        key={pk}
+                        className={`rounded-md border px-2 py-0.5 font-mono text-[10px] font-semibold ${
+                          isMissing
+                            ? 'border-amber-300/85 bg-amber-50/90 text-amber-800'
+                            : 'border-zinc-300/70 bg-zinc-100/90 text-zinc-800'
+                        }`}
+                      >
+                        {pk}
+                        {isMissing ? ' (missing)' : ''}
+                      </span>
+                    );
+                  })}
                 </div>
+              )}
+
+              {block.type === 'examiner_evaluation' && boundPromptKeys.length === 0 && (
+                <p className="pt-0.5 text-[11px] font-medium text-zinc-400">
+                  No prompts linked yet — configure in Prompt Manager
+                </p>
               )}
             </div>
           </div>
@@ -249,6 +280,7 @@ function SortableBlockItem({
 
 export function BuilderCanvas({
   blocks,
+  promptEntries,
   selectedBlockId,
   dropIndicator = null,
   isPaletteDragging = false,
@@ -314,6 +346,7 @@ export function BuilderCanvas({
               <SortableBlockItem
                 key={block.id}
                 block={block}
+                promptEntries={promptEntries}
                 index={idx}
                 total={sortedBlocks.length}
                 isSelected={block.id === selectedBlockId}

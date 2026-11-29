@@ -42,11 +42,18 @@ export const IntegrityLogSchema = z.object({
 });
 export type IntegrityLog = z.infer<typeof IntegrityLogSchema>;
 
+export const InstructorModelModeSchema = z.enum(['OPEN_CATALOG', 'CURATED_ONLY']);
+export type InstructorModelMode = z.infer<typeof InstructorModelModeSchema>;
+
 export const UpdateBillingConfigSchema = z.object({
   tokensPerCredit: z.number().int().min(100).max(100000).optional(),
   welcomeBonusCredits: z.number().int().min(0).max(10000).optional(),
   lowCreditThreshold: z.number().int().min(0).max(1000).optional(),
-  enforceCredits: z.boolean().optional()
+  enforceCredits: z.boolean().optional(),
+  creditUsdValue: z.number().min(0.0001).max(1).optional(),
+  markupPercent: z.number().min(0).max(500).optional(),
+  instructorModelMode: InstructorModelModeSchema.optional(),
+  instructorMaxPricePerMillion: z.number().min(0.01).max(1000).nullable().optional()
 });
 export type UpdateBillingConfig = z.infer<typeof UpdateBillingConfigSchema>;
 
@@ -62,6 +69,10 @@ export interface PlatformBillingConfigView {
   welcomeBonusCredits: number;
   lowCreditThreshold: number;
   enforceCredits: boolean;
+  creditUsdValue: number;
+  markupPercent: number;
+  instructorModelMode: InstructorModelMode;
+  instructorMaxPricePerMillion: number | null;
   updatedAt: string | null;
 }
 
@@ -74,6 +85,11 @@ export interface CreditTransactionView {
   amount: number;
   balanceAfter: number;
   tokensUsed: number | null;
+  provider: string | null;
+  model: string | null;
+  promptTokens: number | null;
+  completionTokens: number | null;
+  estimatedCostUsd: number | null;
   operation: string | null;
   note: string | null;
   createdAt: string;
@@ -88,8 +104,17 @@ export interface MyCreditsPayload {
   transactions: CreditTransactionView[];
 }
 
+export interface TokenMetricsAvailableModel {
+  key: string;
+  provider: string;
+  model: string;
+  evaluations: number;
+}
+
 export interface TokenMetricsResponse {
   periodDays: number;
+  modelFilter: string | null;
+  availableModels: TokenMetricsAvailableModel[];
   summary: {
     totalEvaluations: number;
     totalPromptTokens: number;
@@ -97,6 +122,13 @@ export interface TokenMetricsResponse {
     totalTokens: number;
     avgLatencyMs: number;
     totalCreditsDeducted: number;
+    totalEstimatedCostUsd: number;
+    totalBilledValueUsd: number;
+    estimatedNetProfitUsd: number;
+    estimatedMarginPercent: number;
+    creditUsdValue: number;
+    markupPercent: number;
+    vatReferencePercent: number;
   };
   byProviderModel: Array<{
     provider: string;
@@ -106,17 +138,29 @@ export interface TokenMetricsResponse {
     promptTokens: number;
     completionTokens: number;
     avgLatencyMs: number;
+    estimatedCostUsd: number;
+    creditsDeducted: number;
+    billedValueUsd: number;
+    netProfitUsd: number;
+    inputPricePerMillion: number | null;
+    outputPricePerMillion: number | null;
   }>;
   byExercise: Array<{
     exerciseCode: string;
     exerciseTitle: string;
     evaluations: number;
     totalTokens: number;
+    estimatedCostUsd: number;
   }>;
   daily: Array<{
     date: string;
     evaluations: number;
+    promptTokens: number;
+    completionTokens: number;
     totalTokens: number;
     creditsDeducted: number;
+    estimatedCostUsd: number;
+    billedValueUsd: number;
+    netProfitUsd: number;
   }>;
 }

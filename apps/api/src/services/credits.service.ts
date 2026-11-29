@@ -9,12 +9,17 @@ import {
 import { appCache } from '../lib/cache.js';
 import { prisma, TX_OPTIONS } from '../lib/prisma.js';
 import { HttpError } from './exercise.service.js';
+import { resolveModelPricing } from './openrouter-catalog.service.js';
 
 const DEFAULT_BILLING_CONFIG: PlatformBillingConfigView = {
   tokensPerCredit: 1000,
   welcomeBonusCredits: 50,
   lowCreditThreshold: 10,
   enforceCredits: false,
+  creditUsdValue: 0.002,
+  markupPercent: 30,
+  instructorModelMode: 'OPEN_CATALOG',
+  instructorMaxPricePerMillion: null,
   updatedAt: null
 };
 
@@ -27,6 +32,11 @@ function toBillingConfigView(row: PlatformBillingConfig | null): PlatformBilling
     welcomeBonusCredits: row.welcomeBonusCredits,
     lowCreditThreshold: row.lowCreditThreshold,
     enforceCredits: row.enforceCredits,
+    creditUsdValue: row.creditUsdValue,
+    markupPercent: row.markupPercent,
+    instructorModelMode:
+      row.instructorModelMode === 'CURATED_ONLY' ? 'CURATED_ONLY' : 'OPEN_CATALOG',
+    instructorMaxPricePerMillion: row.instructorMaxPricePerMillion ?? null,
     updatedAt: row.updatedAt.toISOString()
   };
 }
@@ -40,6 +50,11 @@ function toTransactionView(row: {
   amount: number;
   balanceAfter: number;
   tokensUsed: number | null;
+  provider: string | null;
+  model: string | null;
+  promptTokens: number | null;
+  completionTokens: number | null;
+  estimatedCostUsd: number | null;
   operation: string | null;
   note: string | null;
   createdAt: Date;
@@ -53,6 +68,11 @@ function toTransactionView(row: {
     amount: row.amount,
     balanceAfter: row.balanceAfter,
     tokensUsed: row.tokensUsed,
+    provider: row.provider ?? null,
+    model: row.model ?? null,
+    promptTokens: row.promptTokens ?? null,
+    completionTokens: row.completionTokens ?? null,
+    estimatedCostUsd: row.estimatedCostUsd ?? null,
     operation: row.operation,
     note: row.note,
     createdAt: row.createdAt.toISOString()
@@ -80,7 +100,13 @@ export async function updateBillingConfig(
       tokensPerCredit: input.tokensPerCredit ?? DEFAULT_BILLING_CONFIG.tokensPerCredit,
       welcomeBonusCredits: input.welcomeBonusCredits ?? DEFAULT_BILLING_CONFIG.welcomeBonusCredits,
       lowCreditThreshold: input.lowCreditThreshold ?? DEFAULT_BILLING_CONFIG.lowCreditThreshold,
-      enforceCredits: input.enforceCredits ?? DEFAULT_BILLING_CONFIG.enforceCredits
+      enforceCredits: input.enforceCredits ?? DEFAULT_BILLING_CONFIG.enforceCredits,
+      creditUsdValue: input.creditUsdValue ?? DEFAULT_BILLING_CONFIG.creditUsdValue,
+      markupPercent: input.markupPercent ?? DEFAULT_BILLING_CONFIG.markupPercent,
+      instructorModelMode:
+        input.instructorModelMode ?? DEFAULT_BILLING_CONFIG.instructorModelMode,
+      instructorMaxPricePerMillion:
+        input.instructorMaxPricePerMillion ?? DEFAULT_BILLING_CONFIG.instructorMaxPricePerMillion
     },
     update: {
       ...(input.tokensPerCredit !== undefined ? { tokensPerCredit: input.tokensPerCredit } : {}),
@@ -90,11 +116,21 @@ export async function updateBillingConfig(
       ...(input.lowCreditThreshold !== undefined
         ? { lowCreditThreshold: input.lowCreditThreshold }
         : {}),
-      ...(input.enforceCredits !== undefined ? { enforceCredits: input.enforceCredits } : {})
+      ...(input.enforceCredits !== undefined ? { enforceCredits: input.enforceCredits } : {}),
+      ...(input.creditUsdValue !== undefined ? { creditUsdValue: input.creditUsdValue } : {}),
+      ...(input.markupPercent !== undefined ? { markupPercent: input.markupPercent } : {}),
+      ...(input.instructorModelMode !== undefined
+        ? { instructorModelMode: input.instructorModelMode }
+        : {}),
+      ...(input.instructorMaxPricePerMillion !== undefined
+        ? { instructorMaxPricePerMillion: input.instructorMaxPricePerMillion }
+        : {})
     }
   });
 
   appCache.delPrefix('billing:');
+  appCache.delPrefix('openrouter:');
+  appCache.delPrefix('metrics:');
   return toBillingConfigView(row);
 }
 
@@ -149,10 +185,87 @@ export async function checkCreditEligibility(
   }
 }
 
+export async function calculateAiCreditCost(params: {
+  provider?: string | null;
+  model?: string | null;
+  promptTokens?: number | null;
+  completionTokens?: number | null;
+  totalTokens?: number | null;
+  config: PlatformBillingConfigView;
+}): Promise<{
+  credits: number;
+  estimatedCostUsd: number | null;
+  pricingSource: 'override' | 'openrouter' | 'unpriced';
+}> {
+  const safeTotalTokens = Math.max(0, params.totalTokens ?? 0);
+  const rawPrompt =
+    typeof params.promptTokens === 'number' && Number.isFinite(params.promptTokens)
+      ? Math.max(0, params.promptTokens)
+      : null;
+  const rawCompletion =
+    typeof params.completionTokens === 'number' && Number.isFinite(params.completionTokens)
+      ? Math.max(0, params.completionTokens)
+      : null;
+
+  let inTokens = 0;
+  let outTokens = 0;
+  if (rawPrompt !== null || rawCompletion !== null) {
+    if ((rawPrompt ?? 0) === 0 && (rawCompletion ?? 0) === 0 && safeTotalTokens > 0) {
+      inTokens = safeTotalTokens * 0.7;
+      outTokens = safeTotalTokens * 0.3;
+    } else {
+      inTokens = rawPrompt ?? Math.max(0, safeTotalTokens - (rawCompletion ?? 0));
+      outTokens = rawCompletion ?? Math.max(0, safeTotalTokens - (rawPrompt ?? 0));
+    }
+  } else if (safeTotalTokens > 0) {
+    inTokens = safeTotalTokens * 0.7;
+    outTokens = safeTotalTokens * 0.3;
+  }
+
+  const provider = params.provider?.trim();
+  const model = params.model?.trim();
+  if (provider && model) {
+    const pricing = await resolveModelPricing(provider, model);
+    if (pricing.inputPricePerMillion !== null && pricing.outputPricePerMillion !== null) {
+      const costUsd =
+        (inTokens / 1_000_000) * pricing.inputPricePerMillion +
+        (outTokens / 1_000_000) * pricing.outputPricePerMillion;
+      const safeCreditUsd =
+        params.config.creditUsdValue > 0
+          ? params.config.creditUsdValue
+          : DEFAULT_BILLING_CONFIG.creditUsdValue;
+      const markupMultiplier = 1 + Math.max(0, params.config.markupPercent) / 100;
+      const billedUsd = costUsd * markupMultiplier;
+      const credits = Math.max(1, Math.ceil(billedUsd / safeCreditUsd));
+
+      return {
+        credits,
+        estimatedCostUsd: Number(costUsd.toFixed(8)),
+        pricingSource: pricing.source
+      };
+    }
+  }
+
+  const fallbackTokens = safeTotalTokens > 0 ? safeTotalTokens : inTokens + outTokens;
+  const credits = Math.max(
+    1,
+    Math.ceil(fallbackTokens / Math.max(1, params.config.tokensPerCredit))
+  );
+  return {
+    credits,
+    estimatedCostUsd: null,
+    pricingSource: 'unpriced'
+  };
+}
+
 export async function deductCreditsForAiUsage(params: {
   studentUser: User;
   instructorId?: string | null;
   submissionId?: string | null;
+  provider?: string | null;
+  model?: string | null;
+  promptTokens?: number | null;
+  completionTokens?: number | null;
   tokensUsed?: number | null;
   operation: 'ocr' | 'evaluation';
 }): Promise<{
@@ -160,14 +273,22 @@ export async function deductCreditsForAiUsage(params: {
   balanceAfter: number;
   isLowCredit: boolean;
   billedUserId: string;
+  estimatedCostUsd: number | null;
 }> {
   const [config, billableUser] = await Promise.all([
     getBillingConfig(),
     resolveBillableUser(params.studentUser, params.instructorId)
   ]);
 
-  const safeTokens = Math.max(0, params.tokensUsed ?? 0);
-  const cost = Math.max(1, Math.ceil(safeTokens / config.tokensPerCredit));
+  const costResult = await calculateAiCreditCost({
+    provider: params.provider,
+    model: params.model,
+    promptTokens: params.promptTokens,
+    completionTokens: params.completionTokens,
+    totalTokens: params.tokensUsed,
+    config
+  });
+  const cost = costResult.credits;
 
   const result = await prisma.$transaction(async (tx) => {
     const freshUser = await tx.user.findUniqueOrThrow({
@@ -191,6 +312,11 @@ export async function deductCreditsForAiUsage(params: {
         amount: -cost,
         balanceAfter: nextBalance,
         tokensUsed: params.tokensUsed ?? null,
+        provider: params.provider?.trim() || null,
+        model: params.model?.trim() || null,
+        promptTokens: params.promptTokens ?? null,
+        completionTokens: params.completionTokens ?? null,
+        estimatedCostUsd: costResult.estimatedCostUsd,
         operation: params.operation,
         note: params.operation === 'ocr' ? 'AI Handwriting OCR' : 'AI Assessment Evaluation'
       }
@@ -222,7 +348,8 @@ export async function deductCreditsForAiUsage(params: {
       creditsDeducted: cost,
       balanceAfter: nextBalance,
       isLowCredit: nextBalance <= config.lowCreditThreshold,
-      billedUserId: billableUser.id
+      billedUserId: billableUser.id,
+      estimatedCostUsd: costResult.estimatedCostUsd
     };
   }, TX_OPTIONS);
 

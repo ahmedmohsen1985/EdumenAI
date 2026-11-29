@@ -4,6 +4,7 @@ import {
   isLegacyEx4MarkingSchema,
   MARKING_JSON_SCHEMA,
   TRANSCRIPTION_JSON_SCHEMA,
+  type AiProviderId,
   type MarkingMarksLimits,
   type MarkingReport,
   type PromptEntry,
@@ -289,7 +290,8 @@ async function runStructuredHandwritingOcr(
   fileBuffer: Buffer,
   mimeType: string,
   systemPrompt: string,
-  jsonSchema: Record<string, unknown>
+  jsonSchema: Record<string, unknown>,
+  routeOverride?: { provider: AiProviderId; model: string } | null
 ): Promise<{
   transcription: string;
   transcriptionMeta?: TranscriptionMeta;
@@ -310,7 +312,8 @@ async function runStructuredHandwritingOcr(
     jsonSchema,
     schemaName: 'submit_transcription',
     temperature: 0.0,
-    maxOutputTokens: null
+    maxOutputTokens: null,
+    routeOverride
   });
 
   let aggregatedUsage = firstCall.usage;
@@ -353,7 +356,8 @@ async function runStructuredHandwritingOcr(
       file,
       jsonSchema: null,
       temperature: 0.0,
-      maxOutputTokens: null
+      maxOutputTokens: null,
+      routeOverride
     });
 
     aggregatedUsage = mergeUsageMetrics(aggregatedUsage, nextCall.usage);
@@ -394,11 +398,13 @@ async function runStructuredHandwritingOcr(
 export async function runDynamicOcr({
   fileBuffer,
   mimeType,
-  promptEntry
+  promptEntry,
+  routeOverride = null
 }: {
   fileBuffer: Buffer;
   mimeType: string;
   promptEntry: PromptEntry;
+  routeOverride?: { provider: AiProviderId; model: string } | null;
 }): Promise<{
   text: string;
   transcriptionMeta: TranscriptionMeta | null;
@@ -423,7 +429,8 @@ export async function runDynamicOcr({
       fileBuffer,
       mimeType,
       promptEntry.content,
-      outputSchema ?? (TRANSCRIPTION_JSON_SCHEMA as unknown as Record<string, unknown>)
+      outputSchema ?? (TRANSCRIPTION_JSON_SCHEMA as unknown as Record<string, unknown>),
+      routeOverride
     );
     return {
       text: res.transcription,
@@ -444,7 +451,8 @@ export async function runDynamicOcr({
     jsonSchema: outputSchema,
     schemaName: promptEntry.key,
     temperature: 0.0,
-    maxOutputTokens: 4096
+    maxOutputTokens: 4096,
+    routeOverride
   });
 
   const text = outputSchema
@@ -599,7 +607,8 @@ export function isCorrectedVersionTruncated(studentText: string, correctedHtml: 
 
 async function recoverCompleteCorrectedVersion(
   studentText: string,
-  errors: Array<{ original?: string; correction?: string }> = []
+  errors: Array<{ original?: string; correction?: string }> = [],
+  routeOverride?: { provider: AiProviderId; model: string } | null
 ): Promise<{ text: string; usage: AiUsageMetrics }> {
   const errorsSummary =
     Array.isArray(errors) && errors.length
@@ -622,7 +631,8 @@ Rules:
     userPrompt: recoveryUserPrompt,
     jsonSchema: null,
     temperature: 0.0,
-    maxOutputTokens: 4096
+    maxOutputTokens: 4096,
+    routeOverride
   });
 
   const cleaned = String(result.text || '')
@@ -644,6 +654,7 @@ export interface EvaluateAssessmentParams {
   markingSchema?: Record<string, unknown>;
   marksLimits?: Partial<MarkingMarksLimits>;
   files?: AiFilePayload[];
+  routeOverride?: { provider: AiProviderId; model: string } | null;
 }
 
 export interface EvaluateAssessmentResult {
@@ -660,7 +671,8 @@ export async function evaluateAssessment({
   systemPrompts,
   markingSchema,
   marksLimits,
-  files
+  files,
+  routeOverride = null
 }: EvaluateAssessmentParams): Promise<EvaluateAssessmentResult> {
   const hasFiles = Boolean(files && files.length > 0);
   if ((!taskPrompt?.trim() && !hasFiles) || !studentText) {
@@ -724,7 +736,8 @@ Return strictly valid JSON with keys: marks, justification, errors, content_feed
     jsonSchema: resolvedSchema,
     schemaName: 'submit_marking_report',
     temperature: 0.0,
-    maxOutputTokens: null
+    maxOutputTokens: null,
+    routeOverride
   });
 
   let aggregatedUsage = initialResult.usage;
@@ -776,7 +789,7 @@ Return strictly valid JSON with keys: marks, justification, errors, content_feed
     );
 
     try {
-      const recovered = await recoverCompleteCorrectedVersion(studentText, errors);
+      const recovered = await recoverCompleteCorrectedVersion(studentText, errors, routeOverride);
       aggregatedUsage = mergeUsageMetrics(aggregatedUsage, recovered.usage);
       if (countPlainWords(recovered.text) > currWords) {
         corrected = recovered.text;

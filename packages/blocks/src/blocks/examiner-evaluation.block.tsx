@@ -108,7 +108,7 @@ export const examinerEvaluationBlockDefinition: BlockDefinition = {
     languageMax: 15
   },
   defaultBindings: {
-    promptKeys: ['marking_protocol', 'rubric_and_anchors'],
+    promptKeys: [],
     enablePdfDownload: true,
     enableTelegramSend: true
   },

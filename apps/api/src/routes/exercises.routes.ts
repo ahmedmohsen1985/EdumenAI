@@ -13,7 +13,11 @@ import {
   listPublishedExercises,
   resolveVersionForExecution
 } from '../services/exercise.service.js';
-import { createEvaluatedSubmission } from '../services/submission.service.js';
+import {
+  createEvaluatedSubmission,
+  recordReportCreditCharge
+} from '../services/submission.service.js';
+import { resolveInstructorModelOverride } from '../services/instructor-ai.service.js';
 import { triggerBackgroundAiScreening } from '../services/ai-detector.service.js';
 import {
   checkCreditEligibility,
@@ -368,11 +372,16 @@ router.post(
         await checkCreditEligibility(authUser, resolved.exercise.ownerId);
       }
 
+      const ocrInstructorId =
+        resolved.exercise.ownerId ?? (isActiveInstructor && authUser ? authUser.id : null);
+      const ocrRouteOverride = await resolveInstructorModelOverride(ocrInstructorId, 'vision');
+
       const mimeType = req.file.mimetype || 'application/octet-stream';
       const ocrResult = await runDynamicOcr({
         fileBuffer: req.file.buffer,
         mimeType,
-        promptEntry
+        promptEntry,
+        routeOverride: ocrRouteOverride
       });
 
       if (!isPreview && authUser) {
@@ -380,6 +389,10 @@ router.post(
           await deductCreditsForAiUsage({
             studentUser: authUser,
             instructorId: resolved.exercise.ownerId,
+            provider: ocrResult.provider,
+            model: ocrResult.model,
+            promptTokens: ocrResult.usage?.promptTokens ?? null,
+            completionTokens: ocrResult.usage?.completionTokens ?? null,
             tokensUsed: ocrResult.usage?.totalTokens ?? 0,
             operation: 'ocr'
           });
@@ -693,6 +706,13 @@ router.post(
       const persistedTaskPrompt =
         parsedBody.taskPrompt.trim() || 'Stimulus-based assessment (media attached)';
 
+      const evalOverrideInstructorId =
+        resolvedInstructorId ?? (isActiveInstructor && authUser ? authUser.id : null);
+      const evalRouteOverride = await resolveInstructorModelOverride(
+        evalOverrideInstructorId,
+        'evaluation'
+      );
+
       const evaluationResult = await evaluateAssessment({
         studentName: resolvedStudent.name,
         taskPrompt: parsedBody.taskPrompt,
@@ -700,7 +720,8 @@ router.post(
         ...(systemPrompts.length > 0 ? { systemPrompts } : {}),
         ...(markingSchema ? { markingSchema } : {}),
         marksLimits,
-        ...(aiFiles.length > 0 ? { files: aiFiles } : {})
+        ...(aiFiles.length > 0 ? { files: aiFiles } : {}),
+        routeOverride: evalRouteOverride
       });
 
       const persisted = await createEvaluatedSubmission({
@@ -723,6 +744,8 @@ router.post(
         creditsDeducted: number;
         balanceAfter: number;
         isLowCredit: boolean;
+        billedUserId: string;
+        estimatedCostUsd: number | null;
       } | null = null;
 
       if (!isPreview && authUser) {
@@ -731,9 +754,18 @@ router.post(
             studentUser: authUser,
             instructorId: resolvedInstructorId,
             submissionId: persisted.submissionId,
+            provider: evaluationResult.provider,
+            model: evaluationResult.model,
+            promptTokens: evaluationResult.usage?.promptTokens ?? null,
+            completionTokens: evaluationResult.usage?.completionTokens ?? null,
             tokensUsed: evaluationResult.usage?.totalTokens ?? 0,
             operation: 'evaluation'
           });
+          await recordReportCreditCharge(
+            persisted.reportId,
+            creditDeduction.creditsDeducted,
+            creditDeduction.estimatedCostUsd
+          );
         } catch (billingErr: unknown) {
           logger.warn({ err: billingErr, code }, 'Failed to deduct evaluation credits');
         }
@@ -788,7 +820,15 @@ router.post(
           provider: evaluationResult.provider,
           model: evaluationResult.model,
           usage: evaluationResult.usage,
-          ...(creditDeduction ? { credits: creditDeduction } : {})
+          ...(creditDeduction
+            ? {
+                credits: {
+                  creditsDeducted: creditDeduction.creditsDeducted,
+                  balanceAfter: creditDeduction.balanceAfter,
+                  isLowCredit: creditDeduction.isLowCredit
+                }
+              }
+            : {})
         }
       });
     } catch (err) {

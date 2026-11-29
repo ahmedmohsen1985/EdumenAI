@@ -45,6 +45,8 @@ export interface CreateEvaluatedSubmissionParams {
   isPreview?: boolean;
   formData?: Record<string, unknown>;
   integrityLog?: IntegrityLog;
+  estimatedCostUsd?: number | null;
+  creditsCharged?: number | null;
   evaluationResult: PipelineEvaluationResult;
 }
 
@@ -310,6 +312,8 @@ export async function createEvaluatedSubmission(
         promptTokens: usage.promptTokens ?? null,
         completionTokens: usage.completionTokens ?? null,
         totalTokens: usage.totalTokens ?? null,
+        estimatedCostUsd: params.estimatedCostUsd ?? null,
+        creditsCharged: params.creditsCharged ?? null,
         latencyMs: usage.latencyMs ?? null
       },
       include: REPORT_INCLUDE
@@ -326,6 +330,21 @@ export async function createEvaluatedSubmission(
     isPreview,
     report: mapReportToPersisted(created, { includeIntegrity: false })
   };
+}
+
+export async function recordReportCreditCharge(
+  reportId: string,
+  creditsCharged: number,
+  estimatedCostUsd: number | null
+): Promise<void> {
+  await prisma.evaluationReport.update({
+    where: { id: reportId },
+    data: {
+      creditsCharged,
+      estimatedCostUsd
+    }
+  });
+  appCache.delPrefix('metrics:');
 }
 
 export async function listReports(params: ListReportsParams = {}): Promise<ListReportsResult> {

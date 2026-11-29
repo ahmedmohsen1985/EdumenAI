@@ -110,6 +110,75 @@ export type UpsertAiTaskRoute = z.infer<typeof UpsertAiTaskRouteSchema>;
 export type AiTaskRouteView = z.infer<typeof AiTaskRouteViewSchema>;
 export type PlatformIntegrityConfigView = z.infer<typeof PlatformIntegrityConfigViewSchema>;
 export type UpdateIntegrityConfig = z.infer<typeof UpdateIntegrityConfigSchema>;
+
+export const UpsertModelPricingOverrideSchema = z.object({
+  provider: z.string().trim().min(1).max(40).default('openrouter'),
+  model: z.string().trim().min(1).max(200),
+  displayName: z.string().trim().max(200).nullable().optional(),
+  inputPricePerMillion: z.number().min(0).max(5000),
+  outputPricePerMillion: z.number().min(0).max(5000),
+  allowedForInstructors: z.boolean().optional(),
+  isBlocked: z.boolean().optional(),
+  notes: z.string().trim().max(500).nullable().optional()
+});
+export type UpsertModelPricingOverride = z.infer<typeof UpsertModelPricingOverrideSchema>;
+
+export interface ModelPricingOverrideView {
+  id: string;
+  provider: string;
+  model: string;
+  displayName: string | null;
+  inputPricePerMillion: number;
+  outputPricePerMillion: number;
+  allowedForInstructors: boolean;
+  isBlocked: boolean;
+  notes: string | null;
+  updatedAt: string;
+}
+
+export interface OpenRouterModelInfo {
+  id: string;
+  name: string;
+  contextLength: number | null;
+  inputPricePerMillion: number;
+  outputPricePerMillion: number;
+  supportsVision: boolean;
+  supportsPdf: boolean;
+  supportsStructuredOutputs: boolean;
+  isFree: boolean;
+  pricingSource: 'openrouter' | 'override';
+  allowedForInstructors: boolean;
+  isBlocked: boolean;
+  estimatedCreditsPerEval: number;
+}
+
+export const UpdateInstructorAiPreferencesSchema = z.object({
+  preferredEvalModel: z.string().trim().min(1).max(200).nullable().optional(),
+  preferredVisionModel: z.string().trim().min(1).max(200).nullable().optional()
+});
+export type UpdateInstructorAiPreferences = z.infer<
+  typeof UpdateInstructorAiPreferencesSchema
+>;
+
+export interface InstructorAiPreferencesView {
+  preferredEvalModel: string | null;
+  preferredVisionModel: string | null;
+  sponsorStudentCredits: boolean;
+  creditBalance: number;
+  openRouterReady: boolean;
+  policy: {
+    mode: 'OPEN_CATALOG' | 'CURATED_ONLY';
+    maxPricePerMillion: number | null;
+    creditUsdValue: number;
+    markupPercent: number;
+  };
+  platformDefaults: {
+    evalProvider: string;
+    evalModel: string;
+    visionProvider: string;
+    visionModel: string;
+  };
+}
 export type UpsertTelegramConfig = z.infer<typeof UpsertTelegramConfigSchema>;
 export type TelegramConfigView = z.infer<typeof TelegramConfigViewSchema>;
 export type CreateTelegramTarget = z.infer<typeof CreateTelegramTargetSchema>;

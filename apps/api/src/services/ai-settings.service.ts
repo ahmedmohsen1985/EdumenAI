@@ -327,7 +327,7 @@ export function resolveEnvReasoningConfig(
   };
 }
 
-async function resolveProviderCredentials(provider: AiProviderId): Promise<{
+export async function resolveProviderCredentials(provider: AiProviderId): Promise<{
   apiKey: string;
   envVarName: string;
   baseUrl: string;

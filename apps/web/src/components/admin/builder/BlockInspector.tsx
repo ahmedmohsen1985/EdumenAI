@@ -2,7 +2,16 @@
 
 import React, { useMemo, useRef, useState } from 'react';
 import type { PromptEntry, TelegramTargetView, TemplateBlock } from '@edumenai/shared';
-import { Image as ImageIcon, Loader2, Settings2, Trash2, UploadCloud, Wand2 } from 'lucide-react';
+import {
+  AlertTriangle,
+  Image as ImageIcon,
+  Loader2,
+  Settings2,
+  Trash2,
+  UploadCloud,
+  Wand2,
+  X
+} from 'lucide-react';
 
 interface BlockInspectorProps {
   block: TemplateBlock | null;
@@ -623,43 +632,113 @@ export function BlockInspector({
           </div>
 
           {/* Prompt Keys Multi-Select */}
-          <div className="space-y-1.5">
-            <label className="block text-xs font-semibold text-zinc-700">
-              Bound Evaluation Prompts
-            </label>
-            <div className="max-h-36 space-y-1.5 overflow-y-auto rounded-xl border border-white/80 bg-white/60 p-2.5 backdrop-blur-sm">
-              {promptEntries.length === 0 ? (
-                <p className="text-[11px] text-zinc-400">No prompt entries defined yet.</p>
-              ) : (
-                promptEntries.map((entry) => {
-                  const current = block.bindings?.promptKeys ?? [];
-                  const checked = current.includes(entry.key);
-                  return (
-                    <label
-                      key={entry.key}
-                      className="flex cursor-pointer items-center gap-2 text-xs text-zinc-700"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={(e) => {
-                          const next = e.target.checked
-                            ? [...current, entry.key]
-                            : current.filter((k) => k !== entry.key);
-                          updateBinding('promptKeys', next);
-                        }}
-                        className="h-3.5 w-3.5 rounded border-zinc-300 text-zinc-900"
-                      />
-                      <span className="truncate font-medium">{entry.label}</span>
-                      <span className="ml-auto font-mono text-[10px] text-zinc-400">
-                        {entry.taskType}
-                      </span>
-                    </label>
-                  );
-                })
-              )}
-            </div>
-          </div>
+          {(() => {
+            const current = block.bindings?.promptKeys ?? [];
+            const missingKeys = current.filter(
+              (k) => !promptEntries.some((entry) => entry.key === k)
+            );
+
+            return (
+              <div className="space-y-2">
+                <label className="block text-xs font-semibold text-zinc-700">
+                  Bound Evaluation Prompts
+                </label>
+
+                {missingKeys.length > 0 && (
+                  <div className="space-y-2 rounded-xl border border-amber-300/85 bg-amber-50/90 p-2.5 text-amber-950 backdrop-blur-sm">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-1.5 text-[11px] font-bold">
+                        <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                        <span>
+                          {missingKeys.length} missing{' '}
+                          {missingKeys.length === 1 ? 'prompt key' : 'prompt keys'}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateBinding(
+                            'promptKeys',
+                            current.filter((k) =>
+                              promptEntries.some((entry) => entry.key === k)
+                            )
+                          )
+                        }
+                        className="shrink-0 whitespace-nowrap rounded-lg border border-amber-300/90 bg-white/85 px-2 py-0.5 text-[10px] font-bold text-amber-900 transition-colors hover:bg-amber-100"
+                      >
+                        Clear All Missing
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {missingKeys.map((missingKey) => (
+                        <span
+                          key={missingKey}
+                          className="inline-flex items-center gap-1 rounded-md border border-amber-300/80 bg-white/85 px-2 py-0.5 font-mono text-[10px] font-semibold text-amber-900"
+                        >
+                          <span>{missingKey}</span>
+                          <button
+                            type="button"
+                            aria-label={`Remove missing prompt key ${missingKey}`}
+                            onClick={() =>
+                              updateBinding(
+                                'promptKeys',
+                                current.filter((k) => k !== missingKey)
+                              )
+                            }
+                            className="rounded p-0.5 text-amber-700 transition-colors hover:bg-amber-100 hover:text-amber-950"
+                          >
+                            <X className="h-2.5 w-2.5" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="max-h-36 space-y-1.5 overflow-y-auto rounded-xl border border-white/80 bg-white/60 p-2.5 backdrop-blur-sm">
+                  {promptEntries.length === 0 ? (
+                    <p className="text-[11px] leading-relaxed text-zinc-500">
+                      No evaluation prompts linked yet. Open the Prompt Manager tab to create
+                      evaluation prompts, then link them here.
+                    </p>
+                  ) : (
+                    promptEntries.map((entry) => {
+                      const checked = current.includes(entry.key);
+                      return (
+                        <label
+                          key={entry.key}
+                          className="flex cursor-pointer items-center gap-2 text-xs text-zinc-700"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => {
+                              const next = e.target.checked
+                                ? [...current, entry.key]
+                                : current.filter((k) => k !== entry.key);
+                              updateBinding('promptKeys', next);
+                            }}
+                            className="h-3.5 w-3.5 rounded border-zinc-300 text-zinc-900"
+                          />
+                          <span className="truncate font-medium">{entry.label}</span>
+                          <span className="ml-auto font-mono text-[10px] text-zinc-400">
+                            {entry.taskType}
+                          </span>
+                        </label>
+                      );
+                    })
+                  )}
+                </div>
+
+                {promptEntries.length > 0 && current.length === 0 && (
+                  <p className="text-[11px] leading-relaxed text-zinc-500">
+                    No evaluation prompts linked yet. Open the Prompt Manager tab to create
+                    evaluation prompts, then link them here.
+                  </p>
+                )}
+              </div>
+            );
+          })()}
 
           {/* Input Field Map */}
           <div className="space-y-2">

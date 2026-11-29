@@ -33,11 +33,16 @@ import {
   resetAiTaskRoute,
   saveAiProviderConfig,
   saveAiTaskRoute,
+  searchAdminAiModels,
   testAiProvider,
   type AiProviderTestResult,
   type AiSettingsData
 } from '../../lib/admin-settings-api';
 import { getCached, isCacheFresh } from '../../lib/client-cache';
+import {
+  ModelSearchCombobox,
+  type ModelSearchCapability
+} from '../ai/ModelSearchCombobox';
 import { PageEntrance } from '../ui/MotionPrimitives';
 import { IntegritySettingsCard } from './IntegritySettingsCard';
 import { TokenMetricsAndBilling } from './TokenMetricsAndBilling';
@@ -196,6 +201,12 @@ function routeSourceLabel(source: AiTaskRouteView['source']): string {
   if (source === 'database') return 'Database Override';
   if (source === 'env') return '.env Fallback';
   return 'Default';
+}
+
+function taskTypeToCapability(taskType: AiTaskType): ModelSearchCapability {
+  if (taskType === 'vision') return 'vision';
+  if (taskType === 'evaluation' || taskType === 'ai_detection') return 'evaluation';
+  return 'all';
 }
 
 export function AiSettingsManager(): React.ReactElement {
@@ -543,6 +554,12 @@ export function AiSettingsManager(): React.ReactElement {
       setResettingRoute(null);
     }
   };
+
+  const fetchAdminCatalog = useCallback(
+    (params: { query: string; capability: ModelSearchCapability; refresh: boolean }) =>
+      searchAdminAiModels(params),
+    []
+  );
 
   const applyWhisperPreset = (): void => {
     setRouteForms((prev) => ({
@@ -956,23 +973,25 @@ export function AiSettingsManager(): React.ReactElement {
 
                       {/* Model + Presets */}
                       <div>
-                        <label className="block text-xs font-semibold text-zinc-700">
+                        <label className="mb-1 block text-xs font-semibold text-zinc-700">
                           Model ID
                         </label>
-                        <input
-                          type="text"
-                          value={form.model}
-                          onChange={(e) =>
+                        <ModelSearchCombobox
+                          value={form.model || null}
+                          onChange={(modelId) =>
                             setRouteForms((prev) => ({
                               ...prev,
                               [route.taskType]: {
                                 ...prev[route.taskType],
-                                model: e.target.value
+                                model: modelId ?? ''
                               }
                             }))
                           }
-                          placeholder="Enter model identifier"
-                          className="glass-input mt-1 !py-2"
+                          fetchModels={fetchAdminCatalog}
+                          capability={taskTypeToCapability(route.taskType)}
+                          allowCustomInput
+                          placeholder="Search OpenRouter catalog or type custom model ID..."
+                          ariaLabel={`${meta.title} model ID`}
                         />
                         <div className="mt-2 flex flex-wrap gap-1.5">
                           {presets.map((preset) => (
@@ -1152,23 +1171,26 @@ export function AiSettingsManager(): React.ReactElement {
                               </div>
 
                               <div>
-                                <label className="block text-[11px] font-semibold text-zinc-600">
+                                <label className="mb-1 block text-[11px] font-semibold text-zinc-600">
                                   Fallback Model
                                 </label>
-                                <input
-                                  type="text"
-                                  value={form.fallbackModel}
-                                  onChange={(e) =>
+                                <ModelSearchCombobox
+                                  value={form.fallbackModel || null}
+                                  onChange={(modelId) =>
                                     setRouteForms((prev) => ({
                                       ...prev,
                                       [route.taskType]: {
                                         ...prev[route.taskType],
-                                        fallbackModel: e.target.value
+                                        fallbackModel: modelId ?? ''
                                       }
                                     }))
                                   }
-                                  placeholder="e.g. gpt-4o"
-                                  className="glass-input mt-1 !py-1.5 !text-xs"
+                                  fetchModels={fetchAdminCatalog}
+                                  capability={taskTypeToCapability(route.taskType)}
+                                  allowCustomInput
+                                  compact
+                                  placeholder="Search or enter fallback model..."
+                                  ariaLabel={`${meta.title} fallback model ID`}
                                 />
                               </div>
                             </div>

@@ -19,6 +19,12 @@ import {
   getInstructorOverviewStats,
   listReports
 } from '../services/submission.service.js';
+import { getBillingConfig } from '../services/credits.service.js';
+import {
+  getInstructorAiPreferences,
+  updateInstructorAiPreferences
+} from '../services/instructor-ai.service.js';
+import { searchOpenRouterModels } from '../services/openrouter-catalog.service.js';
 import {
   createTelegramTarget,
   deleteTelegramTarget,
@@ -234,6 +240,48 @@ router.post('/telegram/test', async (req: Request, res: Response, next: NextFunc
     const parsed = TelegramTestSchema.parse(req.body ?? {});
     const result = await sendTelegramTestMessage(parsed.chatId, parsed.message);
     res.json({ success: true, data: result });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/ai/preferences', async (_req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const reqUser = res.locals.authUser as User;
+    const data = await getInstructorAiPreferences(reqUser.id);
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.put('/ai/preferences', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const reqUser = res.locals.authUser as User;
+    const data = await updateInstructorAiPreferences(reqUser.id, req.body ?? {});
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/ai/models', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const query = typeof req.query.q === 'string' ? req.query.q : undefined;
+    const rawCapability = typeof req.query.capability === 'string' ? req.query.capability : 'all';
+    const capability =
+      rawCapability === 'vision' || rawCapability === 'evaluation' ? rawCapability : 'all';
+    const refresh = req.query.refresh === 'true';
+    const billingConfig = await getBillingConfig();
+
+    const data = await searchOpenRouterModels({
+      query,
+      capability,
+      refresh,
+      forInstructor: true,
+      billingConfig
+    });
+    res.json({ success: true, data });
   } catch (err) {
     next(err);
   }

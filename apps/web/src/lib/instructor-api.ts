@@ -1,8 +1,11 @@
 import type {
   CreateTelegramTarget,
+  InstructorAiPreferencesView,
   ListReportsResponse,
+  OpenRouterModelInfo,
   PersistedReport,
   TelegramTargetView,
+  UpdateInstructorAiPreferences,
   UpdateTelegramTarget
 } from '@edumenai/shared';
 import type {
@@ -20,7 +23,8 @@ export const INSTRUCTOR_CACHE_KEYS = {
   overview: 'inst:overview',
   exercises: 'inst:exercises',
   exercise: (code: string) => `inst:exercise:${code}`,
-  telegram: 'inst:telegram'
+  telegram: 'inst:telegram',
+  aiPreferences: 'inst:ai-preferences'
 } as const;
 
 export interface InstructorOverviewStats {
@@ -295,4 +299,44 @@ export async function sendInstructorTelegramTest(
     })
   });
   return unwrapData<TelegramTestMessageResult>(res);
+}
+
+export async function fetchInstructorAiPreferences(options?: {
+  force?: boolean;
+}): Promise<InstructorAiPreferencesView> {
+  return fetchWithCache(
+    INSTRUCTOR_CACHE_KEYS.aiPreferences,
+    async () => {
+      const res = await apiFetch<unknown>('/api/instructor/ai/preferences');
+      return unwrapData<InstructorAiPreferencesView>(res);
+    },
+    { ttlMs: 30_000, force: options?.force }
+  );
+}
+
+export async function updateInstructorAiPreferences(
+  input: UpdateInstructorAiPreferences
+): Promise<InstructorAiPreferencesView> {
+  const res = await apiFetch<unknown>('/api/instructor/ai/preferences', {
+    method: 'PUT',
+    body: JSON.stringify(input)
+  });
+  invalidateCache('inst:ai-preferences');
+  return unwrapData<InstructorAiPreferencesView>(res);
+}
+
+export async function searchInstructorAiModels(params?: {
+  query?: string;
+  capability?: 'vision' | 'evaluation';
+  refresh?: boolean;
+}): Promise<OpenRouterModelInfo[]> {
+  const search = new URLSearchParams();
+  if (params?.query?.trim()) search.set('q', params.query.trim());
+  if (params?.capability) search.set('capability', params.capability);
+  if (params?.refresh) search.set('refresh', 'true');
+  const qs = search.toString();
+  const res = await apiFetch<unknown>(
+    qs ? `/api/instructor/ai/models?${qs}` : '/api/instructor/ai/models'
+  );
+  return unwrapData<OpenRouterModelInfo[]>(res);
 }

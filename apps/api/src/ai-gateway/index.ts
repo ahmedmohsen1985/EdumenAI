@@ -1,7 +1,10 @@
 import { type AiProviderId, type AiTaskType } from '@edumenai/shared';
 import { env } from '../config/env.js';
 import { logger } from '../lib/logger.js';
-import { resolveTaskAiConfig } from '../services/ai-settings.service.js';
+import {
+  resolveProviderCredentials,
+  resolveTaskAiConfig
+} from '../services/ai-settings.service.js';
 import { callAnthropicAdapter } from './adapters/anthropic.adapter.js';
 import { callGoogleAdapter, getGoogleClient } from './adapters/google.adapter.js';
 import { callOpenAiAdapter } from './adapters/openai.adapter.js';
@@ -89,6 +92,7 @@ export interface InvokeAiModelParams {
   schemaName?: string;
   temperature?: number;
   maxOutputTokens?: number | null;
+  routeOverride?: { provider: AiProviderId; model: string } | null;
 }
 
 export interface InvokeAiModelResult {
@@ -117,10 +121,30 @@ export async function invokeAiModel({
   jsonSchema = null,
   schemaName = 'marking_report',
   temperature = 0.0,
-  maxOutputTokens = null
+  maxOutputTokens = null,
+  routeOverride = null
 }: InvokeAiModelParams): Promise<InvokeAiModelResult> {
   const resolved = await resolveTaskAiConfig(taskType);
-  const { provider, model, apiKey, envVarName, baseUrl, reasoningConfig, extraConfig } = resolved;
+  const hasOverride = Boolean(routeOverride && routeOverride.provider && routeOverride.model?.trim());
+  const overrideCreds =
+    hasOverride && routeOverride
+      ? await resolveProviderCredentials(routeOverride.provider)
+      : null;
+
+  const provider =
+    hasOverride && routeOverride ? routeOverride.provider : resolved.provider;
+  const model =
+    hasOverride && routeOverride ? routeOverride.model.trim() : resolved.model;
+  const apiKey = overrideCreds ? overrideCreds.apiKey : resolved.apiKey;
+  const envVarName = overrideCreds ? overrideCreds.envVarName : resolved.envVarName;
+  const baseUrl = overrideCreds ? overrideCreds.baseUrl : resolved.baseUrl;
+  const extraConfig = overrideCreds ? overrideCreds.extraConfig : resolved.extraConfig;
+  const keySource = overrideCreds ? overrideCreds.keySource : resolved.keySource;
+  const reasoningConfig =
+    hasOverride && routeOverride && routeOverride.provider !== resolved.provider
+      ? null
+      : resolved.reasoningConfig;
+
   const providerLabel = PROVIDER_DISPLAY_NAMES[provider] || provider;
 
   const fallback = resolved.fallback;
@@ -163,7 +187,7 @@ export async function invokeAiModel({
       provider,
       taskType,
       maxOutputTokens,
-      resolved.maxTokens
+      hasOverride && routeOverride?.provider !== resolved.provider ? null : resolved.maxTokens
     );
     const keyTail = apiKey.length > 6 ? apiKey.slice(-6) : 'KEY';
 
@@ -173,8 +197,8 @@ export async function invokeAiModel({
         operationName,
         provider,
         model,
-        routeSource: resolved.routeSource,
-        keySource: resolved.keySource,
+        routeSource: hasOverride ? 'instructor_override' : resolved.routeSource,
+        keySource,
         keyTail,
         maxTokens: effectiveMaxTokens
       },

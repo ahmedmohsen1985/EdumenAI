@@ -4,6 +4,8 @@ import type {
   AiTaskRouteView,
   AiTaskType,
   CreateTelegramTarget,
+  ModelPricingOverrideView,
+  OpenRouterModelInfo,
   PlatformBillingConfigView,
   PlatformIntegrityConfigView,
   TelegramConfigView,
@@ -14,17 +16,21 @@ import type {
   UpdateTelegramTarget,
   UpsertAiProviderConfig,
   UpsertAiTaskRoute,
+  UpsertModelPricingOverride,
   UpsertTelegramConfig
 } from '@edumenai/shared';
-import { adminFetch } from './admin-auth';
+import { adminFetch, getAdminAuthHeaders } from './admin-auth';
+import { ApiError, getApiUrl } from './api';
 import { fetchWithCache, invalidateCache } from './client-cache';
 
 export const ADMIN_SETTINGS_CACHE_KEYS = {
   ai: 'admin:ai',
   telegram: 'admin:telegram',
   billing: 'admin:billing',
+  modelPricingOverrides: 'admin:billing:models',
   integrity: 'admin:integrity',
-  tokenMetrics: (days: number) => `admin:metrics:tokens:${days}`
+  tokenMetrics: (days: number, model?: string | null) =>
+    `admin:metrics:tokens:${days}:${model?.trim() || 'all'}`
 } as const;
 
 export interface AiSettingsData {
@@ -240,23 +246,137 @@ export async function updateBillingConfig(
     }
   );
   invalidateCache('admin:billing');
+  invalidateCache('admin:metrics:');
   return res.data;
 }
 
-export async function fetchTokenMetrics(
-  days = 30,
-  options?: { force?: boolean }
-): Promise<TokenMetricsResponse> {
+export async function searchAdminAiModels(params?: {
+  query?: string;
+  capability?: 'vision' | 'evaluation' | 'all';
+  refresh?: boolean;
+}): Promise<OpenRouterModelInfo[]> {
+  const search = new URLSearchParams();
+  if (params?.query?.trim()) search.set('q', params.query.trim());
+  if (params?.capability) search.set('capability', params.capability);
+  if (params?.refresh) search.set('refresh', 'true');
+  const qs = search.toString();
+  const res = await adminFetch<{ success: true; data: OpenRouterModelInfo[] }>(
+    qs ? `/api/admin/settings/ai/models?${qs}` : '/api/admin/settings/ai/models'
+  );
+  return res.data;
+}
+
+export async function fetchModelPricingOverrides(options?: {
+  force?: boolean;
+}): Promise<ModelPricingOverrideView[]> {
   return fetchWithCache(
-    ADMIN_SETTINGS_CACHE_KEYS.tokenMetrics(days),
+    ADMIN_SETTINGS_CACHE_KEYS.modelPricingOverrides,
     async () => {
-      const res = await adminFetch<{ success: true; data: TokenMetricsResponse }>(
-        `/api/admin/metrics/tokens?days=${encodeURIComponent(String(days))}`
+      const res = await adminFetch<{ success: true; data: ModelPricingOverrideView[] }>(
+        '/api/admin/settings/billing/models'
       );
       return res.data;
     },
     { ttlMs: 30_000, force: options?.force }
   );
+}
+
+export async function saveModelPricingOverride(
+  input: UpsertModelPricingOverride
+): Promise<ModelPricingOverrideView> {
+  const res = await adminFetch<{ success: true; data: ModelPricingOverrideView }>(
+    '/api/admin/settings/billing/models',
+    {
+      method: 'PUT',
+      body: JSON.stringify(input)
+    }
+  );
+  invalidateCache('admin:billing');
+  invalidateCache('admin:metrics:');
+  return res.data;
+}
+
+export async function deleteModelPricingOverride(
+  id: string
+): Promise<{ deleted: boolean; id: string }> {
+  const res = await adminFetch<{ success: true; data: { deleted: boolean; id: string } }>(
+    `/api/admin/settings/billing/models/${encodeURIComponent(id)}`,
+    {
+      method: 'DELETE'
+    }
+  );
+  invalidateCache('admin:billing');
+  invalidateCache('admin:metrics:');
+  return res.data;
+}
+
+export async function fetchTokenMetrics(
+  days = 30,
+  options?: { force?: boolean; model?: string | null }
+): Promise<TokenMetricsResponse> {
+  const normalizedModel = options?.model?.trim() || null;
+  return fetchWithCache(
+    ADMIN_SETTINGS_CACHE_KEYS.tokenMetrics(days, normalizedModel),
+    async () => {
+      const search = new URLSearchParams();
+      search.set('days', String(days));
+      if (normalizedModel) search.set('model', normalizedModel);
+      const res = await adminFetch<{ success: true; data: TokenMetricsResponse }>(
+        `/api/admin/metrics/tokens?${search.toString()}`
+      );
+      return res.data;
+    },
+    { ttlMs: 30_000, force: options?.force }
+  );
+}
+
+export async function downloadTokenMetricsExport(
+  days: number,
+  format: 'csv' | 'xlsx',
+  model?: string | null
+): Promise<void> {
+  const search = new URLSearchParams();
+  search.set('days', String(days));
+  search.set('format', format);
+  if (model?.trim()) {
+    search.set('model', model.trim());
+  }
+
+  const url = getApiUrl(`/api/admin/metrics/tokens/export?${search.toString()}`);
+  const response = await fetch(url, {
+    method: 'GET',
+    credentials: 'include',
+    headers: getAdminAuthHeaders()
+  });
+
+  if (!response.ok) {
+    let message = `Export failed (${response.status}).`;
+    try {
+      const errBody = (await response.json()) as { error?: { message?: string }; message?: string };
+      message = errBody?.error?.message || errBody?.message || message;
+    } catch {
+      // Ignore non-JSON error body
+    }
+    throw new ApiError(message, response.status);
+  }
+
+  const disposition = response.headers.get('Content-Disposition') || '';
+  const filenameMatch = /filename="?([^";\r\n]+)"?/i.exec(disposition);
+  const fallbackName = `edumenai-ai-metrics-${days}d.${format}`;
+  const filename = filenameMatch?.[1]?.trim() || fallbackName;
+
+  const blob = await response.blob();
+  const objectUrl = window.URL.createObjectURL(blob);
+  try {
+    const anchor = document.createElement('a');
+    anchor.href = objectUrl;
+    anchor.download = filename;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+  } finally {
+    window.URL.revokeObjectURL(objectUrl);
+  }
 }
 
 

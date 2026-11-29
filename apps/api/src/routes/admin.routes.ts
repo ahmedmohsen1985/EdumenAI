@@ -54,7 +54,17 @@ import {
   getBillingConfig,
   updateBillingConfig
 } from '../services/credits.service.js';
+import {
+  deleteModelPricingOverride,
+  listModelPricingOverrides,
+  searchOpenRouterModels,
+  upsertModelPricingOverride
+} from '../services/openrouter-catalog.service.js';
 import { getTokenConsumptionMetrics } from '../services/metrics.service.js';
+import {
+  buildMetricsCsv,
+  buildMetricsWorkbookBuffer
+} from '../services/metrics-export.service.js';
 
 const router = Router();
 
@@ -220,6 +230,28 @@ router.delete('/settings/ai/routes/:taskType', async (req: Request, res: Respons
   }
 });
 
+router.get('/settings/ai/models', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const query = typeof req.query.q === 'string' ? req.query.q : undefined;
+    const rawCapability = typeof req.query.capability === 'string' ? req.query.capability : 'all';
+    const capability =
+      rawCapability === 'vision' || rawCapability === 'evaluation' ? rawCapability : 'all';
+    const refresh = req.query.refresh === 'true';
+    const billingConfig = await getBillingConfig();
+
+    const data = await searchOpenRouterModels({
+      query,
+      capability,
+      refresh,
+      forInstructor: false,
+      billingConfig
+    });
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // Telegram Settings
 router.get('/settings/telegram', async (_req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
@@ -374,6 +406,33 @@ router.put('/settings/billing', async (req: Request, res: Response, next: NextFu
   }
 });
 
+router.get('/settings/billing/models', async (_req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const data = await listModelPricingOverrides();
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.put('/settings/billing/models', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const data = await upsertModelPricingOverride(req.body ?? {});
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/settings/billing/models/:id', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const data = await deleteModelPricingOverride(String(req.params.id || ''));
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.post('/users/:id/credits', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const id = String(req.params.id || '');
@@ -389,8 +448,50 @@ router.get('/metrics/tokens', async (req: Request, res: Response, next: NextFunc
   try {
     const rawDays = typeof req.query.days === 'string' ? Number.parseInt(req.query.days, 10) : 30;
     const days = Number.isFinite(rawDays) ? rawDays : 30;
-    const data = await getTokenConsumptionMetrics(days);
+    const model =
+      typeof req.query.model === 'string' && req.query.model.trim()
+        ? req.query.model.trim()
+        : null;
+    const data = await getTokenConsumptionMetrics(days, model);
     res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/metrics/tokens/export', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const rawDays = typeof req.query.days === 'string' ? Number.parseInt(req.query.days, 10) : 30;
+    const days = Number.isFinite(rawDays) ? rawDays : 30;
+    const model =
+      typeof req.query.model === 'string' && req.query.model.trim()
+        ? req.query.model.trim()
+        : null;
+    const format = req.query.format === 'xlsx' ? 'xlsx' : 'csv';
+    const metrics = await getTokenConsumptionMetrics(days, model);
+    const dateSlug = new Date().toISOString().slice(0, 10);
+
+    if (format === 'xlsx') {
+      const buffer = await buildMetricsWorkbookBuffer(metrics);
+      res.setHeader(
+        'Content-Type',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      );
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="edumenai-ai-metrics-${dateSlug}.xlsx"`
+      );
+      res.send(buffer);
+      return;
+    }
+
+    const csv = buildMetricsCsv(metrics);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="edumenai-ai-metrics-${dateSlug}.csv"`
+    );
+    res.send(csv);
   } catch (err) {
     next(err);
   }

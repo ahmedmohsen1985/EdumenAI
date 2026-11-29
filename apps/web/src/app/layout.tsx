@@ -18,10 +18,10 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en">
-      <body className="relative flex min-h-screen flex-col font-sans text-zinc-900 antialiased">
+      <body className="relative flex flex-col min-h-screen font-sans antialiased text-zinc-900">
         <div
           aria-hidden="true"
-          className="pointer-events-none fixed inset-0 -z-10 overflow-hidden print:hidden"
+          className="fixed inset-0 overflow-hidden pointer-events-none -z-10 print:hidden"
         >
           <div className="absolute -left-40 -top-40 h-[560px] w-[560px] rounded-full bg-white/70 blur-3xl" />
           <div className="absolute -right-32 top-1/4 h-[480px] w-[480px] rounded-full bg-zinc-300/30 blur-3xl" />
@@ -31,9 +31,9 @@ export default function RootLayout({
           <AuthProvider>
             <Navbar />
             <main className="flex-1">{children}</main>
-            <footer className="px-4 pb-6 pt-2 text-center text-xs text-zinc-500 print:hidden">
+            <footer className="px-4 pt-2 pb-6 text-xs text-center text-zinc-500 print:hidden">
               <div className="mx-auto max-w-6xl rounded-full border border-white/70 bg-white/50 px-4 py-2.5 backdrop-blur-xl ring-1 ring-zinc-900/[0.04]">
-                EdumenAI powered by <span className="font-semibold text-zinc-800">EDUMENIA</span> ·
+                <span className="font-semibold text-zinc-800">EdumenAI</span> powered by EDUMENIA ·
                 Oxford AQA Writing &amp; Assessment Platform
               </div>
             </footer>

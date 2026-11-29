@@ -1,11 +1,14 @@
+[variables]
+NPM_CONFIG_PREFIX = "/usr/local"
+
 [phases.setup]
 nixPkgs = ["nodejs_22", "openssl"]
 
 [phases.install]
 cmds = [
-  "NODE_ENV=development npm install -g pnpm@12.21.0",
-  "pnpm --version",
-  "NODE_ENV=development pnpm install --frozen-lockfile"
+  "NPM_CONFIG_PRODUCTION=false NODE_ENV=development npm install -g --prefix /usr/local pnpm@12.21.0 && test -x /usr/local/bin/pnpm && ln -sf /usr/local/bin/pnpm /usr/bin/pnpm",
+  "which pnpm && pnpm --version",
+  "NPM_CONFIG_PRODUCTION=false NODE_ENV=development pnpm install --frozen-lockfile"
 ]
 
 [phases.build]

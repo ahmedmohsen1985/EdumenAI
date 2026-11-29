@@ -6,7 +6,6 @@ import type { PersistedReport } from '@edumenai/shared';
 import {
   AlertTriangle,
   ArrowRight,
-  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   FileText,
@@ -21,6 +20,7 @@ import {
 } from '../../../lib/instructor-api';
 import { useAuth } from '../../../components/auth/AuthProvider';
 import { InstructorShell } from '../../../components/instructor/InstructorShell';
+import { IntegrityAuditBadge } from '../../../components/reports/IntegrityAuditBadge';
 import { PageEntrance } from '../../../components/ui/MotionPrimitives';
 
 const PAGE_SIZE = 25;
@@ -38,6 +38,7 @@ function InstructorSubmissionsContent(): React.ReactElement {
   const [searchInput, setSearchInput] = useState<string>('');
   const [debouncedSearch, setDebouncedSearch] = useState<string>('');
   const [exerciseCode, setExerciseCode] = useState<string>('');
+  const [flaggedOnly, setFlaggedOnly] = useState<boolean>(false);
   const [exerciseOptions, setExerciseOptions] = useState<ExerciseOption[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
@@ -104,6 +105,7 @@ function InstructorSubmissionsContent(): React.ReactElement {
       const res = await fetchInstructorSubmissions({
         search: debouncedSearch || undefined,
         exerciseCode: exerciseCode || undefined,
+        flaggedOnly: flaggedOnly || undefined,
         limit: PAGE_SIZE,
         offset
       });
@@ -114,7 +116,7 @@ function InstructorSubmissionsContent(): React.ReactElement {
     } finally {
       setIsLoading(false);
     }
-  }, [debouncedSearch, exerciseCode, offset]);
+  }, [debouncedSearch, exerciseCode, flaggedOnly, offset]);
 
   useEffect(() => {
     void loadSubmissions();
@@ -174,6 +176,23 @@ function InstructorSubmissionsContent(): React.ReactElement {
             ))}
           </select>
         </div>
+
+        <button
+          type="button"
+          aria-pressed={flaggedOnly}
+          onClick={() => {
+            setFlaggedOnly((prev) => !prev);
+            setOffset(0);
+          }}
+          className={`inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border px-3.5 py-2.5 text-xs font-semibold transition-all duration-200 ${
+            flaggedOnly
+              ? 'border-rose-300/90 bg-rose-50/90 text-rose-800 shadow-sm ring-1 ring-rose-500/15'
+              : 'glass-btn-secondary !px-3.5 !py-2.5 !text-xs'
+          }`}
+        >
+          <AlertTriangle className="h-3.5 w-3.5" />
+          <span>Flagged Only</span>
+        </button>
       </div>
 
       {error && (
@@ -218,15 +237,6 @@ function InstructorSubmissionsContent(): React.ReactElement {
               </thead>
               <tbody className="divide-y divide-zinc-900/[0.05]">
                 {items.map((item) => {
-                  const log = item.integrityLog;
-                  const flagCount = log
-                    ? log.totalViolations ||
-                      log.tabSwitchCount +
-                        log.windowBlurCount +
-                        log.pasteBlockedCount +
-                        log.copyBlockedCount +
-                        log.rightClickBlockedCount
-                    : 0;
                   const allowDelete = canDeleteItem(item);
                   const isConfirming = confirmDeleteId === item.id;
                   const isDeleting = deletingId === item.id;
@@ -251,21 +261,10 @@ function InstructorSubmissionsContent(): React.ReactElement {
                         {item.marks.language_max}
                       </td>
                       <td className="whitespace-nowrap px-5 py-4">
-                        {log ? (
-                          flagCount === 0 ? (
-                            <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-emerald-200 bg-emerald-50/85 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
-                              <CheckCircle2 className="h-3 w-3" />
-                              Clean
-                            </span>
-                          ) : (
-                            <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-amber-300/80 bg-amber-50/90 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
-                              <AlertTriangle className="h-3 w-3" />
-                              {flagCount} {flagCount === 1 ? 'flag' : 'flags'}
-                            </span>
-                          )
-                        ) : (
-                          <span className="text-xs text-zinc-400">—</span>
-                        )}
+                        <IntegrityAuditBadge
+                          aiDetection={item.aiDetection}
+                          integrityLog={item.integrityLog}
+                        />
                       </td>
                       <td className="whitespace-nowrap px-5 py-4 text-xs text-zinc-600">
                         {new Date(item.createdAt).toLocaleDateString('en-GB', {

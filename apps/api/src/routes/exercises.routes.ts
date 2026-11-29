@@ -14,6 +14,7 @@ import {
   resolveVersionForExecution
 } from '../services/exercise.service.js';
 import { createEvaluatedSubmission } from '../services/submission.service.js';
+import { triggerBackgroundAiScreening } from '../services/ai-detector.service.js';
 import {
   checkCreditEligibility,
   deductCreditsForAiUsage
@@ -739,6 +740,10 @@ router.post(
       }
 
       if (!isPreview) {
+        void triggerBackgroundAiScreening(persisted.reportId).catch((bgErr: unknown) => {
+          logger.warn({ err: bgErr, reportId: persisted.reportId }, 'Failed triggering background AI screening');
+        });
+
         void (async () => {
           try {
             if (resolvedStudent.telegram) {

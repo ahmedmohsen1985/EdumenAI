@@ -7,8 +7,8 @@ import { bootstrapAdminIfConfigured } from './services/auth.service.js';
 
 const app = createApp();
 
-const server = app.listen(env.port, () => {
-  logger.info({ port: env.port, nodeEnv: env.nodeEnv }, 'EdumenAI API server started');
+const server = app.listen(env.port, '0.0.0.0', () => {
+  logger.info({ port: env.port, host: '0.0.0.0', nodeEnv: env.nodeEnv }, 'EdumenAI API server started');
 
   void bootstrapAdminIfConfigured().catch((err: unknown) => {
     logger.warn({ err }, 'Failed to bootstrap admin account at startup');

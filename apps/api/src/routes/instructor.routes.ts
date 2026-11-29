@@ -80,6 +80,7 @@ router.get('/submissions', async (req: Request, res: Response, next: NextFunctio
       typeof req.query.search === 'string' && req.query.search.trim()
         ? req.query.search.trim()
         : undefined;
+    const flaggedOnly = req.query.flaggedOnly === 'true';
     const limit = parseBoundedInt(req.query.limit, 25, 1, 100);
     const offset = parseBoundedInt(req.query.offset, 0, 0, 100_000);
 
@@ -88,6 +89,7 @@ router.get('/submissions', async (req: Request, res: Response, next: NextFunctio
       exerciseCode,
       studentId,
       search,
+      flaggedOnly,
       limit,
       offset
     });

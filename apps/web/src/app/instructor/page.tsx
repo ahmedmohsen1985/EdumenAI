@@ -22,6 +22,7 @@ import {
 import { getCached, isCacheFresh } from '../../lib/client-cache';
 import { useAuth } from '../../components/auth/AuthProvider';
 import { InstructorShell } from '../../components/instructor/InstructorShell';
+import { IntegrityAuditBadge } from '../../components/reports/IntegrityAuditBadge';
 import { PageEntrance, StaggerCard, StaggerGrid } from '../../components/ui/MotionPrimitives';
 
 function InstructorOverviewContent(): React.ReactElement {
@@ -245,6 +246,12 @@ function InstructorOverviewContent(): React.ReactElement {
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-semibold text-zinc-950">{item.studentName}</span>
                       <span className="glass-pill uppercase">{item.exerciseCode}</span>
+                      {(item.aiDetection || item.integrityLog) && (
+                        <IntegrityAuditBadge
+                          aiDetection={item.aiDetection}
+                          integrityLog={item.integrityLog}
+                        />
+                      )}
                     </div>
                     <div className="mt-0.5 text-xs text-zinc-500">
                       {item.studentClass || item.studentSchool || 'General'} ·{' '}

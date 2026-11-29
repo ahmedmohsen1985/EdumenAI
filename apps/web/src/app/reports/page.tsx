@@ -6,7 +6,6 @@ import type { PersistedReport } from '@edumenai/shared';
 import {
   AlertTriangle,
   ArrowRight,
-  CheckCircle2,
   FileText,
   Loader2,
   Lock,
@@ -17,6 +16,7 @@ import {
 } from 'lucide-react';
 import { deleteReport, fetchReports } from '../../lib/api';
 import { useAuth } from '../../components/auth/AuthProvider';
+import { IntegrityAuditBadge } from '../../components/reports/IntegrityAuditBadge';
 import { PageEntrance } from '../../components/ui/MotionPrimitives';
 
 export default function ReportsArchivePage(): React.ReactElement {
@@ -25,6 +25,7 @@ export default function ReportsArchivePage(): React.ReactElement {
   const [total, setTotal] = useState<number>(0);
   const [searchInput, setSearchInput] = useState<string>('');
   const [debouncedSearch, setDebouncedSearch] = useState<string>('');
+  const [flaggedOnly, setFlaggedOnly] = useState<boolean>(false);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -72,7 +73,8 @@ export default function ReportsArchivePage(): React.ReactElement {
     void fetchReports({
       limit: 50,
       offset: 0,
-      ...(isStaff && debouncedSearch ? { search: debouncedSearch } : {})
+      ...(isStaff && debouncedSearch ? { search: debouncedSearch } : {}),
+      ...(isStaff && flaggedOnly ? { flaggedOnly: true } : {})
     })
       .then((res) => {
         if (cancelled) return;
@@ -90,7 +92,7 @@ export default function ReportsArchivePage(): React.ReactElement {
     return () => {
       cancelled = true;
     };
-  }, [authLoading, debouncedSearch, isStaff, user]);
+  }, [authLoading, debouncedSearch, flaggedOnly, isStaff, user]);
 
   if (authLoading) {
     return (
@@ -162,10 +164,10 @@ export default function ReportsArchivePage(): React.ReactElement {
         )}
       </div>
 
-      {/* Staff Search Input */}
+      {/* Staff Search & Flagged Only Filter */}
       {isStaff && (
-        <div className="glass-panel p-4">
-          <div className="relative">
+        <div className="glass-panel flex flex-col gap-3 p-4 sm:flex-row sm:items-center">
+          <div className="relative flex-1">
             <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
             <input
               type="search"
@@ -176,6 +178,20 @@ export default function ReportsArchivePage(): React.ReactElement {
               className="glass-input !pl-10"
             />
           </div>
+
+          <button
+            type="button"
+            aria-pressed={flaggedOnly}
+            onClick={() => setFlaggedOnly((prev) => !prev)}
+            className={`inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border px-3.5 py-2.5 text-xs font-semibold transition-all duration-200 ${
+              flaggedOnly
+                ? 'border-rose-300/90 bg-rose-50/90 text-rose-800 shadow-sm ring-1 ring-rose-500/15'
+                : 'glass-btn-secondary !px-3.5 !py-2.5 !text-xs'
+            }`}
+          >
+            <AlertTriangle className="h-3.5 w-3.5" />
+            <span>Flagged Only</span>
+          </button>
         </div>
       )}
 
@@ -232,15 +248,6 @@ export default function ReportsArchivePage(): React.ReactElement {
               </thead>
               <tbody className="divide-y divide-zinc-900/[0.05]">
                 {items.map((item) => {
-                  const log = isStaff ? item.integrityLog : null;
-                  const flagCount = log
-                    ? log.totalViolations ||
-                      log.tabSwitchCount +
-                        log.windowBlurCount +
-                        log.pasteBlockedCount +
-                        log.copyBlockedCount +
-                        log.rightClickBlockedCount
-                    : 0;
                   const allowDelete = canDeleteItem(item);
                   const isConfirming = confirmDeleteId === item.id;
                   const isDeleting = deletingId === item.id;
@@ -262,21 +269,10 @@ export default function ReportsArchivePage(): React.ReactElement {
                       </td>
                       {isStaff && (
                         <td className="whitespace-nowrap px-5 py-4">
-                          {log ? (
-                            flagCount === 0 ? (
-                              <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-emerald-200 bg-emerald-50/85 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
-                                <CheckCircle2 className="h-3 w-3" />
-                                Clean
-                              </span>
-                            ) : (
-                              <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-amber-300/80 bg-amber-50/90 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
-                                <AlertTriangle className="h-3 w-3" />
-                                {flagCount} {flagCount === 1 ? 'flag' : 'flags'}
-                              </span>
-                            )
-                          ) : (
-                            <span className="text-xs text-zinc-400">—</span>
-                          )}
+                          <IntegrityAuditBadge
+                            aiDetection={item.aiDetection}
+                            integrityLog={item.integrityLog}
+                          />
                         </td>
                       )}
                       <td className="px-5 py-4 text-xs text-zinc-600">

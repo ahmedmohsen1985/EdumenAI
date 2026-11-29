@@ -29,6 +29,23 @@ export const DEFAULT_PROVIDER_MODELS: Record<AiProviderId, string> = {
   openrouter: 'google/gemini-2.5-flash'
 };
 
+export const DEFAULT_AI_DETECTION_MODELS: Record<AiProviderId, string> = {
+  google: 'gemini-2.5-flash',
+  openai: 'gpt-4o-mini',
+  anthropic: 'claude-3-5-haiku-latest',
+  openrouter: 'google/gemini-2.5-flash'
+};
+
+export interface ResolvedFallbackAiConfig {
+  provider: AiProviderId;
+  model: string;
+  apiKey: string;
+  envVarName: string;
+  baseUrl: string;
+  extraConfig: Record<string, unknown> | null;
+  keySource: 'database' | 'env' | 'none';
+}
+
 export interface ResolvedTaskAiConfig {
   taskType: AiTaskType;
   provider: AiProviderId;
@@ -42,6 +59,10 @@ export interface ResolvedTaskAiConfig {
   extraConfig: Record<string, unknown> | null;
   routeSource: 'database' | 'env' | 'default';
   keySource: 'database' | 'env' | 'none';
+  fallbackProvider: AiProviderId | null;
+  fallbackModel: string | null;
+  fallbackEnabled: boolean;
+  fallback: ResolvedFallbackAiConfig | null;
 }
 
 export interface AiRuntimeTaskSummary {
@@ -51,12 +72,17 @@ export interface AiRuntimeTaskSummary {
   routeSource: 'database' | 'env' | 'default';
   keySource: 'database' | 'env' | 'none';
   hasApiKey: boolean;
+  fallbackProvider: AiProviderId | null;
+  fallbackModel: string | null;
+  fallbackEnabled: boolean;
+  fallbackHasApiKey: boolean;
 }
 
 export interface AiRuntimeSummary {
   vision: AiRuntimeTaskSummary;
   evaluation: AiRuntimeTaskSummary;
   audio: AiRuntimeTaskSummary;
+  ai_detection: AiRuntimeTaskSummary;
 }
 
 const PROVIDER_ALIASES: Record<string, AiProviderId> = {
@@ -82,7 +108,32 @@ const PROVIDER_MODEL_ENV_MAP: Record<AiProviderId, string> = {
   openrouter: 'OPENROUTER_MODEL'
 };
 
-export function normalizeProvider(rawProvider: string | null | undefined, fallback: AiProviderId = 'google'): AiProviderId {
+const FALLBACK_ENV_VAR_MAP: Record<
+  AiTaskType,
+  { providerEnv: string; modelEnv: string }
+> = {
+  vision: {
+    providerEnv: 'AI_VISION_FALLBACK_PROVIDER',
+    modelEnv: 'AI_VISION_FALLBACK_MODEL'
+  },
+  evaluation: {
+    providerEnv: 'AI_EVAL_FALLBACK_PROVIDER',
+    modelEnv: 'AI_EVAL_FALLBACK_MODEL'
+  },
+  audio: {
+    providerEnv: 'AI_AUDIO_FALLBACK_PROVIDER',
+    modelEnv: 'AI_AUDIO_FALLBACK_MODEL'
+  },
+  ai_detection: {
+    providerEnv: 'AI_DETECTION_FALLBACK_PROVIDER',
+    modelEnv: 'AI_DETECTION_FALLBACK_MODEL'
+  }
+};
+
+export function normalizeProvider(
+  rawProvider: string | null | undefined,
+  fallback: AiProviderId = 'google'
+): AiProviderId {
   const cleaned = String(rawProvider || '').trim().toLowerCase();
   if (!cleaned) return fallback;
   const normalized = PROVIDER_ALIASES[cleaned];
@@ -94,7 +145,16 @@ export function normalizeProvider(rawProvider: string | null | undefined, fallba
   return normalized;
 }
 
-function getEnvDefaultModelForProvider(provider: AiProviderId): string {
+function getEnvDefaultModelForProvider(
+  provider: AiProviderId,
+  taskType?: AiTaskType
+): string {
+  if (taskType === 'ai_detection') {
+    return DEFAULT_AI_DETECTION_MODELS[provider];
+  }
+  if (taskType === 'audio' && provider === 'openai') {
+    return 'whisper-1';
+  }
   const envVar = PROVIDER_MODEL_ENV_MAP[provider];
   const envModel = (process.env[envVar] || '').trim();
   return envModel || DEFAULT_PROVIDER_MODELS[provider];
@@ -151,13 +211,27 @@ function resolveEnvTaskRoute(taskType: AiTaskType): {
     };
   }
 
+  if (taskType === 'ai_detection') {
+    const rawDetectProvider = (process.env.AI_DETECTION_PROVIDER || '').trim();
+    const rawDetectModel = (process.env.AI_DETECTION_MODEL || '').trim();
+    const globalProviderRaw = (process.env.AI_PROVIDER || '').trim();
+    const provider = normalizeProvider(
+      rawDetectProvider || globalProviderRaw || 'google',
+      'google'
+    );
+    const model = rawDetectModel || DEFAULT_AI_DETECTION_MODELS[provider];
+    return {
+      provider,
+      model,
+      routeSource: rawDetectProvider || rawDetectModel || globalProviderRaw ? 'env' : 'default'
+    };
+  }
+
   const isVision = taskType === 'vision';
-  const explicitProviderRaw = (
-    isVision ? process.env.AI_VISION_PROVIDER : process.env.AI_EVAL_PROVIDER
-  ) || '';
-  const explicitModel = (
-    isVision ? process.env.AI_VISION_MODEL : process.env.AI_EVAL_MODEL
-  ) || '';
+  const explicitProviderRaw =
+    (isVision ? process.env.AI_VISION_PROVIDER : process.env.AI_EVAL_PROVIDER) || '';
+  const explicitModel =
+    (isVision ? process.env.AI_VISION_MODEL : process.env.AI_EVAL_MODEL) || '';
 
   const hasExplicitProvider = Boolean(explicitProviderRaw.trim());
   const globalProviderRaw = (process.env.AI_PROVIDER || '').trim();
@@ -191,6 +265,24 @@ function resolveEnvTaskRoute(taskType: AiTaskType): {
   };
 }
 
+function resolveEnvTaskFallback(taskType: AiTaskType): {
+  provider: AiProviderId;
+  model: string;
+} | null {
+  const mapping = FALLBACK_ENV_VAR_MAP[taskType];
+  const rawProvider = (process.env[mapping.providerEnv] || '').trim();
+  const rawModel = (process.env[mapping.modelEnv] || '').trim();
+
+  if (!rawProvider || !rawModel) {
+    return null;
+  }
+
+  return {
+    provider: normalizeProvider(rawProvider),
+    model: rawModel
+  };
+}
+
 function toJsonRecord(value: unknown): Record<string, unknown> | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return null;
@@ -202,7 +294,7 @@ export function resolveEnvReasoningConfig(
   provider: AiProviderId,
   taskType: AiTaskType
 ): Record<string, unknown> | null {
-  if (taskType === 'audio') {
+  if (taskType === 'audio' || taskType === 'ai_detection') {
     return null;
   }
 
@@ -303,6 +395,7 @@ export async function resolveTaskAiConfig(taskType: AiTaskType): Promise<Resolve
 
   return appCache.getOrSet(`ai:task:${validTask}`, async () => {
     const envRoute = resolveEnvTaskRoute(validTask);
+    const envFallback = resolveEnvTaskFallback(validTask);
 
     let provider = envRoute.provider;
     let model = envRoute.model;
@@ -310,6 +403,9 @@ export async function resolveTaskAiConfig(taskType: AiTaskType): Promise<Resolve
     let maxTokens: number | null = null;
     let temperature: number | null = null;
     let reasoningConfig: Record<string, unknown> | null = null;
+    let fallbackProvider: AiProviderId | null = envFallback?.provider ?? null;
+    let fallbackModel: string | null = envFallback?.model ?? null;
+    let fallbackEnabled = Boolean(envFallback);
 
     try {
       const dbRoute = await prisma.aITaskRoute.findUnique({
@@ -323,9 +419,19 @@ export async function resolveTaskAiConfig(taskType: AiTaskType): Promise<Resolve
         maxTokens = dbRoute.maxTokens ?? null;
         temperature = dbRoute.temperature ?? null;
         reasoningConfig = toJsonRecord(dbRoute.reasoningConfig);
+        fallbackProvider = dbRoute.fallbackProvider
+          ? normalizeProvider(dbRoute.fallbackProvider)
+          : null;
+        fallbackModel = dbRoute.fallbackModel?.trim() || null;
+        fallbackEnabled = Boolean(
+          dbRoute.fallbackEnabled && fallbackProvider && fallbackModel
+        );
       }
     } catch (err) {
-      logger.warn({ err, taskType: validTask }, 'Failed reading AITaskRoute from DB; falling back to .env');
+      logger.warn(
+        { err, taskType: validTask },
+        'Failed reading AITaskRoute from DB; falling back to .env'
+      );
     }
 
     if (routeSource !== 'database') {
@@ -333,6 +439,20 @@ export async function resolveTaskAiConfig(taskType: AiTaskType): Promise<Resolve
     }
 
     const creds = await resolveProviderCredentials(provider);
+
+    let fallback: ResolvedFallbackAiConfig | null = null;
+    if (fallbackEnabled && fallbackProvider && fallbackModel) {
+      const fallbackCreds = await resolveProviderCredentials(fallbackProvider);
+      fallback = {
+        provider: fallbackProvider,
+        model: fallbackModel,
+        apiKey: fallbackCreds.apiKey,
+        envVarName: fallbackCreds.envVarName,
+        baseUrl: fallbackCreds.baseUrl,
+        extraConfig: fallbackCreds.extraConfig,
+        keySource: fallbackCreds.keySource
+      };
+    }
 
     return {
       taskType: validTask,
@@ -346,16 +466,21 @@ export async function resolveTaskAiConfig(taskType: AiTaskType): Promise<Resolve
       reasoningConfig,
       extraConfig: creds.extraConfig,
       routeSource,
-      keySource: creds.keySource
+      keySource: creds.keySource,
+      fallbackProvider,
+      fallbackModel,
+      fallbackEnabled,
+      fallback
     };
   });
 }
 
 export async function getAiRuntimeSummary(): Promise<AiRuntimeSummary> {
-  const [vision, evaluation, audio] = await Promise.all([
+  const [vision, evaluation, audio, aiDetection] = await Promise.all([
     resolveTaskAiConfig('vision'),
     resolveTaskAiConfig('evaluation'),
-    resolveTaskAiConfig('audio')
+    resolveTaskAiConfig('audio'),
+    resolveTaskAiConfig('ai_detection')
   ]);
 
   const toSummary = (cfg: ResolvedTaskAiConfig): AiRuntimeTaskSummary => ({
@@ -364,13 +489,18 @@ export async function getAiRuntimeSummary(): Promise<AiRuntimeSummary> {
     model: cfg.model,
     routeSource: cfg.routeSource,
     keySource: cfg.keySource,
-    hasApiKey: Boolean(cfg.apiKey)
+    hasApiKey: Boolean(cfg.apiKey),
+    fallbackProvider: cfg.fallbackProvider,
+    fallbackModel: cfg.fallbackModel,
+    fallbackEnabled: cfg.fallbackEnabled,
+    fallbackHasApiKey: Boolean(cfg.fallback?.apiKey)
   });
 
   return {
     vision: toSummary(vision),
     evaluation: toSummary(evaluation),
-    audio: toSummary(audio)
+    audio: toSummary(audio),
+    ai_detection: toSummary(aiDetection)
   };
 }
 
@@ -429,7 +559,9 @@ export async function listAiProviderConfigs(): Promise<AiProviderConfigView[]> {
   });
 }
 
-export async function upsertAiProviderConfig(input: UpsertAiProviderConfig): Promise<AiProviderConfigView> {
+export async function upsertAiProviderConfig(
+  input: UpsertAiProviderConfig
+): Promise<AiProviderConfigView> {
   const parsed = UpsertAiProviderConfigSchema.parse(input);
 
   const saved = await prisma.$transaction(async (tx) => {
@@ -488,16 +620,31 @@ export async function listAiTaskRoutes(): Promise<AiTaskRouteView[]> {
   return appCache.getOrSet('ai:routes', async () => {
     const dbRoutes = await prisma.aITaskRoute.findMany();
     const byTask = new Map(dbRoutes.map((r) => [r.taskType, r]));
-    const tasks: readonly AiTaskType[] = ['vision', 'evaluation', 'audio'];
+    const tasks: readonly AiTaskType[] = ['vision', 'evaluation', 'audio', 'ai_detection'];
+
+    const providerCredEntries = await Promise.all(
+      SUPPORTED_PROVIDERS.map(async (p) => [p, await resolveProviderCredentials(p)] as const)
+    );
+    const hasKeyByProvider = new Map<AiProviderId, boolean>(
+      providerCredEntries.map(([p, c]) => [p, Boolean(c.apiKey)])
+    );
 
     return tasks.map((taskType) => {
       const dbRow = byTask.get(taskType);
       if (dbRow && dbRow.isActive) {
+        const fbProvider = dbRow.fallbackProvider
+          ? normalizeProvider(dbRow.fallbackProvider)
+          : null;
+        const fbModel = dbRow.fallbackModel?.trim() || null;
         return {
           id: dbRow.id,
           taskType,
           provider: normalizeProvider(dbRow.provider),
           model: dbRow.model,
+          fallbackProvider: fbProvider,
+          fallbackModel: fbModel,
+          fallbackEnabled: Boolean(dbRow.fallbackEnabled && fbProvider && fbModel),
+          fallbackHasApiKey: fbProvider ? Boolean(hasKeyByProvider.get(fbProvider)) : false,
           maxTokens: dbRow.maxTokens,
           temperature: dbRow.temperature,
           reasoningConfig: toJsonRecord(dbRow.reasoningConfig),
@@ -508,11 +655,16 @@ export async function listAiTaskRoutes(): Promise<AiTaskRouteView[]> {
       }
 
       const envRoute = resolveEnvTaskRoute(taskType);
+      const envFallback = resolveEnvTaskFallback(taskType);
       return {
         id: dbRow?.id,
         taskType,
         provider: envRoute.provider,
         model: envRoute.model,
+        fallbackProvider: envFallback?.provider ?? null,
+        fallbackModel: envFallback?.model ?? null,
+        fallbackEnabled: Boolean(envFallback),
+        fallbackHasApiKey: envFallback ? Boolean(hasKeyByProvider.get(envFallback.provider)) : false,
         maxTokens: dbRow?.maxTokens ?? null,
         temperature: dbRow?.temperature ?? null,
         reasoningConfig: resolveEnvReasoningConfig(envRoute.provider, taskType),
@@ -526,12 +678,21 @@ export async function listAiTaskRoutes(): Promise<AiTaskRouteView[]> {
 
 export async function upsertAiTaskRoute(input: UpsertAiTaskRoute): Promise<AiTaskRouteView> {
   const parsed = UpsertAiTaskRouteSchema.parse(input);
+  const fallbackProvider = parsed.fallbackProvider ?? null;
+  const fallbackModel = parsed.fallbackModel?.trim() || null;
+  const fallbackEnabled = Boolean(
+    parsed.fallbackEnabled && fallbackProvider && fallbackModel
+  );
+
   const saved = await prisma.aITaskRoute.upsert({
     where: { taskType: parsed.taskType },
     create: {
       taskType: parsed.taskType,
       provider: parsed.provider,
       model: parsed.model.trim(),
+      fallbackProvider,
+      fallbackModel,
+      fallbackEnabled,
       maxTokens: parsed.maxTokens ?? null,
       temperature: parsed.temperature ?? null,
       reasoningConfig: (parsed.reasoningConfig ?? undefined) as never,
@@ -540,6 +701,11 @@ export async function upsertAiTaskRoute(input: UpsertAiTaskRoute): Promise<AiTas
     update: {
       provider: parsed.provider,
       model: parsed.model.trim(),
+      ...(parsed.fallbackProvider !== undefined ? { fallbackProvider } : {}),
+      ...(parsed.fallbackModel !== undefined ? { fallbackModel } : {}),
+      ...(parsed.fallbackEnabled !== undefined
+        ? { fallbackEnabled: Boolean(parsed.fallbackEnabled) }
+        : {}),
       ...(parsed.maxTokens !== undefined ? { maxTokens: parsed.maxTokens } : {}),
       ...(parsed.temperature !== undefined ? { temperature: parsed.temperature } : {}),
       ...(parsed.reasoningConfig !== undefined
@@ -551,11 +717,20 @@ export async function upsertAiTaskRoute(input: UpsertAiTaskRoute): Promise<AiTas
 
   appCache.delPrefix('ai:');
 
+  const savedFbProvider = saved.fallbackProvider
+    ? AiProviderIdSchema.parse(saved.fallbackProvider)
+    : null;
+  const fbCreds = savedFbProvider ? await resolveProviderCredentials(savedFbProvider) : null;
+
   return {
     id: saved.id,
     taskType: AiTaskTypeSchema.parse(saved.taskType),
     provider: AiProviderIdSchema.parse(saved.provider),
     model: saved.model,
+    fallbackProvider: savedFbProvider,
+    fallbackModel: saved.fallbackModel ?? null,
+    fallbackEnabled: Boolean(saved.fallbackEnabled && savedFbProvider && saved.fallbackModel),
+    fallbackHasApiKey: Boolean(fbCreds?.apiKey),
     maxTokens: saved.maxTokens,
     temperature: saved.temperature,
     reasoningConfig: toJsonRecord(saved.reasoningConfig),
@@ -579,6 +754,9 @@ export async function deleteAiTaskRoute(taskType: AiTaskType): Promise<{
   appCache.delPrefix('ai:');
 
   const envRoute = resolveEnvTaskRoute(validTask);
+  const envFallback = resolveEnvTaskFallback(validTask);
+  const fbCreds = envFallback ? await resolveProviderCredentials(envFallback.provider) : null;
+
   return {
     deleted: Boolean(existing),
     taskType: validTask,
@@ -586,6 +764,10 @@ export async function deleteAiTaskRoute(taskType: AiTaskType): Promise<{
       taskType: validTask,
       provider: envRoute.provider,
       model: envRoute.model,
+      fallbackProvider: envFallback?.provider ?? null,
+      fallbackModel: envFallback?.model ?? null,
+      fallbackEnabled: Boolean(envFallback),
+      fallbackHasApiKey: Boolean(fbCreds?.apiKey),
       maxTokens: null,
       temperature: null,
       reasoningConfig: resolveEnvReasoningConfig(envRoute.provider, validTask),

@@ -1,6 +1,7 @@
 ﻿import type {
   AdminAdjustCredits,
   AdminUserView,
+  AiDetectionReportView,
   AiTaskType,
   AuthUserView,
   ChangePasswordRequest,
@@ -306,6 +307,7 @@ export async function fetchReports(params?: {
   studentId?: string;
   instructorId?: string;
   search?: string;
+  flaggedOnly?: boolean;
   limit?: number;
   offset?: number;
 }): Promise<ListReportsResponse['data']> {
@@ -314,6 +316,7 @@ export async function fetchReports(params?: {
   if (params?.studentId) search.set('studentId', params.studentId);
   if (params?.instructorId) search.set('instructorId', params.instructorId);
   if (params?.search?.trim()) search.set('search', params.search.trim());
+  if (params?.flaggedOnly) search.set('flaggedOnly', 'true');
   if (params?.limit !== undefined) search.set('limit', String(params.limit));
   if (params?.offset !== undefined) search.set('offset', String(params.offset));
   const query = search.toString();
@@ -748,4 +751,20 @@ export async function adjustAdminUserCredits(
     creditBalance: number;
     transaction: CreditTransactionView;
   }>(res);
+}
+
+
+export async function rerunReportAiDetection(
+  reportId: string
+): Promise<AiDetectionReportView> {
+  const res = await apiFetch<unknown>(
+    `/api/reports/${encodeURIComponent(reportId)}/ai-detect`,
+    {
+      method: 'POST',
+      headers: adminHeaders(),
+      body: JSON.stringify({}),
+      timeoutMs: 90_000
+    }
+  );
+  return unwrapData<AiDetectionReportView>(res);
 }

@@ -1,5 +1,5 @@
 import { jsPDF } from 'jspdf';
-import type { PersistedReport } from '@edumenai/shared';
+import { SOW_AI_DETECTION_DISCLAIMER, type PersistedReport } from '@edumenai/shared';
 
 type RgbTuple = readonly [number, number, number];
 type HighlightKind = 'correction' | 'suggestion' | false;
@@ -829,56 +829,190 @@ export function generateReportPdf(
     y += 5;
   }
 
-  // --- EXAM INTEGRITY AUDIT (ADMIN / INSTRUCTOR ONLY) ---
-  if (options?.includeIntegrity === true && report.integrityLog) {
-    const log = report.integrityLog;
-    const totalFlags =
-      log.totalViolations ||
-      log.tabSwitchCount +
-        log.windowBlurCount +
-        log.pasteBlockedCount +
-        log.copyBlockedCount +
-        log.rightClickBlockedCount;
-    const isClean = totalFlags === 0;
-
+  // --- ACADEMIC INTEGRITY AUDIT (ADMIN / INSTRUCTOR ONLY) ---
+  const ai = report.aiDetection;
+  const showAiScreening = Boolean(
+    ai &&
+      (ai.status === 'COMPLETED' || ai.status === 'SKIPPED') &&
+      ai.includeInInstructorPdf !== false
+  );
+  if (options?.includeIntegrity === true && (report.integrityLog || showAiScreening)) {
     checkPageBreak(30);
-    addSectionHeader('EXAM INTEGRITY AUDIT (STAFF ONLY)', colours.primary);
+    addSectionHeader('ACADEMIC INTEGRITY AUDIT (STAFF ONLY)', colours.primary);
 
-    const cardBg = isClean ? colours.lightGreen : colours.amberBg;
-    const cardInk = isClean ? colours.success : colours.amber;
-    doc.setFillColor(...cardBg);
-    doc.setDrawColor(...colours.borderGray);
-    doc.setLineWidth(0.3);
-    doc.roundedRect(margin.left, y, contentWidth, 21, 2, 2, 'FD');
+    // 1. AI Content Screening Sub-Block (COMPLETED or SKIPPED, when enabled in staff PDF)
+    if (showAiScreening && ai) {
+      const aiRes = ai.result;
+      const prob = ai.score ?? aiRes?.overallProbability ?? 0;
+      const threshold = ai.threshold ?? 65;
 
-    doc.setFontSize(8.5);
-    doc.setFont('helvetica', 'bold');
-    doc.setTextColor(...cardInk);
-    doc.text(
-      isClean
-        ? 'Status: Clean Session (0 Integrity Events Recorded)'
-        : `Status: ${totalFlags} Integrity Event${totalFlags === 1 ? '' : 's'} Flagged`,
-      margin.left + 4,
-      y + 5.5
-    );
+      const verdictLabel =
+        ai.status === 'SKIPPED'
+          ? 'SHORT TEXT (SKIPPED)'
+          : ai.flagged || aiRes?.verdict === 'FLAGGED_AI_ASSISTED'
+            ? 'FLAGGED AI-ASSISTED'
+            : aiRes?.verdict === 'MIXED_SIGNALS'
+              ? 'MIXED SIGNALS'
+              : 'LIKELY HUMAN';
 
-    doc.setFontSize(7.8);
-    doc.setFont('helvetica', 'normal');
-    doc.setTextColor(...colours.dark);
-    doc.text(
-      `Tab Switches: ${log.tabSwitchCount}   |   Window Blurs: ${log.windowBlurCount}   |   Paste Blocked: ${log.pasteBlockedCount}   |   Copy Blocked: ${log.copyBlockedCount}   |   Right-Click Blocked: ${log.rightClickBlockedCount}`,
-      margin.left + 4,
-      y + 11.5
-    );
+      const aiBg =
+        ai.status === 'SKIPPED'
+          ? colours.lightGrayBg
+          : ai.flagged || aiRes?.verdict === 'FLAGGED_AI_ASSISTED'
+            ? colours.amberBg
+            : aiRes?.verdict === 'MIXED_SIGNALS'
+              ? colours.amberBg
+              : colours.lightGreen;
+      const aiInk =
+        ai.status === 'SKIPPED'
+          ? colours.gray
+          : ai.flagged || aiRes?.verdict === 'FLAGGED_AI_ASSISTED'
+            ? colours.danger
+            : aiRes?.verdict === 'MIXED_SIGNALS'
+              ? colours.amber
+              : colours.success;
 
-    doc.setFontSize(7);
-    doc.setTextColor(...colours.gray);
-    doc.text(
-      'Note: Client-side browser telemetry captured during assessment; review in context alongside student work.',
-      margin.left + 4,
-      y + 17.5
-    );
-    y += 26;
+      checkPageBreak(22);
+      doc.setFillColor(...aiBg);
+      doc.setDrawColor(...colours.borderGray);
+      doc.setLineWidth(0.3);
+      doc.roundedRect(margin.left, y, contentWidth, aiRes ? 17 : 12, 2, 2, 'FD');
+
+      doc.setFontSize(8.5);
+      doc.setFont('helvetica', 'bold');
+      doc.setTextColor(...aiInk);
+      const headline =
+        ai.status === 'SKIPPED'
+          ? `AI Content Screening: ${verdictLabel}`
+          : `AI Content Screening: ${prob}% Estimated AI Probability (Threshold: ${threshold}%) - ${verdictLabel}`;
+      doc.text(pdfSafe(headline), margin.left + 4, y + 5.5);
+
+      if (aiRes) {
+        doc.setFontSize(7.6);
+        doc.setFont('helvetica', 'normal');
+        doc.setTextColor(...colours.dark);
+        doc.text(
+          pdfSafe(
+            `Stylometric: ${aiRes.stylometricScore}%  |  Burstiness: ${aiRes.burstinessScore}%  |  Perplexity: ${aiRes.perplexityScore}%  |  Words: ${aiRes.localMetrics.wordCount}  |  Burstiness CV: ${aiRes.localMetrics.burstinessIndex.toFixed(2)}`
+          ),
+          margin.left + 4,
+          y + 12.2
+        );
+      }
+
+      y += (aiRes ? 17 : 12) + 4;
+
+      if (aiRes?.summary) {
+        addWrappedText(`Educator Summary: ${aiRes.summary}`, margin.left + 2, contentWidth - 4, 8, 4.1);
+        y += 2;
+      }
+
+      // Up to 4 Flagged Passages
+      const passages = (aiRes?.flaggedSections ?? []).slice(0, 4);
+      if (passages.length > 0) {
+        checkPageBreak(10);
+        doc.setFontSize(8);
+        doc.setFont('helvetica', 'bold');
+        doc.setTextColor(...colours.primary);
+        doc.text(`Flagged Passages (${passages.length})`, margin.left + 2, y);
+        y += 4.5;
+
+        for (const sec of passages) {
+          const excerptLines = doc.splitTextToSize(
+            pdfSafe(`"${sec.excerpt}"`),
+            contentWidth - 10
+          ) as string[];
+          const reasonLines = doc.splitTextToSize(
+            pdfSafe(`[${sec.signalType.toUpperCase()} · ${sec.probability}%] ${sec.reason}`),
+            contentWidth - 10
+          ) as string[];
+          const boxH = (excerptLines.length + reasonLines.length) * 3.7 + 6;
+          checkPageBreak(boxH + 3);
+
+          doc.setFillColor(...colours.lightGrayBg);
+          doc.setDrawColor(...colours.borderGray);
+          doc.setLineWidth(0.25);
+          doc.roundedRect(margin.left + 2, y, contentWidth - 4, boxH, 1.5, 1.5, 'FD');
+
+          let py = y + 4.2;
+          doc.setFontSize(7.5);
+          doc.setFont('helvetica', 'italic');
+          doc.setTextColor(...colours.dark);
+          for (const line of excerptLines) {
+            doc.text(line, margin.left + 5, py);
+            py += 3.7;
+          }
+          doc.setFont('helvetica', 'normal');
+          doc.setTextColor(...colours.gray);
+          for (const line of reasonLines) {
+            doc.text(line, margin.left + 5, py);
+            py += 3.7;
+          }
+          y += boxH + 2.5;
+        }
+      }
+
+      // Mandatory SOW Clause 5 Disclaimer
+      doc.setTextColor(...colours.gray);
+      addWrappedText(
+        `Disclaimer: ${aiRes?.disclaimer || SOW_AI_DETECTION_DISCLAIMER}`,
+        margin.left + 2,
+        contentWidth - 4,
+        7,
+        3.5
+      );
+      y += 4;
+    }
+
+    // 2. Client-Side Exam Telemetry Sub-Block
+    if (report.integrityLog) {
+      const log = report.integrityLog;
+      const totalFlags =
+        log.totalViolations ||
+        log.tabSwitchCount +
+          log.windowBlurCount +
+          log.pasteBlockedCount +
+          log.copyBlockedCount +
+          log.rightClickBlockedCount;
+      const isClean = totalFlags === 0;
+
+      checkPageBreak(26);
+      const cardBg = isClean ? colours.lightGreen : colours.amberBg;
+      const cardInk = isClean ? colours.success : colours.amber;
+      doc.setFillColor(...cardBg);
+      doc.setDrawColor(...colours.borderGray);
+      doc.setLineWidth(0.3);
+      doc.roundedRect(margin.left, y, contentWidth, 21, 2, 2, 'FD');
+
+      doc.setFontSize(8.5);
+      doc.setFont('helvetica', 'bold');
+      doc.setTextColor(...cardInk);
+      doc.text(
+        isClean
+          ? 'Browser Telemetry: Clean Session (0 Integrity Events Recorded)'
+          : `Browser Telemetry: ${totalFlags} Integrity Event${totalFlags === 1 ? '' : 's'} Flagged`,
+        margin.left + 4,
+        y + 5.5
+      );
+
+      doc.setFontSize(7.8);
+      doc.setFont('helvetica', 'normal');
+      doc.setTextColor(...colours.dark);
+      doc.text(
+        `Tab Switches: ${log.tabSwitchCount}   |   Window Blurs: ${log.windowBlurCount}   |   Paste Blocked: ${log.pasteBlockedCount}   |   Copy Blocked: ${log.copyBlockedCount}   |   Right-Click Blocked: ${log.rightClickBlockedCount}`,
+        margin.left + 4,
+        y + 11.5
+      );
+
+      doc.setFontSize(7);
+      doc.setTextColor(...colours.gray);
+      doc.text(
+        'Note: Client-side browser telemetry captured during assessment; review in context alongside student work.',
+        margin.left + 4,
+        y + 17.5
+      );
+      y += 26;
+    }
   }
 
   // --- PAGE NUMBERS FOOTER (Page X of Y) ---

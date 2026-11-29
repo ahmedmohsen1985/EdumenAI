@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { IntegrityLogSchema } from './credits.schema.js';
+import { AiDetectionReportViewSchema } from './integrity.schema.js';
 import { MarkingReportSchema } from './marking-report.schema.js';
 import { TranscriptionSchema } from './transcription.schema.js';
 
@@ -118,6 +119,7 @@ export const PersistedReportSchema = z.object({
   isPreview: z.boolean().optional(),
   formData: z.record(z.unknown()).nullable().optional(),
   integrityLog: IntegrityLogSchema.nullable().optional(),
+  aiDetection: AiDetectionReportViewSchema.nullable().optional(),
   mediaAttachments: z.array(MediaAttachmentSchema).nullable().optional(),
   marks: MarkingReportSchema.shape.marks,
   justification: MarkingReportSchema.shape.justification,

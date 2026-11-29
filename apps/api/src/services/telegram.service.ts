@@ -2,6 +2,7 @@ import {
   type CreateTelegramTarget,
   CreateTelegramTargetSchema,
   type MarkingReport,
+  SOW_AI_DETECTION_DISCLAIMER,
   type TelegramConfigView,
   type TelegramTargetView,
   type UpdateTelegramTarget,
@@ -780,6 +781,46 @@ export async function sendTeacherError(
 📱 <b>Telegram:</b> ${escapeTelegramHtml(studentInfo?.telegram || studentInfo?.telegramId || 'N/A')}
 
 ❌ <b>Error:</b> ${escapeTelegramHtml(errorMessage)}
+`;
+
+  const results: TelegramApiResult[] = [];
+  for (const chatId of resolvedTargets) {
+    const res = await sendTelegramMessage(chatId, msg);
+    if (res) results.push(res);
+  }
+  return results;
+}
+
+export async function sendTeacherAiIntegrityAlert(params: {
+  studentName: string;
+  exerciseTitle: string;
+  score: number;
+  threshold: number;
+  summary: string;
+  reportId: string;
+  ownerId?: string | null;
+}): Promise<TelegramApiResult[] | null> {
+  const resolvedTargets = await resolveTargetChatIds(undefined, { ownerId: params.ownerId });
+  if (resolvedTargets.length === 0) {
+    logger.warn('[Telegram] sendTeacherAiIntegrityAlert skipped: no teacher targets configured.');
+    return null;
+  }
+
+  const safeTitle = escapeTelegramHtml(params.exerciseTitle || 'Assessment');
+  const safeStudent = escapeTelegramHtml(params.studentName || 'Unknown');
+  const safeSummary = escapeTelegramHtml(params.summary || '');
+  const safeDisclaimer = escapeTelegramHtml(SOW_AI_DETECTION_DISCLAIMER);
+
+  const msg = `
+⚠️ <b>EdumenAI Academic Integrity Alert — ${safeTitle}</b>
+👤 <b>Student:</b> ${safeStudent}
+🧪 <b>Estimated AI Signal:</b> <b>${params.score}%</b> (Alert threshold: ${params.threshold}%)
+🆔 <b>Report ID:</b> <code>${escapeTelegramHtml(params.reportId)}</code>
+
+📝 <b>Screening Note:</b>
+${safeSummary}
+
+<i>${safeDisclaimer}</i>
 `;
 
   const results: TelegramApiResult[] = [];

@@ -1,7 +1,9 @@
 import { Prisma, type User } from '@prisma/client';
 import {
+  AiDetectionResultSchema,
   IntegrityLogSchema,
   MediaAttachmentSchema,
+  type AiDetectionReportView,
   type ErrorItem,
   type IntegrityLog,
   type Justification,
@@ -13,6 +15,7 @@ import {
 } from '@edumenai/shared';
 import { appCache } from '../lib/cache.js';
 import { prisma, TX_OPTIONS } from '../lib/prisma.js';
+import { getIntegrityConfig } from './ai-detector.service.js';
 import { HttpError } from './exercise.service.js';
 
 export interface EvaluationUsageMetrics {
@@ -59,6 +62,7 @@ export interface ListReportsParams {
   studentId?: string;
   instructorId?: string;
   search?: string;
+  flaggedOnly?: boolean;
   includePreview?: boolean;
   limit?: number;
   offset?: number;
@@ -116,7 +120,7 @@ type ReportWithRelations = Prisma.EvaluationReportGetPayload<{
 
 function mapReportToPersisted(
   record: ReportWithRelations,
-  options?: { includeIntegrity?: boolean }
+  options?: { includeIntegrity?: boolean; includeAiScreeningInPdf?: boolean }
 ): PersistedReport {
   const { submission } = record;
   const transcriptionMeta =
@@ -134,10 +138,32 @@ function mapReportToPersisted(
       : null;
 
   let integrityLog: IntegrityLog | null = null;
-  if (options?.includeIntegrity === true && submission.integrityLog != null) {
-    const parsedIntegrity = IntegrityLogSchema.safeParse(submission.integrityLog);
-    if (parsedIntegrity.success) {
-      integrityLog = parsedIntegrity.data;
+  let aiDetection: AiDetectionReportView | null = null;
+  if (options?.includeIntegrity === true) {
+    if (submission.integrityLog != null) {
+      const parsedIntegrity = IntegrityLogSchema.safeParse(submission.integrityLog);
+      if (parsedIntegrity.success) {
+        integrityLog = parsedIntegrity.data;
+      }
+    }
+    if (record.aiDetectionStatus != null) {
+      const parsedAiResult =
+        record.aiDetectionResult != null
+          ? AiDetectionResultSchema.safeParse(record.aiDetectionResult)
+          : null;
+      aiDetection = {
+        status: record.aiDetectionStatus,
+        score: record.aiDetectionScore ?? null,
+        flagged: record.aiDetectionFlagged,
+        threshold: record.aiDetectionThreshold ?? null,
+        includeInInstructorPdf: options.includeAiScreeningInPdf ?? true,
+        provider: record.aiDetectionProvider ?? null,
+        model: record.aiDetectionModel ?? null,
+        tokens: record.aiDetectionTokens ?? null,
+        latencyMs: record.aiDetectionLatencyMs ?? null,
+        detectedAt: record.aiDetectedAt ? record.aiDetectedAt.toISOString() : null,
+        result: parsedAiResult?.success ? parsedAiResult.data : null
+      };
     }
   }
 
@@ -207,6 +233,7 @@ function mapReportToPersisted(
     isPreview: submission.isPreview,
     formData,
     integrityLog,
+    aiDetection,
     mediaAttachments,
     marks: {
       content: record.marksContent,
@@ -297,7 +324,7 @@ export async function createEvaluatedSubmission(
     submissionId: created.submissionId,
     reportId: created.id,
     isPreview,
-    report: mapReportToPersisted(created)
+    report: mapReportToPersisted(created, { includeIntegrity: false })
   };
 }
 
@@ -365,11 +392,16 @@ export async function listReports(params: ListReportsParams = {}): Promise<ListR
     });
   }
 
+  const includeIntegrity = Boolean(
+    isAdminOverride || viewerUser?.role === 'ADMIN' || viewerUser?.role === 'INSTRUCTOR'
+  );
+
   const where: Prisma.EvaluationReportWhereInput = {
-    submission: andConditions.length > 0 ? { AND: andConditions } : {}
+    submission: andConditions.length > 0 ? { AND: andConditions } : {},
+    ...(params.flaggedOnly && includeIntegrity ? { aiDetectionFlagged: true } : {})
   };
 
-  const [rows, total] = await Promise.all([
+  const [rows, total, integrityCfg] = await Promise.all([
     prisma.evaluationReport.findMany({
       where,
       include: REPORT_INCLUDE,
@@ -377,15 +409,16 @@ export async function listReports(params: ListReportsParams = {}): Promise<ListR
       take: limit,
       skip: offset
     }),
-    prisma.evaluationReport.count({ where })
+    prisma.evaluationReport.count({ where }),
+    includeIntegrity ? getIntegrityConfig().catch(() => null) : Promise.resolve(null)
   ]);
 
-  const includeIntegrity = Boolean(
-    isAdminOverride || viewerUser?.role === 'ADMIN' || viewerUser?.role === 'INSTRUCTOR'
-  );
+  const includeAiScreeningInPdf = integrityCfg?.includeInInstructorPdf ?? true;
 
   return {
-    items: rows.map((row) => mapReportToPersisted(row, { includeIntegrity })),
+    items: rows.map((row) =>
+      mapReportToPersisted(row, { includeIntegrity, includeAiScreeningInPdf })
+    ),
     total
   };
 }
@@ -428,9 +461,11 @@ export async function getReportAccessContext(
   const includeIntegrity = Boolean(
     isAdminOverride || viewerUser?.role === 'ADMIN' || viewerUser?.role === 'INSTRUCTOR'
   );
+  const integrityCfg = includeIntegrity ? await getIntegrityConfig().catch(() => null) : null;
+  const includeAiScreeningInPdf = integrityCfg?.includeInInstructorPdf ?? true;
 
   return {
-    report: mapReportToPersisted(record, { includeIntegrity }),
+    report: mapReportToPersisted(record, { includeIntegrity, includeAiScreeningInPdf }),
     studentTelegramId: record.submission.student?.telegramId ?? null,
     parentTelegramId: record.submission.student?.parentTelegramId ?? null,
     submissionInstructorId: record.submission.instructorId,
@@ -522,7 +557,8 @@ export async function getInstructorOverviewStats(
     myExercisesCount,
     publishedExercisesCount,
     totalSubmissionsCount,
-    recentRows
+    recentRows,
+    integrityCfg
   ] = await Promise.all([
     prisma.studentInstructor.count({
       where: { instructorId, status: 'APPROVED' }
@@ -552,8 +588,11 @@ export async function getInstructorOverviewStats(
       include: REPORT_INCLUDE,
       orderBy: { createdAt: 'desc' },
       take: 5
-    })
+    }),
+    getIntegrityConfig().catch(() => null)
   ]);
+
+  const includeAiScreeningInPdf = integrityCfg?.includeInInstructorPdf ?? true;
 
   return {
     approvedStudentsCount,
@@ -562,7 +601,7 @@ export async function getInstructorOverviewStats(
     publishedExercisesCount,
     totalSubmissionsCount,
     recentSubmissions: recentRows.map((row) =>
-      mapReportToPersisted(row, { includeIntegrity: true })
+      mapReportToPersisted(row, { includeIntegrity: true, includeAiScreeningInPdf })
     )
   };
 }

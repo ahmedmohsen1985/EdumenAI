@@ -20,7 +20,10 @@ import {
   RefreshCw,
   RotateCcw,
   Save,
+  ScanSearch,
   ScanText,
+  ShieldAlert,
+  ShieldCheck,
   Sparkles,
   Zap
 } from 'lucide-react';
@@ -36,6 +39,7 @@ import {
 } from '../../lib/admin-settings-api';
 import { getCached, isCacheFresh } from '../../lib/client-cache';
 import { PageEntrance } from '../ui/MotionPrimitives';
+import { IntegritySettingsCard } from './IntegritySettingsCard';
 import { TokenMetricsAndBilling } from './TokenMetricsAndBilling';
 
 interface ProviderMeta {
@@ -117,6 +121,12 @@ const TASK_META: Record<AiTaskType, TaskMeta> = {
     highlightNote:
       'Powers future Listening & Speaking exercises via Whisper or multimodal audio models.',
     icon: Headphones
+  },
+  ai_detection: {
+    taskType: 'ai_detection',
+    title: 'AI Content Detector',
+    subtitle: 'Background Stylometric, Burstiness & Perplexity Screening',
+    icon: ScanSearch
   }
 };
 
@@ -132,6 +142,9 @@ interface ProviderFormState {
 interface RouteFormState {
   provider: AiProviderId;
   model: string;
+  fallbackEnabled: boolean;
+  fallbackProvider: AiProviderId;
+  fallbackModel: string;
   thinkingEffort: string;
   maxTokens: string;
   isActive: boolean;
@@ -213,15 +226,57 @@ export function AiSettingsManager(): React.ReactElement {
   });
   const [routeForms, setRouteForms] = useState<Record<AiTaskType, RouteFormState>>(() => {
     const base: Record<AiTaskType, RouteFormState> = {
-      vision: { provider: 'google', model: '', thinkingEffort: '', maxTokens: '', isActive: true },
-      evaluation: { provider: 'google', model: '', thinkingEffort: '', maxTokens: '', isActive: true },
-      audio: { provider: 'openai', model: 'whisper-1', thinkingEffort: '', maxTokens: '', isActive: true }
+      vision: {
+        provider: 'google',
+        model: '',
+        fallbackEnabled: false,
+        fallbackProvider: 'openai',
+        fallbackModel: 'gpt-4o',
+        thinkingEffort: '',
+        maxTokens: '',
+        isActive: true
+      },
+      evaluation: {
+        provider: 'google',
+        model: '',
+        fallbackEnabled: false,
+        fallbackProvider: 'openai',
+        fallbackModel: 'gpt-4o',
+        thinkingEffort: '',
+        maxTokens: '',
+        isActive: true
+      },
+      audio: {
+        provider: 'openai',
+        model: 'whisper-1',
+        fallbackEnabled: false,
+        fallbackProvider: 'google',
+        fallbackModel: 'gemini-2.5-flash',
+        thinkingEffort: '',
+        maxTokens: '',
+        isActive: true
+      },
+      ai_detection: {
+        provider: 'google',
+        model: 'gemini-2.5-flash',
+        fallbackEnabled: false,
+        fallbackProvider: 'openai',
+        fallbackModel: 'gpt-4o-mini',
+        thinkingEffort: '',
+        maxTokens: '',
+        isActive: true
+      }
     };
     if (cachedAi) {
       for (const r of cachedAi.routes) {
+        const defaultFbProvider: AiProviderId = r.provider === 'google' ? 'openai' : 'google';
         base[r.taskType] = {
           provider: r.provider,
           model: r.model,
+          fallbackEnabled: Boolean(r.fallbackEnabled),
+          fallbackProvider: r.fallbackProvider ?? defaultFbProvider,
+          fallbackModel:
+            r.fallbackModel ?? MODEL_PRESETS_BY_PROVIDER[r.fallbackProvider ?? defaultFbProvider][0] ?? '',
           thinkingEffort: extractThinkingEffort(r.reasoningConfig),
           maxTokens: r.maxTokens !== null && r.maxTokens !== undefined ? String(r.maxTokens) : '',
           isActive: r.isActive
@@ -272,9 +327,18 @@ export function AiSettingsManager(): React.ReactElement {
       setRouteForms((prev) => {
         const next = { ...prev };
         for (const r of data.routes) {
+          const defaultFbProvider: AiProviderId = r.provider === 'google' ? 'openai' : 'google';
+          const fbProvider = r.fallbackProvider ?? prev[r.taskType]?.fallbackProvider ?? defaultFbProvider;
           next[r.taskType] = {
             provider: r.provider,
             model: r.model,
+            fallbackEnabled: Boolean(r.fallbackEnabled),
+            fallbackProvider: fbProvider,
+            fallbackModel:
+              r.fallbackModel ??
+              prev[r.taskType]?.fallbackModel ??
+              MODEL_PRESETS_BY_PROVIDER[fbProvider][0] ??
+              '',
             thinkingEffort: extractThinkingEffort(r.reasoningConfig),
             maxTokens: r.maxTokens !== null && r.maxTokens !== undefined ? String(r.maxTokens) : '',
             isActive: r.isActive
@@ -406,6 +470,17 @@ export function AiSettingsManager(): React.ReactElement {
       maxTokens = parsedTokens;
     }
 
+    if (form.fallbackEnabled && !form.fallbackModel.trim()) {
+      setRouteStatus((prev) => ({
+        ...prev,
+        [taskType]: {
+          ok: false,
+          message: 'Fallback model name is required when Automatic Fallback is enabled.'
+        }
+      }));
+      return;
+    }
+
     setSavingRoute(taskType);
     setRouteStatus((prev) => ({ ...prev, [taskType]: undefined }));
 
@@ -413,6 +488,9 @@ export function AiSettingsManager(): React.ReactElement {
       await saveAiTaskRoute(taskType, {
         provider: form.provider,
         model: form.model.trim(),
+        fallbackEnabled: form.fallbackEnabled,
+        fallbackProvider: form.fallbackEnabled ? form.fallbackProvider : null,
+        fallbackModel: form.fallbackEnabled ? form.fallbackModel.trim() : null,
         temperature: null,
         reasoningConfig: form.thinkingEffort
           ? {
@@ -791,12 +869,19 @@ export function AiSettingsManager(): React.ReactElement {
               </h2>
             </div>
 
-            <div className="grid gap-5 lg:grid-cols-3">
+            <div className="grid gap-5 lg:grid-cols-2">
               {routes.map((route) => {
                 const meta = TASK_META[route.taskType];
                 const Icon = meta.icon;
                 const form = routeForms[route.taskType];
                 const presets = MODEL_PRESETS_BY_PROVIDER[form.provider];
+                const fallbackPresets = MODEL_PRESETS_BY_PROVIDER[form.fallbackProvider];
+                const fallbackProviderCfg = providers.find(
+                  (p) => p.provider === form.fallbackProvider
+                );
+                const fallbackKeyReady = Boolean(
+                  fallbackProviderCfg ? fallbackProviderCfg.hasApiKey : route.fallbackHasApiKey
+                );
                 const status = routeStatus[route.taskType];
                 const isSaving = savingRoute === route.taskType;
                 const isResetting = resettingRoute === route.taskType;
@@ -990,6 +1075,132 @@ export function AiSettingsManager(): React.ReactElement {
                         <span className="font-medium text-zinc-700">Route Active</span>
                       </label>
 
+                      {/* Automatic Fallback Redundancy Sub-Panel */}
+                      <div className="space-y-3 rounded-xl border border-zinc-200/80 bg-white/55 p-3.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-bold text-zinc-800">
+                            <input
+                              type="checkbox"
+                              checked={form.fallbackEnabled}
+                              onChange={(e) =>
+                                setRouteForms((prev) => ({
+                                  ...prev,
+                                  [route.taskType]: {
+                                    ...prev[route.taskType],
+                                    fallbackEnabled: e.target.checked
+                                  }
+                                }))
+                              }
+                              className="h-4 w-4 rounded border-zinc-300 text-zinc-900 focus:ring-zinc-900"
+                            />
+                            <span>Enable Automatic Fallback Redundancy</span>
+                          </label>
+
+                          {form.fallbackEnabled && (
+                            <span
+                              className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
+                                fallbackKeyReady
+                                  ? 'border-emerald-200 bg-emerald-50/90 text-emerald-700'
+                                  : 'border-amber-300/80 bg-amber-50/90 text-amber-800'
+                              }`}
+                            >
+                              {fallbackKeyReady ? (
+                                <>
+                                  <ShieldCheck className="h-3 w-3" />
+                                  Fallback Ready
+                                </>
+                              ) : (
+                                <>
+                                  <ShieldAlert className="h-3 w-3" />
+                                  API Key Missing
+                                </>
+                              )}
+                            </span>
+                          )}
+                        </div>
+
+                        {form.fallbackEnabled && (
+                          <div className="space-y-2.5 border-t border-zinc-200/60 pt-2.5">
+                            <div className="grid gap-2.5 sm:grid-cols-2">
+                              <div>
+                                <label className="block text-[11px] font-semibold text-zinc-600">
+                                  Fallback Provider
+                                </label>
+                                <select
+                                  value={form.fallbackProvider}
+                                  onChange={(e) => {
+                                    const nextFb = e.target.value as AiProviderId;
+                                    setRouteForms((prev) => ({
+                                      ...prev,
+                                      [route.taskType]: {
+                                        ...prev[route.taskType],
+                                        fallbackProvider: nextFb,
+                                        fallbackModel:
+                                          MODEL_PRESETS_BY_PROVIDER[nextFb][0] ??
+                                          prev[route.taskType].fallbackModel
+                                      }
+                                    }));
+                                  }}
+                                  className="glass-input mt-1 !py-1.5 !text-xs"
+                                >
+                                  {Object.values(PROVIDER_META).map((p) => (
+                                    <option key={p.id} value={p.id}>
+                                      {p.title}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+
+                              <div>
+                                <label className="block text-[11px] font-semibold text-zinc-600">
+                                  Fallback Model
+                                </label>
+                                <input
+                                  type="text"
+                                  value={form.fallbackModel}
+                                  onChange={(e) =>
+                                    setRouteForms((prev) => ({
+                                      ...prev,
+                                      [route.taskType]: {
+                                        ...prev[route.taskType],
+                                        fallbackModel: e.target.value
+                                      }
+                                    }))
+                                  }
+                                  placeholder="e.g. gpt-4o"
+                                  className="glass-input mt-1 !py-1.5 !text-xs"
+                                />
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap gap-1.5">
+                              {fallbackPresets.map((preset) => (
+                                <button
+                                  key={preset}
+                                  type="button"
+                                  onClick={() =>
+                                    setRouteForms((prev) => ({
+                                      ...prev,
+                                      [route.taskType]: {
+                                        ...prev[route.taskType],
+                                        fallbackModel: preset
+                                      }
+                                    }))
+                                  }
+                                  className={`rounded-lg border px-2 py-0.5 text-[10px] font-medium transition-colors ${
+                                    form.fallbackModel === preset
+                                      ? 'border-zinc-900 bg-zinc-900 text-white'
+                                      : 'border-zinc-200/80 bg-white/70 text-zinc-700 hover:border-zinc-400'
+                                  }`}
+                                >
+                                  {preset}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
                       {status && (
                         <div
                           className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-medium ${
@@ -1045,6 +1256,8 @@ export function AiSettingsManager(): React.ReactElement {
               })}
             </div>
           </section>
+
+          <IntegritySettingsCard />
 
           <TokenMetricsAndBilling />
         </>

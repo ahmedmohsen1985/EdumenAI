@@ -29,6 +29,10 @@ import {
   upsertAiTaskRoute
 } from '../services/ai-settings.service.js';
 import {
+  getIntegrityConfig,
+  updateIntegrityConfig
+} from '../services/ai-detector.service.js';
+import {
   createTelegramTarget,
   deleteTelegramTarget,
   getTelegramConfigView,
@@ -386,6 +390,25 @@ router.get('/metrics/tokens', async (req: Request, res: Response, next: NextFunc
     const rawDays = typeof req.query.days === 'string' ? Number.parseInt(req.query.days, 10) : 30;
     const days = Number.isFinite(rawDays) ? rawDays : 30;
     const data = await getTokenConsumptionMetrics(days);
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Academic Integrity & AI Content Detector Settings
+router.get('/settings/integrity', async (_req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const data = await getIntegrityConfig();
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.put('/settings/integrity', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const data = await updateIntegrityConfig(req.body);
     res.json({ success: true, data });
   } catch (err) {
     next(err);

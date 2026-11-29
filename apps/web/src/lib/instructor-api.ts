@@ -55,6 +55,7 @@ export interface InstructorSubmissionsQuery {
   exerciseCode?: string;
   studentId?: string;
   search?: string;
+  flaggedOnly?: boolean;
   limit?: number;
   offset?: number;
 }
@@ -99,6 +100,7 @@ export async function fetchInstructorSubmissions(
   if (params.exerciseCode) search.set('exerciseCode', params.exerciseCode);
   if (params.studentId) search.set('studentId', params.studentId);
   if (params.search?.trim()) search.set('search', params.search.trim());
+  if (params.flaggedOnly) search.set('flaggedOnly', 'true');
   if (params.limit !== undefined) search.set('limit', String(params.limit));
   if (params.offset !== undefined) search.set('offset', String(params.offset));
   const qs = search.toString();

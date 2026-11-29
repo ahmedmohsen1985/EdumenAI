@@ -26,7 +26,10 @@ export {
   type AiUsageMetrics
 };
 
-const PROVIDER_ADAPTERS: Record<AiProviderId, (params: AiAdapterParams) => Promise<AiAdapterResult>> = {
+const PROVIDER_ADAPTERS: Record<
+  AiProviderId,
+  (params: AiAdapterParams) => Promise<AiAdapterResult>
+> = {
   google: callGoogleAdapter,
   openai: callOpenAiAdapter,
   openrouter: callOpenRouterAdapter,
@@ -52,7 +55,27 @@ function resolveMaxOutputTokens(
     if (envVisionMax > 0) return envVisionMax;
     return provider === 'anthropic' ? 8192 : 16384;
   }
+  if (taskType === 'ai_detection') {
+    return 2048;
+  }
   return 4096;
+}
+
+export function isFallbackEligibleError(err: AiServiceError): boolean {
+  return (
+    err.code === 'AI_TIMEOUT' ||
+    err.code === 'PROVIDER_OVERLOADED' ||
+    err.code === 'QUOTA_EXCEEDED' ||
+    err.code === 'MISSING_API_KEY' ||
+    (err.code === 'AI_PROVIDER_ERROR' && err.statusCode >= 500)
+  );
+}
+
+export interface FallbackOriginInfo {
+  provider: AiProviderId;
+  model: string;
+  code: string;
+  message: string;
 }
 
 export interface InvokeAiModelParams {
@@ -75,6 +98,8 @@ export interface InvokeAiModelResult {
   model: string;
   usage: AiUsageMetrics;
   latencyMs: number;
+  usedFallback?: boolean;
+  fallbackFrom?: FallbackOriginInfo | null;
 }
 
 export function isLengthTruncated(finishReason: string | null | undefined): boolean {
@@ -98,8 +123,22 @@ export async function invokeAiModel({
   const { provider, model, apiKey, envVarName, baseUrl, reasoningConfig, extraConfig } = resolved;
   const providerLabel = PROVIDER_DISPLAY_NAMES[provider] || provider;
 
+  const fallback = resolved.fallback;
+  const canUseFallback = Boolean(
+    fallback &&
+      fallback.apiKey &&
+      PROVIDER_ADAPTERS[fallback.provider] &&
+      (fallback.provider !== provider || fallback.model !== model)
+  );
+
+  const effectiveTemperature = resolved.temperature ?? temperature;
+  const resolvedFiles =
+    Array.isArray(files) && files.length > 0 ? files : file ? [file] : [];
+
+  let primaryError: AiServiceError | null = null;
+
   if (!apiKey) {
-    throw new AiServiceError({
+    primaryError = new AiServiceError({
       message: `${providerLabel} API key (${envVarName}) is not configured in settings or .env for ${taskType} tasks.`,
       statusCode: 500,
       code: 'MISSING_API_KEY',
@@ -107,54 +146,141 @@ export async function invokeAiModel({
       model,
       taskType
     });
-  }
+  } else {
+    const adapter = PROVIDER_ADAPTERS[provider];
+    if (!adapter) {
+      throw new AiServiceError({
+        message: `No adapter implemented for AI provider '${provider}'.`,
+        statusCode: 500,
+        code: 'UNSUPPORTED_PROVIDER',
+        provider,
+        model,
+        taskType
+      });
+    }
 
-  const adapter = PROVIDER_ADAPTERS[provider];
-  if (!adapter) {
-    throw new AiServiceError({
-      message: `No adapter implemented for AI provider '${provider}'.`,
-      statusCode: 500,
-      code: 'UNSUPPORTED_PROVIDER',
+    const effectiveMaxTokens = resolveMaxOutputTokens(
       provider,
-      model,
-      taskType
-    });
+      taskType,
+      maxOutputTokens,
+      resolved.maxTokens
+    );
+    const keyTail = apiKey.length > 6 ? apiKey.slice(-6) : 'KEY';
+
+    logger.info(
+      {
+        taskType,
+        operationName,
+        provider,
+        model,
+        routeSource: resolved.routeSource,
+        keySource: resolved.keySource,
+        keyTail,
+        maxTokens: effectiveMaxTokens
+      },
+      `[AI Gateway] [${taskType.toUpperCase()}] ${operationName}: invoking '${model}' on ${providerLabel}`
+    );
+
+    const startedAt = Date.now();
+    try {
+      const rawOutput = await adapter({
+        provider,
+        taskType,
+        apiKey,
+        baseUrl,
+        model,
+        systemPrompt,
+        userPrompt,
+        file: resolvedFiles[0] ?? null,
+        files: resolvedFiles,
+        jsonSchema,
+        schemaName,
+        temperature: effectiveTemperature,
+        maxOutputTokens: effectiveMaxTokens,
+        timeoutMs: env.aiTimeoutMs,
+        reasoningConfig,
+        extraConfig
+      });
+
+      const latencyMs = Date.now() - startedAt;
+      const text = String(rawOutput.text || '').trim();
+      const finishReason = rawOutput.finishReason || 'stop';
+
+      logger.info(
+        { taskType, operationName, provider, model, finishReason, latencyMs },
+        `[AI Gateway] [${taskType.toUpperCase()}] ${operationName} succeeded`
+      );
+
+      return {
+        text,
+        finishReason,
+        provider,
+        model,
+        latencyMs,
+        usedFallback: false,
+        fallbackFrom: null,
+        usage: {
+          promptTokens: rawOutput.promptTokens,
+          completionTokens: rawOutput.completionTokens,
+          totalTokens: rawOutput.totalTokens,
+          latencyMs
+        }
+      };
+    } catch (err) {
+      const classified = classifyAiProviderError(provider, model, taskType, err);
+      logger.error(
+        {
+          taskType,
+          operationName,
+          provider,
+          model,
+          code: classified.code,
+          statusCode: classified.statusCode,
+          message: classified.message
+        },
+        `[AI Gateway] [${taskType.toUpperCase()}] ${operationName} failed`
+      );
+      primaryError = classified;
+    }
   }
 
-  const effectiveMaxTokens = resolveMaxOutputTokens(
-    provider,
+  if (!primaryError || !isFallbackEligibleError(primaryError) || !canUseFallback || !fallback) {
+    throw primaryError;
+  }
+
+  const fbProvider = fallback.provider;
+  const fbModel = fallback.model;
+  const fbLabel = PROVIDER_DISPLAY_NAMES[fbProvider] || fbProvider;
+  const fbAdapter = PROVIDER_ADAPTERS[fbProvider];
+  const fbMaxTokens = resolveMaxOutputTokens(
+    fbProvider,
     taskType,
     maxOutputTokens,
     resolved.maxTokens
   );
-  const effectiveTemperature = resolved.temperature ?? temperature;
-  const keyTail = apiKey.length > 6 ? apiKey.slice(-6) : 'KEY';
 
-  logger.info(
+  logger.warn(
     {
       taskType,
       operationName,
-      provider,
-      model,
-      routeSource: resolved.routeSource,
-      keySource: resolved.keySource,
-      keyTail,
-      maxTokens: effectiveMaxTokens
+      primaryProvider: provider,
+      primaryModel: model,
+      primaryCode: primaryError.code,
+      primaryMessage: primaryError.message,
+      fallbackProvider: fbProvider,
+      fallbackModel: fbModel
     },
-    `[AI Gateway] [${taskType.toUpperCase()}] ${operationName}: invoking '${model}' on ${providerLabel}`
+    `[AI Gateway] [${taskType.toUpperCase()}] ${operationName}: primary failed (${primaryError.code}); executing automatic fallback '${fbModel}' on ${fbLabel}`
   );
 
-  const resolvedFiles =
-    Array.isArray(files) && files.length > 0 ? files : file ? [file] : [];
-
-  const startedAt = Date.now();
+  const fbStartedAt = Date.now();
   try {
-    const rawOutput = await adapter({
-      provider,
+    const fbRaw = await fbAdapter({
+      provider: fbProvider,
       taskType,
-      apiKey,
-      baseUrl,
-      model,
+      apiKey: fallback.apiKey,
+      baseUrl: fallback.baseUrl,
+      model: fbModel,
       systemPrompt,
       userPrompt,
       file: resolvedFiles[0] ?? null,
@@ -162,49 +288,74 @@ export async function invokeAiModel({
       jsonSchema,
       schemaName,
       temperature: effectiveTemperature,
-      maxOutputTokens: effectiveMaxTokens,
+      maxOutputTokens: fbMaxTokens,
       timeoutMs: env.aiTimeoutMs,
-      reasoningConfig,
-      extraConfig
+      reasoningConfig: null,
+      extraConfig: fallback.extraConfig
     });
 
-    const latencyMs = Date.now() - startedAt;
-    const text = String(rawOutput.text || '').trim();
-    const finishReason = rawOutput.finishReason || 'stop';
+    const latencyMs = Date.now() - fbStartedAt;
+    const text = String(fbRaw.text || '').trim();
+    const finishReason = fbRaw.finishReason || 'stop';
 
     logger.info(
-      { taskType, operationName, provider, model, finishReason, latencyMs },
-      `[AI Gateway] [${taskType.toUpperCase()}] ${operationName} succeeded`
+      {
+        taskType,
+        operationName,
+        provider: fbProvider,
+        model: fbModel,
+        finishReason,
+        latencyMs,
+        usedFallback: true
+      },
+      `[AI Gateway] [${taskType.toUpperCase()}] ${operationName} succeeded via fallback`
     );
 
     return {
       text,
       finishReason,
-      provider,
-      model,
+      provider: fbProvider,
+      model: fbModel,
       latencyMs,
+      usedFallback: true,
+      fallbackFrom: {
+        provider,
+        model,
+        code: primaryError.code,
+        message: primaryError.message
+      },
       usage: {
-        promptTokens: rawOutput.promptTokens,
-        completionTokens: rawOutput.completionTokens,
-        totalTokens: rawOutput.totalTokens,
+        promptTokens: fbRaw.promptTokens,
+        completionTokens: fbRaw.completionTokens,
+        totalTokens: fbRaw.totalTokens,
         latencyMs
       }
     };
-  } catch (err) {
-    const classified = classifyAiProviderError(provider, model, taskType, err);
+  } catch (fbErr) {
+    const fbClassified = classifyAiProviderError(fbProvider, fbModel, taskType, fbErr);
     logger.error(
       {
         taskType,
         operationName,
-        provider,
-        model,
-        code: classified.code,
-        statusCode: classified.statusCode,
-        message: classified.message
+        primaryProvider: provider,
+        primaryModel: model,
+        fallbackProvider: fbProvider,
+        fallbackModel: fbModel,
+        fallbackCode: fbClassified.code,
+        fallbackMessage: fbClassified.message
       },
-      `[AI Gateway] [${taskType.toUpperCase()}] ${operationName} failed`
+      `[AI Gateway] [${taskType.toUpperCase()}] ${operationName} fallback also failed`
     );
-    throw classified;
+
+    throw new AiServiceError({
+      message: `Primary (${providerLabel} ${model}: ${primaryError.message}) and fallback (${fbLabel} ${fbModel}: ${fbClassified.message}) both failed.`,
+      statusCode: fbClassified.statusCode,
+      code: fbClassified.code,
+      provider: fbProvider,
+      model: fbModel,
+      taskType,
+      isQuotaError: primaryError.isQuotaError && fbClassified.isQuotaError
+    });
   }
 }
 
@@ -222,6 +373,134 @@ export interface TranscribeAudioResult {
   model: string;
   usage: AiUsageMetrics;
   latencyMs: number;
+  usedFallback?: boolean;
+  fallbackFrom?: FallbackOriginInfo | null;
+}
+
+async function executeSingleTranscribeAttempt(params: {
+  provider: AiProviderId;
+  model: string;
+  apiKey: string;
+  baseUrl: string;
+  fileBuffer: Buffer;
+  mimeType: string;
+  filename: string;
+  language?: string;
+  prompt?: string;
+}): Promise<{
+  text: string;
+  provider: AiProviderId;
+  model: string;
+  usage: AiUsageMetrics;
+  latencyMs: number;
+}> {
+  const { provider, model, apiKey, baseUrl, fileBuffer, mimeType, filename, language, prompt } =
+    params;
+  const providerLabel = PROVIDER_DISPLAY_NAMES[provider] || provider;
+  const startedAt = Date.now();
+
+  if (provider === 'google') {
+    const ai = getGoogleClient(apiKey);
+    const response = await ai.models.generateContent({
+      model,
+      contents: [
+        { inlineData: { data: fileBuffer.toString('base64'), mimeType } },
+        {
+          text:
+            prompt?.trim() ||
+            'Transcribe the audio verbatim as clean plain text without adding commentary.'
+        }
+      ],
+      config: {
+        temperature: 0,
+        abortSignal: AbortSignal.timeout(env.aiTimeoutMs)
+      }
+    });
+
+    const latencyMs = Date.now() - startedAt;
+    const usageMeta = response.usageMetadata;
+    const usage: AiUsageMetrics = {
+      promptTokens:
+        typeof usageMeta?.promptTokenCount === 'number' ? usageMeta.promptTokenCount : null,
+      completionTokens:
+        typeof usageMeta?.candidatesTokenCount === 'number'
+          ? usageMeta.candidatesTokenCount
+          : null,
+      totalTokens:
+        typeof usageMeta?.totalTokenCount === 'number' ? usageMeta.totalTokenCount : null,
+      latencyMs
+    };
+
+    return {
+      text: (response.text || '').trim(),
+      provider,
+      model,
+      usage,
+      latencyMs
+    };
+  }
+
+  if (provider === 'openai' || provider === 'openrouter') {
+    const cleanBaseUrl = baseUrl.replace(/\/+$/, '');
+    const url = `${cleanBaseUrl}/audio/transcriptions`;
+    const formData = new FormData();
+    formData.append('file', new Blob([new Uint8Array(fileBuffer)], { type: mimeType }), filename);
+    formData.append('model', model);
+    if (language) formData.append('language', language);
+    if (prompt) formData.append('prompt', prompt);
+
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`
+      },
+      body: formData,
+      signal: AbortSignal.timeout(env.aiTimeoutMs)
+    });
+
+    const rawText = await response.text();
+    let parsed: Record<string, unknown> = {};
+    try {
+      parsed = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : {};
+    } catch {
+      parsed = { text: rawText };
+    }
+
+    if (!response.ok) {
+      const err = new Error(
+        typeof (parsed.error as Record<string, unknown> | undefined)?.message === 'string'
+          ? String((parsed.error as Record<string, unknown>).message)
+          : rawText || `HTTP ${response.status}`
+      ) as Error & { statusCode?: number; error?: unknown };
+      err.statusCode = response.status;
+      err.error = parsed.error ?? parsed;
+      throw err;
+    }
+
+    const latencyMs = Date.now() - startedAt;
+    const text = typeof parsed.text === 'string' ? parsed.text.trim() : '';
+    return {
+      text,
+      provider,
+      model,
+      latencyMs,
+      usage: {
+        promptTokens: null,
+        completionTokens: null,
+        totalTokens: null,
+        latencyMs
+      }
+    };
+  }
+
+  throw new AiServiceError({
+    message: `Audio transcription is not supported on ${providerLabel}. Use OpenAI (whisper-1) or Google Gemini.`,
+    statusCode: 400,
+    code: 'UNSUPPORTED_AUDIO_PROVIDER',
+    provider,
+    model,
+    taskType: 'audio'
+  });
 }
 
 export async function transcribeAudio({
@@ -235,8 +514,17 @@ export async function transcribeAudio({
   const { provider, model, apiKey, envVarName, baseUrl } = resolved;
   const providerLabel = PROVIDER_DISPLAY_NAMES[provider] || provider;
 
+  const fallback = resolved.fallback;
+  const canUseFallback = Boolean(
+    fallback &&
+      fallback.apiKey &&
+      (fallback.provider !== provider || fallback.model !== model)
+  );
+
+  let primaryError: AiServiceError | null = null;
+
   if (!apiKey) {
-    throw new AiServiceError({
+    primaryError = new AiServiceError({
       message: `${providerLabel} API key (${envVarName}) is not configured in settings or .env for audio tasks.`,
       statusCode: 500,
       code: 'MISSING_API_KEY',
@@ -244,113 +532,79 @@ export async function transcribeAudio({
       model,
       taskType: 'audio'
     });
+  } else {
+    try {
+      const res = await executeSingleTranscribeAttempt({
+        provider,
+        model,
+        apiKey,
+        baseUrl,
+        fileBuffer,
+        mimeType,
+        filename,
+        language,
+        prompt
+      });
+      return {
+        ...res,
+        usedFallback: false,
+        fallbackFrom: null
+      };
+    } catch (err) {
+      primaryError = classifyAiProviderError(provider, model, 'audio', err);
+    }
   }
 
-  const startedAt = Date.now();
+  if (!primaryError || !isFallbackEligibleError(primaryError) || !canUseFallback || !fallback) {
+    throw primaryError;
+  }
+
+  const fbLabel = PROVIDER_DISPLAY_NAMES[fallback.provider] || fallback.provider;
+  logger.warn(
+    {
+      taskType: 'audio',
+      primaryProvider: provider,
+      primaryModel: model,
+      primaryCode: primaryError.code,
+      fallbackProvider: fallback.provider,
+      fallbackModel: fallback.model
+    },
+    `[AI Gateway] [AUDIO] Primary failed (${primaryError.code}); executing automatic fallback '${fallback.model}' on ${fbLabel}`
+  );
+
   try {
-    if (provider === 'google') {
-      const ai = getGoogleClient(apiKey);
-      const response = await ai.models.generateContent({
-        model,
-        contents: [
-          { inlineData: { data: fileBuffer.toString('base64'), mimeType } },
-          {
-            text:
-              prompt?.trim() ||
-              'Transcribe the audio verbatim as clean plain text without adding commentary.'
-          }
-        ],
-        config: {
-          temperature: 0,
-          abortSignal: AbortSignal.timeout(env.aiTimeoutMs)
-        }
-      });
-
-      const latencyMs = Date.now() - startedAt;
-      const usageMeta = response.usageMetadata;
-      const usage: AiUsageMetrics = {
-        promptTokens:
-          typeof usageMeta?.promptTokenCount === 'number' ? usageMeta.promptTokenCount : null,
-        completionTokens:
-          typeof usageMeta?.candidatesTokenCount === 'number'
-            ? usageMeta.candidatesTokenCount
-            : null,
-        totalTokens:
-          typeof usageMeta?.totalTokenCount === 'number' ? usageMeta.totalTokenCount : null,
-        latencyMs
-      };
-
-      return {
-        text: (response.text || '').trim(),
-        provider,
-        model,
-        usage,
-        latencyMs
-      };
-    }
-
-    if (provider === 'openai' || provider === 'openrouter') {
-      const cleanBaseUrl = baseUrl.replace(/\/+$/, '');
-      const url = `${cleanBaseUrl}/audio/transcriptions`;
-      const formData = new FormData();
-      formData.append('file', new Blob([new Uint8Array(fileBuffer)], { type: mimeType }), filename);
-      formData.append('model', model);
-      if (language) formData.append('language', language);
-      if (prompt) formData.append('prompt', prompt);
-
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${apiKey}`
-        },
-        body: formData,
-        signal: AbortSignal.timeout(env.aiTimeoutMs)
-      });
-
-      const rawText = await response.text();
-      let parsed: Record<string, unknown> = {};
-      try {
-        parsed = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : {};
-      } catch {
-        parsed = { text: rawText };
-      }
-
-      if (!response.ok) {
-        const err = new Error(
-          typeof (parsed.error as Record<string, unknown> | undefined)?.message === 'string'
-            ? String((parsed.error as Record<string, unknown>).message)
-            : rawText || `HTTP ${response.status}`
-        ) as Error & { statusCode?: number; error?: unknown };
-        err.statusCode = response.status;
-        err.error = parsed.error ?? parsed;
-        throw err;
-      }
-
-      const latencyMs = Date.now() - startedAt;
-      const text = typeof parsed.text === 'string' ? parsed.text.trim() : '';
-      return {
-        text,
-        provider,
-        model,
-        latencyMs,
-        usage: {
-          promptTokens: null,
-          completionTokens: null,
-          totalTokens: null,
-          latencyMs
-        }
-      };
-    }
-
-    throw new AiServiceError({
-      message: `Audio transcription is not supported on ${providerLabel}. Use OpenAI (whisper-1) or Google Gemini.`,
-      statusCode: 400,
-      code: 'UNSUPPORTED_AUDIO_PROVIDER',
-      provider,
-      model,
-      taskType: 'audio'
+    const fbRes = await executeSingleTranscribeAttempt({
+      provider: fallback.provider,
+      model: fallback.model,
+      apiKey: fallback.apiKey,
+      baseUrl: fallback.baseUrl,
+      fileBuffer,
+      mimeType,
+      filename,
+      language,
+      prompt
     });
-  } catch (err) {
-    throw classifyAiProviderError(provider, model, 'audio', err);
+
+    return {
+      ...fbRes,
+      usedFallback: true,
+      fallbackFrom: {
+        provider,
+        model,
+        code: primaryError.code,
+        message: primaryError.message
+      }
+    };
+  } catch (fbErr) {
+    const fbClassified = classifyAiProviderError(fallback.provider, fallback.model, 'audio', fbErr);
+    throw new AiServiceError({
+      message: `Primary (${providerLabel} ${model}: ${primaryError.message}) and fallback (${fbLabel} ${fallback.model}: ${fbClassified.message}) both failed.`,
+      statusCode: fbClassified.statusCode,
+      code: fbClassified.code,
+      provider: fallback.provider,
+      model: fallback.model,
+      taskType: 'audio',
+      isQuotaError: primaryError.isQuotaError && fbClassified.isQuotaError
+    });
   }
 }

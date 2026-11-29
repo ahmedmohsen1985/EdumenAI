@@ -5,10 +5,12 @@ import type {
   AiTaskType,
   CreateTelegramTarget,
   PlatformBillingConfigView,
+  PlatformIntegrityConfigView,
   TelegramConfigView,
   TelegramTargetView,
   TokenMetricsResponse,
   UpdateBillingConfig,
+  UpdateIntegrityConfig,
   UpdateTelegramTarget,
   UpsertAiProviderConfig,
   UpsertAiTaskRoute,
@@ -21,6 +23,7 @@ export const ADMIN_SETTINGS_CACHE_KEYS = {
   ai: 'admin:ai',
   telegram: 'admin:telegram',
   billing: 'admin:billing',
+  integrity: 'admin:integrity',
   tokenMetrics: (days: number) => `admin:metrics:tokens:${days}`
 } as const;
 
@@ -254,4 +257,34 @@ export async function fetchTokenMetrics(
     },
     { ttlMs: 30_000, force: options?.force }
   );
+}
+
+
+export async function fetchIntegrityConfig(options?: {
+  force?: boolean;
+}): Promise<PlatformIntegrityConfigView> {
+  return fetchWithCache(
+    ADMIN_SETTINGS_CACHE_KEYS.integrity,
+    async () => {
+      const res = await adminFetch<{ success: true; data: PlatformIntegrityConfigView }>(
+        '/api/admin/settings/integrity'
+      );
+      return res.data;
+    },
+    { ttlMs: 30_000, force: options?.force }
+  );
+}
+
+export async function updateIntegrityConfig(
+  input: UpdateIntegrityConfig
+): Promise<PlatformIntegrityConfigView> {
+  const res = await adminFetch<{ success: true; data: PlatformIntegrityConfigView }>(
+    '/api/admin/settings/integrity',
+    {
+      method: 'PUT',
+      body: JSON.stringify(input)
+    }
+  );
+  invalidateCache('admin:integrity');
+  return res.data;
 }

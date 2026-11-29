@@ -178,3 +178,80 @@ export const TRANSCRIPTION_JSON_SCHEMA = {
   },
   required: ['pages_detected', 'writer_handwriting_profile', 'genuine_spelling_errors', 'transcription']
 } as const;
+
+/**
+ * Structured JSON Schema for Background AI Content Detection & Academic Integrity Screening.
+ */
+export const AI_DETECTION_JSON_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    overall_probability: {
+      type: 'integer',
+      description:
+        'Estimated percentage probability (0 to 100) that the submission contains substantial AI-generated or AI-rewritten phrasing.'
+    },
+    confidence: {
+      type: 'string',
+      enum: ['LOW', 'MEDIUM', 'HIGH'],
+      description: 'Confidence level in the probabilistic estimate given text length and ESL context.'
+    },
+    stylometric_score: {
+      type: 'integer',
+      description: '0-100 stylometric uniformity / formulaic LLM phrasing indicator.'
+    },
+    burstiness_score: {
+      type: 'integer',
+      description:
+        '0-100 AI-likeness indicator derived from low sentence-length variance and uniform structural rhythm (higher = more AI-like uniformity).'
+    },
+    perplexity_score: {
+      type: 'integer',
+      description:
+        '0-100 AI-likeness indicator derived from predictable token transitions and generic polish (higher = lower human perplexity / more AI-like).'
+    },
+    summary: {
+      type: 'string',
+      description:
+        'Concise 1-3 sentence neutral educator screening note explaining the statistical signals observed.'
+    },
+    flagged_sections: {
+      type: 'array',
+      description:
+        'Up to 5 short verbatim excerpts from the student text that exhibit strong AI-assisted patterns (empty array if mostly human).',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          excerpt: {
+            type: 'string',
+            description: 'Verbatim excerpt copied from the student submission (max 400 chars).'
+          },
+          probability: {
+            type: 'integer',
+            description: 'Estimated AI-assistance probability (0 to 100) for this specific passage.'
+          },
+          signal_type: {
+            type: 'string',
+            enum: ['stylometric', 'burstiness', 'perplexity', 'mixed'],
+            description: 'Primary statistical signal observed in this passage.'
+          },
+          reason: {
+            type: 'string',
+            description: 'Brief pedagogical explanation of the statistical indicator in this excerpt.'
+          }
+        },
+        required: ['excerpt', 'probability', 'signal_type', 'reason']
+      }
+    }
+  },
+  required: [
+    'overall_probability',
+    'confidence',
+    'stylometric_score',
+    'burstiness_score',
+    'perplexity_score',
+    'summary',
+    'flagged_sections'
+  ]
+} as const;

@@ -8,6 +8,7 @@ import {
   getReportAccessContext,
   listReports
 } from '../services/submission.service.js';
+import { runAiContentScreeningForReport } from '../services/ai-detector.service.js';
 import { dispatchFullReportWithPdf, type TelegramStudentInfo } from '../services/telegram.service.js';
 import { isExplicitAdminAuthorized } from '../middleware/admin-auth.middleware.js';
 
@@ -84,6 +85,7 @@ router.get('/', async (req: Request, res: Response, next: NextFunction): Promise
       typeof req.query.search === 'string' && req.query.search.trim()
         ? req.query.search.trim()
         : undefined;
+    const flaggedOnly = req.query.flaggedOnly === 'true';
     const includePreview = req.query.includePreview === 'true' && isAdminOverride;
     const limit = typeof req.query.limit === 'string' ? Number.parseInt(req.query.limit, 10) : 20;
     const offset = typeof req.query.offset === 'string' ? Number.parseInt(req.query.offset, 10) : 0;
@@ -95,6 +97,7 @@ router.get('/', async (req: Request, res: Response, next: NextFunction): Promise
       studentId,
       instructorId,
       search,
+      flaggedOnly,
       includePreview,
       limit: Number.isFinite(limit) ? limit : 20,
       offset: Number.isFinite(offset) ? offset : 0
@@ -121,6 +124,50 @@ router.get('/:id', async (req: Request, res: Response, next: NextFunction): Prom
     res.json({
       success: true,
       data: ctx.report
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/:id/ai-detect', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const reportId = String(req.params.id || '');
+    const authUser = res.locals.authUser as User | undefined;
+    const authorizedAdmin = isExplicitAdminAuthorized(req, res);
+
+    if (!authorizedAdmin && !authUser) {
+      res.status(401).json({
+        success: false,
+        code: 'AUTH_REQUIRED',
+        error: 'Authentication is required.'
+      });
+      return;
+    }
+
+    const isAllowedStaff =
+      authorizedAdmin ||
+      authUser?.role === 'ADMIN' ||
+      (authUser?.role === 'INSTRUCTOR' && authUser.accountStatus === 'ACTIVE');
+
+    if (!isAllowedStaff) {
+      res.status(403).json({
+        success: false,
+        code: 'FORBIDDEN',
+        error: 'Only instructors and administrators can run AI content screening.'
+      });
+      return;
+    }
+
+    await getReportAccessContext(reportId, authUser ?? null, authorizedAdmin);
+    const data = await runAiContentScreeningForReport(reportId, {
+      manual: true,
+      suppressTelegram: true
+    });
+
+    res.json({
+      success: true,
+      data
     });
   } catch (err) {
     next(err);

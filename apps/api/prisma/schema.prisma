@@ -208,16 +208,39 @@ model AIProviderConfig {
 }
 
 model AITaskRoute {
-  id              String   @id @default(cuid())
-  taskType        String   @unique // "vision" | "evaluation" | "audio"
-  provider        String
-  model           String
-  maxTokens       Int?
-  temperature     Float?
-  reasoningConfig Json?
-  isActive        Boolean  @default(true)
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  id               String   @id @default(cuid())
+  taskType         String   @unique // "vision" | "evaluation" | "audio" | "ai_detection"
+  provider         String
+  model            String
+  fallbackProvider String?
+  fallbackModel    String?
+  fallbackEnabled  Boolean  @default(false)
+  maxTokens        Int?
+  temperature      Float?
+  reasoningConfig  Json?
+  isActive         Boolean  @default(true)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+}
+
+enum AiDetectionStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+  SKIPPED
+}
+
+model PlatformIntegrityConfig {
+  id                     String   @id @default(cuid())
+  key                    String   @unique @default("default")
+  aiDetectorEnabled      Boolean  @default(true)
+  sensitivityThreshold   Int      @default(65)
+  minWordCount           Int      @default(50)
+  includeInInstructorPdf Boolean  @default(true)
+  alertTeacherOnTelegram Boolean  @default(false)
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
 }
 
 model TelegramConfig {
@@ -366,24 +389,36 @@ model CreditTransaction {
 }
 
 model EvaluationReport {
-  id               String     @id @default(cuid())
-  submissionId     String     @unique
-  submission       Submission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
-  marksContent     Int
-  marksContentMax  Int
-  marksLanguage    Int
-  marksLanguageMax Int
-  marksTotal       Int
-  marksTotalMax    Int
-  justification    Json
-  errors           Json
-  contentFeedback  Json
-  correctedVersion String     @db.Text
-  provider         String
-  model            String
-  promptTokens     Int?
-  completionTokens Int?
-  totalTokens      Int?
-  latencyMs        Int?
-  createdAt        DateTime   @default(now())
+  id                   String             @id @default(cuid())
+  submissionId         String             @unique
+  submission           Submission         @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  marksContent         Int
+  marksContentMax      Int
+  marksLanguage        Int
+  marksLanguageMax     Int
+  marksTotal           Int
+  marksTotalMax        Int
+  justification        Json
+  errors               Json
+  contentFeedback      Json
+  correctedVersion     String             @db.Text
+  provider             String
+  model                String
+  promptTokens         Int?
+  completionTokens     Int?
+  totalTokens          Int?
+  latencyMs            Int?
+  aiDetectionStatus    AiDetectionStatus?
+  aiDetectionScore     Int?
+  aiDetectionFlagged   Boolean            @default(false)
+  aiDetectionThreshold Int?
+  aiDetectionResult    Json?
+  aiDetectionProvider  String?
+  aiDetectionModel     String?
+  aiDetectionTokens    Int?
+  aiDetectionLatencyMs Int?
+  aiDetectedAt         DateTime?
+  createdAt            DateTime           @default(now())
+
+  @@index([aiDetectionFlagged, createdAt])
 }

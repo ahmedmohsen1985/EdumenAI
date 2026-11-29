@@ -3,7 +3,12 @@
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import type { IntegrityEventType, PersistedReport } from '@edumenai/shared';
+import {
+  SOW_AI_DETECTION_DISCLAIMER,
+  type AiDetectionSignalType,
+  type IntegrityEventType,
+  type PersistedReport
+} from '@edumenai/shared';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertCircle,
@@ -14,8 +19,11 @@ import {
   Download,
   FileText,
   Image as ImageIcon,
+  Info,
   Loader2,
   Printer,
+  RefreshCw,
+  ScanSearch,
   Send,
   ShieldCheck,
   Trash2
@@ -23,12 +31,14 @@ import {
 import {
   deleteReport,
   fetchReportById,
+  rerunReportAiDetection,
   sendReportToTelegram,
   type TelegramDispatchResult
 } from '../lib/api';
 import { generateReportPdf } from '../lib/pdf';
 import { useAuth } from './auth/AuthProvider';
 import { HighlightedText } from './HighlightedText';
+import { IntegrityAuditBadge, countTelemetryFlags } from './reports/IntegrityAuditBadge';
 import { PageEntrance, SPRING_GENTLE, SPRING_SNAPPY } from './ui/MotionPrimitives';
 
 interface ReportViewProps {
@@ -96,6 +106,19 @@ function formatIntegrityEventLabel(type: IntegrityEventType): string {
   }
 }
 
+function formatSignalTypeLabel(type: AiDetectionSignalType): string {
+  switch (type) {
+    case 'stylometric':
+      return 'Stylometric';
+    case 'burstiness':
+      return 'Burstiness';
+    case 'perplexity':
+      return 'Perplexity';
+    case 'mixed':
+      return 'Mixed Signals';
+  }
+}
+
 export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
   const router = useRouter();
   const { user } = useAuth();
@@ -112,8 +135,64 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
   const [confirmDelete, setConfirmDelete] = useState<boolean>(false);
   const [isDeleting, setIsDeleting] = useState<boolean>(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [isRescanningAi, setIsRescanningAi] = useState<boolean>(false);
+  const [aiRescanError, setAiRescanError] = useState<string | null>(null);
 
   const isStaff = user?.role === 'ADMIN' || user?.role === 'INSTRUCTOR';
+  const aiStatus = report?.aiDetection?.status;
+  const shouldPollAiDetection =
+    isStaff && (aiStatus === 'PENDING' || aiStatus === 'PROCESSING');
+
+  // Auto-poll background AI Content Detector while PENDING / PROCESSING (every 2.5s, max 15 polls)
+  useEffect(() => {
+    if (!shouldPollAiDetection || !report) return undefined;
+
+    let cancelled = false;
+    let pollCount = 0;
+    const maxPolls = 15;
+    const currentId = report.id;
+
+    const timer = window.setInterval(() => {
+      pollCount += 1;
+      if (pollCount > maxPolls) {
+        window.clearInterval(timer);
+        return;
+      }
+      void fetchReportById(currentId)
+        .then((fresh) => {
+          if (cancelled) return;
+          setReport(fresh);
+          const nextStatus = fresh.aiDetection?.status;
+          if (nextStatus !== 'PENDING' && nextStatus !== 'PROCESSING') {
+            window.clearInterval(timer);
+          }
+        })
+        .catch(() => {
+          // Non-blocking poll retry
+        });
+    }, 2500);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [report?.id, shouldPollAiDetection]);
+
+  const handleRescanAiDetection = async (): Promise<void> => {
+    if (!report || !isStaff || isRescanningAi) return;
+    setIsRescanningAi(true);
+    setAiRescanError(null);
+    try {
+      const updated = await rerunReportAiDetection(report.id);
+      setReport((prev) => (prev ? { ...prev, aiDetection: updated } : prev));
+    } catch (err: unknown) {
+      setAiRescanError(
+        err instanceof Error ? err.message : 'Failed to re-run AI content screening.'
+      );
+    } finally {
+      setIsRescanningAi(false);
+    }
+  };
   const canDelete = Boolean(
     report &&
       (user?.role === 'ADMIN' ||
@@ -570,130 +649,368 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
         </div>
       </section>
 
-      {/* Modular Exam Integrity Audit Card (ADMIN / INSTRUCTOR ONLY — NEVER shown to Students) */}
-      {isStaff && report.integrityLog && (() => {
-        const log = report.integrityLog;
-        const totalFlags =
-          log.totalViolations ||
-          log.tabSwitchCount +
-            log.windowBlurCount +
-            log.pasteBlockedCount +
-            log.copyBlockedCount +
-            log.rightClickBlockedCount;
-        const isClean = totalFlags === 0;
+      {/* Modular Academic Integrity Audit Card (ADMIN / INSTRUCTOR ONLY — NEVER shown to Students) */}
+      {isStaff && (() => {
+        const log = report.integrityLog ?? null;
+        const ai = report.aiDetection ?? null;
+        const aiResult = ai?.result ?? null;
+        const totalFlags = countTelemetryFlags(log);
+        const telemetryClean = totalFlags === 0;
+        const probability = ai?.score ?? aiResult?.overallProbability ?? 0;
+        const threshold = ai?.threshold ?? 65;
+
+        const barColorClass = ai?.flagged
+          ? 'bg-rose-500'
+          : aiResult?.verdict === 'MIXED_SIGNALS'
+            ? 'bg-amber-500'
+            : 'bg-emerald-500';
 
         return (
           <section
-            aria-label="Exam Integrity Audit"
+            aria-label="Academic Integrity Audit"
             className="glass-panel overflow-hidden p-6 print:hidden"
           >
+            {/* Card Header */}
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-900/[0.06] pb-3.5">
               <div className="flex items-center gap-2.5">
                 <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-zinc-900 text-white shadow-sm">
                   <ShieldCheck className="h-4 w-4" />
                 </span>
                 <div>
-                  <h2 className="text-base font-bold text-zinc-950">Exam Integrity Audit</h2>
+                  <h2 className="text-base font-bold text-zinc-950">Academic Integrity Audit</h2>
                   <p className="text-xs text-zinc-500">
-                    Staff-only client-side browser telemetry (hidden from students)
+                    Staff-only AI content screening &amp; browser exam telemetry (hidden from
+                    students)
                   </p>
                 </div>
               </div>
 
-              <span
-                className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 py-1 text-xs font-semibold ${
-                  isClean
-                    ? 'border-emerald-200 bg-emerald-50/85 text-emerald-700'
-                    : 'border-amber-300/80 bg-amber-50/90 text-amber-900'
-                }`}
-              >
-                {isClean ? (
-                  <CheckCircle2 className="h-3.5 w-3.5" />
-                ) : (
-                  <AlertTriangle className="h-3.5 w-3.5" />
-                )}
-                {isClean
-                  ? 'Clean Session'
-                  : `${totalFlags} Integrity Flag${totalFlags === 1 ? '' : 's'}`}
-              </span>
-            </div>
-
-            <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-              {[
-                { label: 'Tab Switches', count: log.tabSwitchCount },
-                { label: 'Window Blurs', count: log.windowBlurCount },
-                { label: 'Paste Blocked', count: log.pasteBlockedCount },
-                { label: 'Copy Blocked', count: log.copyBlockedCount },
-                { label: 'Right-Click Blocked', count: log.rightClickBlockedCount }
-              ].map((metric) => (
-                <div
-                  key={metric.label}
-                  className={`rounded-xl border px-3.5 py-2.5 ${
-                    metric.count > 0
-                      ? 'border-amber-200/80 bg-amber-50/60'
-                      : 'border-white/80 bg-white/60 ring-1 ring-zinc-900/[0.04]'
-                  }`}
-                >
-                  <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-                    {metric.label}
-                  </div>
-                  <div
-                    className={`mt-1 text-xl font-extrabold tabular-nums ${
-                      metric.count > 0 ? 'text-amber-900' : 'text-zinc-900'
-                    }`}
-                  >
-                    {metric.count}
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            {log.events.length > 0 && (
-              <div className="mt-4 border-t border-zinc-900/[0.06] pt-3">
+              <div className="flex flex-wrap items-center gap-2">
+                {(ai || log) && <IntegrityAuditBadge aiDetection={ai} integrityLog={log} />}
                 <button
                   type="button"
-                  onClick={() => setShowIntegrityEvents((prev) => !prev)}
-                  aria-expanded={showIntegrityEvents}
-                  className="flex w-full items-center justify-between text-xs font-semibold text-zinc-700 hover:text-zinc-950"
+                  disabled={
+                    isRescanningAi || ai?.status === 'PENDING' || ai?.status === 'PROCESSING'
+                  }
+                  onClick={() => void handleRescanAiDetection()}
+                  className="glass-btn-secondary !rounded-xl !px-3 !py-1.5 !text-xs"
                 >
-                  <span>Timestamped Telemetry Log ({log.events.length} event{log.events.length === 1 ? '' : 's'})</span>
-                  <ChevronDown
-                    className={`h-4 w-4 text-zinc-500 transition-transform duration-200 ${
-                      showIntegrityEvents ? 'rotate-180' : ''
-                    }`}
-                  />
-                </button>
-
-                <AnimatePresence initial={false}>
-                  {showIntegrityEvents && (
-                    <motion.ul
-                      key="integrity-events"
-                      initial={{ height: 0, opacity: 0 }}
-                      animate={{ height: 'auto', opacity: 1 }}
-                      exit={{ height: 0, opacity: 0 }}
-                      transition={SPRING_GENTLE}
-                      className="mt-3 max-h-56 divide-y divide-zinc-900/[0.05] overflow-y-auto rounded-xl border border-zinc-900/[0.06] bg-white/70 text-xs"
-                    >
-                      {log.events.map((ev, idx) => (
-                        <li key={idx} className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2">
-                          <div className="flex items-center gap-2">
-                            <span className="shrink-0 whitespace-nowrap rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
-                              {formatIntegrityEventLabel(ev.type)}
-                            </span>
-                            {ev.detail && <span className="text-zinc-600">{ev.detail}</span>}
-                          </div>
-                          <span className="font-mono text-[11px] text-zinc-400">
-                            {new Date(ev.timestamp).toLocaleTimeString('en-GB', {
-                              hour: '2-digit',
-                              minute: '2-digit',
-                              second: '2-digit'
-                            })}
-                          </span>
-                        </li>
-                      ))}
-                    </motion.ul>
+                  {isRescanningAi ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <RefreshCw className="h-3.5 w-3.5" />
                   )}
-                </AnimatePresence>
+                  <span>{isRescanningAi ? 'Scanning...' : ai ? 'Re-Scan' : 'Run AI Scan'}</span>
+                </button>
+              </div>
+            </div>
+
+            {aiRescanError && (
+              <div
+                role="alert"
+                className="mt-4 flex items-center gap-2 rounded-xl border border-rose-200/80 bg-rose-50/85 px-3.5 py-2.5 text-xs font-medium text-rose-800"
+              >
+                <AlertCircle className="h-4 w-4 shrink-0" />
+                <span>{aiRescanError}</span>
+              </div>
+            )}
+
+            {/* Empty State when report predates M2 or screening was disabled at submission */}
+            {!ai && (
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-zinc-900/[0.06] bg-white/65 px-4 py-3.5 text-xs text-zinc-600">
+                <div className="flex items-center gap-2">
+                  <ScanSearch className="h-4 w-4 text-zinc-500" />
+                  <span>
+                    Not yet screened — click <strong className="text-zinc-900">Run AI Scan</strong>{' '}
+                    to analyze stylometric, burstiness, and perplexity signals.
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {/* Sub-Card 1: AI Content Screening */}
+            {ai && (
+              <div className="mt-4 space-y-4 rounded-2xl border border-zinc-900/[0.06] bg-white/65 p-4 sm:p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-zinc-600">
+                    <ScanSearch className="h-4 w-4 text-zinc-700" />
+                    <span>AI Content Screening</span>
+                  </div>
+                  {ai.provider && ai.model && (
+                    <span className="text-[11px] font-medium text-zinc-400">
+                      {ai.provider} · {ai.model}
+                      {ai.latencyMs !== null ? ` · ${ai.latencyMs}ms` : ''}
+                    </span>
+                  )}
+                </div>
+
+                {ai.status === 'PENDING' || ai.status === 'PROCESSING' ? (
+                  <div className="flex items-center gap-2.5 rounded-xl border border-zinc-200/80 bg-white/80 px-4 py-3 text-xs text-zinc-700">
+                    <Loader2 className="h-4 w-4 shrink-0 animate-spin text-zinc-700" />
+                    <span>
+                      Running background stylometric, burstiness &amp; perplexity analysis... This
+                      panel updates automatically.
+                    </span>
+                  </div>
+                ) : ai.status === 'FAILED' ? (
+                  <div className="flex items-center gap-2.5 rounded-xl border border-rose-200/80 bg-rose-50/85 px-4 py-3 text-xs text-rose-800">
+                    <AlertTriangle className="h-4 w-4 shrink-0" />
+                    <span>
+                      {aiResult?.errorMessage ||
+                        'AI Content Screening could not complete. Click Re-Scan to try again.'}
+                    </span>
+                  </div>
+                ) : ai.status === 'SKIPPED' ? (
+                  <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/80 px-4 py-3 text-xs text-zinc-600">
+                    <span className="font-semibold text-zinc-800">Short Text — Screening Skipped: </span>
+                    {aiResult?.summary ||
+                      'Submission was shorter than the minimum word count required for reliable stylometric screening.'}
+                  </div>
+                ) : aiResult ? (
+                  <div className="space-y-4">
+                    {/* Horizontal 0-100% Probability Gauge with Vertical Threshold Marker */}
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap items-baseline justify-between gap-2">
+                        <div className="flex items-baseline gap-2">
+                          <span className="text-2xl font-extrabold tabular-nums text-zinc-950">
+                            {probability}%
+                          </span>
+                          <span className="text-xs font-medium text-zinc-500">
+                            Estimated AI-Assisted Probability
+                          </span>
+                        </div>
+                        <span className="glass-pill !text-[11px] tabular-nums">
+                          Threshold: {threshold}% · Confidence: {aiResult.confidence}
+                        </span>
+                      </div>
+
+                      <div className="relative h-3 w-full rounded-full bg-zinc-200/80">
+                        <div
+                          className={`h-full rounded-full transition-all duration-500 ${barColorClass}`}
+                          style={{ width: `${Math.min(100, Math.max(0, probability))}%` }}
+                        />
+                        <div
+                          title={`Flag Threshold: ${threshold}%`}
+                          className="absolute -top-1 bottom-0 h-5 w-0.5 bg-zinc-900 ring-2 ring-white"
+                          style={{ left: `${Math.min(98, Math.max(2, threshold))}%` }}
+                        />
+                      </div>
+                      <div className="flex items-center justify-between text-[10px] font-medium text-zinc-400">
+                        <span>0% Likely Human</span>
+                        <span>Threshold ({threshold}%)</span>
+                        <span>100% High AI Signal</span>
+                      </div>
+                    </div>
+
+                    {/* 3 Signal Progress Bars */}
+                    <div className="grid gap-3 sm:grid-cols-3">
+                      {[
+                        { label: 'Stylometric', score: aiResult.stylometricScore },
+                        { label: 'Burstiness', score: aiResult.burstinessScore },
+                        { label: 'Perplexity', score: aiResult.perplexityScore }
+                      ].map((sig) => (
+                        <div
+                          key={sig.label}
+                          className="rounded-xl border border-zinc-900/[0.05] bg-white/80 p-3"
+                        >
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="font-semibold text-zinc-700">{sig.label}</span>
+                            <span className="font-extrabold tabular-nums text-zinc-950">
+                              {sig.score}%
+                            </span>
+                          </div>
+                          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-zinc-200/80">
+                            <div
+                              className={`h-full rounded-full ${
+                                sig.score >= threshold
+                                  ? 'bg-rose-500'
+                                  : sig.score >= 45
+                                    ? 'bg-amber-500'
+                                    : 'bg-emerald-500'
+                              }`}
+                              style={{ width: `${Math.min(100, Math.max(0, sig.score))}%` }}
+                            />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* Mathematical Fingerprint Pills */}
+                    <div className="flex flex-wrap gap-1.5">
+                      <span className="glass-pill !text-[11px] tabular-nums">
+                        Words: {aiResult.localMetrics.wordCount}
+                      </span>
+                      <span className="glass-pill !text-[11px] tabular-nums">
+                        Sentences: {aiResult.localMetrics.sentenceCount}
+                      </span>
+                      <span className="glass-pill !text-[11px] tabular-nums">
+                        Avg Len: {aiResult.localMetrics.avgSentenceLength.toFixed(1)}w
+                      </span>
+                      <span className="glass-pill !text-[11px] tabular-nums">
+                        Burstiness CV: {aiResult.localMetrics.burstinessIndex.toFixed(2)}
+                      </span>
+                      <span className="glass-pill !text-[11px] tabular-nums">
+                        Lexical: {Math.round(aiResult.localMetrics.lexicalDiversity * 100)}%
+                      </span>
+                    </div>
+
+                    {/* Educator Summary */}
+                    {aiResult.summary && (
+                      <div className="rounded-xl border border-zinc-900/[0.05] bg-white/80 p-3.5 text-xs leading-relaxed text-zinc-700">
+                        <span className="font-bold text-zinc-900">Educator Summary: </span>
+                        {aiResult.summary}
+                      </div>
+                    )}
+
+                    {/* Flagged Passages */}
+                    {aiResult.flaggedSections.length > 0 && (
+                      <div className="space-y-2">
+                        <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-500">
+                          Flagged Passages ({aiResult.flaggedSections.length})
+                        </h3>
+                        <div className="space-y-2">
+                          {aiResult.flaggedSections.map((sec, idx) => (
+                            <div
+                              key={idx}
+                              className="rounded-xl border border-amber-200/80 bg-amber-50/55 p-3 text-xs"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="inline-flex shrink-0 whitespace-nowrap rounded-full border border-amber-300/80 bg-white/85 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-900">
+                                  {formatSignalTypeLabel(sec.signalType)}
+                                </span>
+                                <span className="font-bold tabular-nums text-rose-700">
+                                  {sec.probability}% AI Signal
+                                </span>
+                              </div>
+                              <blockquote className="mt-2 border-l-2 border-amber-400 pl-2.5 italic text-zinc-800">
+                                &ldquo;{sec.excerpt}&rdquo;
+                              </blockquote>
+                              <p className="mt-1.5 text-zinc-600">{sec.reason}</p>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ) : null}
+
+                {/* Mandatory SOW Clause 5 Disclaimer */}
+                <div className="flex items-start gap-2 rounded-xl border border-zinc-200/80 bg-zinc-50/80 px-3.5 py-2.5 text-[11px] leading-relaxed text-zinc-600">
+                  <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-zinc-500" />
+                  <span>{aiResult?.disclaimer || SOW_AI_DETECTION_DISCLAIMER}</span>
+                </div>
+              </div>
+            )}
+
+            {/* Sub-Card 2: Client-Side Exam Telemetry */}
+            {log && (
+              <div className="mt-4 space-y-3 border-t border-zinc-900/[0.06] pt-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-500">
+                    Client-Side Browser Telemetry
+                  </h3>
+                  <span
+                    className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                      telemetryClean
+                        ? 'border-emerald-200 bg-emerald-50/85 text-emerald-700'
+                        : 'border-amber-300/80 bg-amber-50/90 text-amber-900'
+                    }`}
+                  >
+                    {telemetryClean ? (
+                      <CheckCircle2 className="h-3 w-3" />
+                    ) : (
+                      <AlertTriangle className="h-3 w-3" />
+                    )}
+                    {telemetryClean
+                      ? 'Clean Session'
+                      : `${totalFlags} Browser Flag${totalFlags === 1 ? '' : 's'}`}
+                  </span>
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                  {[
+                    { label: 'Tab Switches', count: log.tabSwitchCount },
+                    { label: 'Window Blurs', count: log.windowBlurCount },
+                    { label: 'Paste Blocked', count: log.pasteBlockedCount },
+                    { label: 'Copy Blocked', count: log.copyBlockedCount },
+                    { label: 'Right-Click Blocked', count: log.rightClickBlockedCount }
+                  ].map((metric) => (
+                    <div
+                      key={metric.label}
+                      className={`rounded-xl border px-3.5 py-2.5 ${
+                        metric.count > 0
+                          ? 'border-amber-200/80 bg-amber-50/60'
+                          : 'border-white/80 bg-white/60 ring-1 ring-zinc-900/[0.04]'
+                      }`}
+                    >
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                        {metric.label}
+                      </div>
+                      <div
+                        className={`mt-1 text-xl font-extrabold tabular-nums ${
+                          metric.count > 0 ? 'text-amber-900' : 'text-zinc-900'
+                        }`}
+                      >
+                        {metric.count}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {log.events.length > 0 && (
+                  <div className="pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setShowIntegrityEvents((prev) => !prev)}
+                      aria-expanded={showIntegrityEvents}
+                      className="flex w-full items-center justify-between text-xs font-semibold text-zinc-700 hover:text-zinc-950"
+                    >
+                      <span>
+                        Timestamped Telemetry Log ({log.events.length} event
+                        {log.events.length === 1 ? '' : 's'})
+                      </span>
+                      <ChevronDown
+                        className={`h-4 w-4 text-zinc-500 transition-transform duration-200 ${
+                          showIntegrityEvents ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </button>
+
+                    <AnimatePresence initial={false}>
+                      {showIntegrityEvents && (
+                        <motion.ul
+                          key="integrity-events"
+                          initial={{ height: 0, opacity: 0 }}
+                          animate={{ height: 'auto', opacity: 1 }}
+                          exit={{ height: 0, opacity: 0 }}
+                          transition={SPRING_GENTLE}
+                          className="mt-3 max-h-56 divide-y divide-zinc-900/[0.05] overflow-y-auto rounded-xl border border-zinc-900/[0.06] bg-white/70 text-xs"
+                        >
+                          {log.events.map((ev, idx) => (
+                            <li
+                              key={idx}
+                              className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2"
+                            >
+                              <div className="flex items-center gap-2">
+                                <span className="shrink-0 whitespace-nowrap rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
+                                  {formatIntegrityEventLabel(ev.type)}
+                                </span>
+                                {ev.detail && <span className="text-zinc-600">{ev.detail}</span>}
+                              </div>
+                              <span className="font-mono text-[11px] text-zinc-400">
+                                {new Date(ev.timestamp).toLocaleTimeString('en-GB', {
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                  second: '2-digit'
+                                })}
+                              </span>
+                            </li>
+                          ))}
+                        </motion.ul>
+                      )}
+                    </AnimatePresence>
+                  </div>
+                )}
               </div>
             )}
           </section>

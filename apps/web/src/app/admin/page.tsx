@@ -118,6 +118,7 @@ export default function AdminOverviewPage(): React.ReactElement {
   const visionRoute = stats?.aiRoutes.find((r) => r.taskType === 'vision');
   const evalRoute = stats?.aiRoutes.find((r) => r.taskType === 'evaluation');
   const audioRoute = stats?.aiRoutes.find((r) => r.taskType === 'audio');
+  const aiDetectionRoute = stats?.aiRoutes.find((r) => r.taskType === 'ai_detection');
   const activeProvidersCount =
     stats?.aiProviders.filter((p) => p.hasApiKey && p.isEnabled).length ?? 0;
 
@@ -215,7 +216,8 @@ export default function AdminOverviewPage(): React.ReactElement {
             {[
               { title: 'Vision / OCR', route: visionRoute },
               { title: 'Evaluation / Marking', route: evalRoute },
-              { title: 'Audio / Speech-to-Text', route: audioRoute }
+              { title: 'Audio / Speech-to-Text', route: audioRoute },
+              { title: 'AI Content Detector', route: aiDetectionRoute }
             ].map(({ title, route }) => (
               <div
                 key={title}

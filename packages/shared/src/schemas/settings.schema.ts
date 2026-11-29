@@ -32,6 +32,9 @@ export const UpsertAiTaskRouteSchema = z.object({
   taskType: AiTaskTypeSchema,
   provider: AiProviderIdSchema,
   model: z.string().min(1),
+  fallbackProvider: AiProviderIdSchema.nullable().optional(),
+  fallbackModel: z.string().nullable().optional(),
+  fallbackEnabled: z.boolean().optional(),
   maxTokens: z.number().int().positive().nullable().optional(),
   temperature: z.number().min(0).max(2).nullable().optional(),
   reasoningConfig: z.record(z.unknown()).nullable().optional(),
@@ -40,9 +43,30 @@ export const UpsertAiTaskRouteSchema = z.object({
 
 export const AiTaskRouteViewSchema = UpsertAiTaskRouteSchema.extend({
   id: z.string().optional(),
+  fallbackProvider: AiProviderIdSchema.nullable().optional(),
+  fallbackModel: z.string().nullable().optional(),
+  fallbackEnabled: z.boolean().default(false),
+  fallbackHasApiKey: z.boolean().optional(),
   isActive: z.boolean(),
   source: z.enum(['database', 'env', 'default']),
   updatedAt: z.string().datetime().nullable().optional()
+});
+
+export const PlatformIntegrityConfigViewSchema = z.object({
+  aiDetectorEnabled: z.boolean(),
+  sensitivityThreshold: z.number().int().min(40).max(90),
+  minWordCount: z.number().int().min(20).max(300),
+  includeInInstructorPdf: z.boolean(),
+  alertTeacherOnTelegram: z.boolean(),
+  updatedAt: z.string().datetime().nullable().optional()
+});
+
+export const UpdateIntegrityConfigSchema = z.object({
+  aiDetectorEnabled: z.boolean().optional(),
+  sensitivityThreshold: z.number().int().min(40).max(90).optional(),
+  minWordCount: z.number().int().min(20).max(300).optional(),
+  includeInInstructorPdf: z.boolean().optional(),
+  alertTeacherOnTelegram: z.boolean().optional()
 });
 
 export const UpsertTelegramConfigSchema = z.object({
@@ -84,6 +108,8 @@ export type UpsertAiProviderConfig = z.infer<typeof UpsertAiProviderConfigSchema
 export type AiProviderConfigView = z.infer<typeof AiProviderConfigViewSchema>;
 export type UpsertAiTaskRoute = z.infer<typeof UpsertAiTaskRouteSchema>;
 export type AiTaskRouteView = z.infer<typeof AiTaskRouteViewSchema>;
+export type PlatformIntegrityConfigView = z.infer<typeof PlatformIntegrityConfigViewSchema>;
+export type UpdateIntegrityConfig = z.infer<typeof UpdateIntegrityConfigSchema>;
 export type UpsertTelegramConfig = z.infer<typeof UpsertTelegramConfigSchema>;
 export type TelegramConfigView = z.infer<typeof TelegramConfigViewSchema>;
 export type CreateTelegramTarget = z.infer<typeof CreateTelegramTargetSchema>;

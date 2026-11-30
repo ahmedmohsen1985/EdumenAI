@@ -1,9 +1,11 @@
 import type {
+  CloneOfficialExerciseInput,
   CreateTelegramTarget,
   InstructorAiPreferencesView,
   ListReportsResponse,
   OpenRouterModelInfo,
   PersistedReport,
+  SaveClonedExerciseConfigInput,
   TelegramTargetView,
   UpdateInstructorAiPreferences,
   UpdateTelegramTarget
@@ -216,6 +218,43 @@ export async function duplicateInstructorExercise(
   invalidateInstructorExerciseCaches();
   setCached(INSTRUCTOR_CACHE_KEYS.exercise(detail.code), detail);
   return detail;
+}
+
+export async function cloneOfficialExercise(
+  sourceCode: string,
+  input: CloneOfficialExerciseInput
+): Promise<AdminExerciseDetail> {
+  const res = await apiFetch<unknown>(
+    `/api/instructor/exercises/clone-official/${encodeURIComponent(sourceCode)}`,
+    {
+      method: 'POST',
+      body: JSON.stringify(input)
+    }
+  );
+  const detail = unwrapData<AdminExerciseDetail>(res);
+  invalidateInstructorExerciseCaches();
+  setCached(INSTRUCTOR_CACHE_KEYS.exercise(detail.code), detail);
+  return detail;
+}
+
+export async function saveClonedExerciseConfig(
+  code: string,
+  input: SaveClonedExerciseConfigInput
+): Promise<{ exercise: AdminExerciseDetail; draftVersion: AdminPromptVersionView }> {
+  const res = await apiFetch<unknown>(
+    `/api/instructor/exercises/${encodeURIComponent(code)}/clone-config`,
+    {
+      method: 'PUT',
+      body: JSON.stringify(input)
+    }
+  );
+  const data = unwrapData<{
+    exercise: AdminExerciseDetail;
+    draftVersion: AdminPromptVersionView;
+  }>(res);
+  invalidateInstructorExerciseCaches();
+  setCached(INSTRUCTOR_CACHE_KEYS.exercise(data.exercise.code), data.exercise);
+  return data;
 }
 
 export async function deleteInstructorExercise(

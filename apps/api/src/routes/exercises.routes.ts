@@ -3,6 +3,7 @@ import { Router, type NextFunction, type Request, type RequestHandler, type Resp
 import type { User } from '@prisma/client';
 import multer from 'multer';
 import {
+  buildMarkingJsonSchema,
   EvaluateRequestSchema,
   type MediaAttachment,
   type StudentInfo
@@ -590,16 +591,6 @@ router.post(
           : resolved.promptEntries.filter((e) => e.taskType === 'evaluation');
 
       const systemPrompts = evalEntries.map((e) => e.content).filter((c) => c.trim().length > 0);
-      const entrySchema = evalEntries.find(
-        (e) => e.outputSchema && typeof e.outputSchema === 'object'
-      )?.outputSchema;
-      const versionSchema =
-        resolved.version.markingSchema &&
-        typeof resolved.version.markingSchema === 'object' &&
-        !Array.isArray(resolved.version.markingSchema)
-          ? (resolved.version.markingSchema as Record<string, unknown>)
-          : undefined;
-      const markingSchema = entrySchema ?? versionSchema;
 
       const evalBlock = resolved.templateSchema.blocks.find(
         (b) => b.type === 'examiner_evaluation'
@@ -618,6 +609,8 @@ router.post(
         ...(languageMax !== undefined ? { languageMax } : {}),
         totalMax
       };
+      // Output schema for AI evaluation is strictly system-managed to protect report rendering & mark limits.
+      const markingSchema = buildMarkingJsonSchema(marksLimits) as unknown as Record<string, unknown>;
 
       if (!isPreview && authUser) {
         await checkCreditEligibility(authUser, resolvedInstructorId);

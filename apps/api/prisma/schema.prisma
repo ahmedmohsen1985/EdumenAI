@@ -275,6 +275,9 @@ model Exercise {
   id               String          @id @default(cuid())
   ownerId          String?
   owner            User?           @relation("ExerciseOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  sourceExerciseId String?
+  sourceExercise   Exercise?       @relation("ExerciseClones", fields: [sourceExerciseId], references: [id], onDelete: SetNull)
+  clones           Exercise[]      @relation("ExerciseClones")
   code             String          @unique // "ex4"
   skill            ExerciseSkill   @default(WRITING)
   title            String
@@ -287,6 +290,7 @@ model Exercise {
   submissions      Submission[]
 
   @@index([ownerId])
+  @@index([sourceExerciseId])
 }
 
 model PromptVersion {

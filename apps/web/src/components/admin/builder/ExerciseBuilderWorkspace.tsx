@@ -70,6 +70,7 @@ import { BlockPalette } from './BlockPalette';
 import { BuilderCanvas, type DropIndicator } from './BuilderCanvas';
 import { GlobalPromptManager } from './GlobalPromptManager';
 import { LivePreviewPane } from './LivePreviewPane';
+import { ClonedExerciseWorkspace } from '../../instructor/ClonedExerciseWorkspace';
 
 type BuilderTab = 'canvas' | 'prompts' | 'preview';
 
@@ -602,6 +603,10 @@ export function ExerciseBuilderWorkspace({
       setIsDirty(true);
     }
   };
+
+  if (isInstructorMode && exercise && exercise.sourceExerciseId) {
+    return <ClonedExerciseWorkspace code={code} initialDetail={exercise} />;
+  }
 
   if (isLoading) {
     return (

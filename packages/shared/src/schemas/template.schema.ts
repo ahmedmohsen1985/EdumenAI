@@ -70,6 +70,47 @@ export type TemplateBlockBindings = z.infer<typeof TemplateBlockBindingsSchema>;
 export type TemplateBlock = z.infer<typeof TemplateBlockSchema>;
 export type TemplateConfig = z.infer<typeof TemplateSchema>;
 
+export const CloneOfficialExerciseSchema = z.object({
+  code: z
+    .string()
+    .min(1)
+    .max(64)
+    .regex(/^[a-z0-9-]+$/, 'Exercise code must be a lowercase slug (a-z, 0-9, -).'),
+  title: z.string().trim().min(1).max(200)
+});
+
+export type CloneOfficialExerciseInput = z.infer<typeof CloneOfficialExerciseSchema>;
+
+export const ClonePromptOverrideSchema = z.object({
+  key: z.string().min(1).regex(/^[a-z0-9_]+$/),
+  content: z.string().trim().min(1)
+});
+
+export type ClonePromptOverride = z.infer<typeof ClonePromptOverrideSchema>;
+
+export const SaveClonedExerciseConfigSchema = z.object({
+  title: z.string().trim().min(1).max(200).optional(),
+  description: z.string().max(2000).nullable().optional(),
+  totalMarks: z.number().int().positive().max(500).optional(),
+  contentMax: z.number().int().positive().max(500).nullable().optional(),
+  languageMax: z.number().int().positive().max(500).nullable().optional(),
+  integrityEnabled: z.boolean().optional(),
+  telegramTargetIds: z.array(z.string().trim().min(1)).max(50).optional(),
+  promptOverrides: z.array(ClonePromptOverrideSchema).optional()
+});
+
+export type SaveClonedExerciseConfigInput = z.infer<typeof SaveClonedExerciseConfigSchema>;
+
+export interface ClonedPromptSlotView {
+  key: string;
+  label: string;
+  description?: string;
+  taskType: AiTaskType;
+  isOverridden: boolean;
+  /** Empty string when using Platform Default — never exposes protected platform prompt text. */
+  customContent: string;
+}
+
 export const DEFAULT_TASK_EXTRACTION_PROMPT = `You are an Oxford AQA IGCSE ESL examination assistant.
 Extract the EXACT and COMPLETE exam question text from this exam paper image or PDF.
 

@@ -2,9 +2,12 @@ import { Prisma, type Exercise, type PromptVersion, type User } from '@prisma/cl
 import { z } from 'zod';
 import {
   buildMarkingJsonSchema,
+  CloneOfficialExerciseSchema,
+  type ClonedPromptSlotView,
   ExerciseSkillSchema,
   MARKING_JSON_SCHEMA,
   PromptEntrySchema,
+  SaveClonedExerciseConfigSchema,
   TemplateSchema,
   type ExerciseSkill,
   type PromptEntry,
@@ -79,11 +82,20 @@ export interface ResolvedExecutionContext {
   templateSchema: TemplateConfig;
 }
 
+export interface SourceExerciseRef {
+  id: string;
+  code: string;
+  title: string;
+  skill: ExerciseSkill;
+}
+
 export interface AdminExerciseSummary {
   id: string;
   code: string;
   ownerId: string | null;
   owner: PublishedExerciseOwner | null;
+  sourceExerciseId: string | null;
+  sourceExercise: SourceExerciseRef | null;
   skill: ExerciseSkill;
   title: string;
   description: string | null;
@@ -122,6 +134,8 @@ export interface AdminExerciseDetail {
   code: string;
   ownerId: string | null;
   owner: PublishedExerciseOwner | null;
+  sourceExerciseId: string | null;
+  sourceExercise: SourceExerciseRef | null;
   skill: ExerciseSkill;
   title: string;
   description: string | null;
@@ -130,6 +144,12 @@ export interface AdminExerciseDetail {
   createdAt: string;
   updatedAt: string;
   versions: AdminPromptVersionView[];
+  clonePromptSlots?: ClonedPromptSlotView[];
+  cloneTelegramTargetIds?: string[];
+  cloneMarksSplit?: {
+    contentMax?: number;
+    languageMax?: number;
+  };
 }
 
 export interface InstructorExercisesList {
@@ -202,6 +222,288 @@ function parsePromptEntries(version: PromptVersion): PromptEntry[] {
     }
   }
   return [];
+}
+
+function toPositiveInt(value: unknown): number | undefined {
+  const num = Number(value);
+  return Number.isFinite(num) && num >= 1 ? Math.floor(num) : undefined;
+}
+
+function stripAdminTelegramTargetsFromTemplate(template: TemplateConfig): TemplateConfig {
+  return {
+    ...template,
+    settings: { ...template.settings, badges: [...(template.settings.badges ?? [])] },
+    blocks: template.blocks.map((block) => {
+      if (block.type !== 'examiner_evaluation') {
+        return {
+          ...block,
+          props: { ...block.props },
+          ...(block.bindings ? { bindings: { ...block.bindings } } : {})
+        };
+      }
+      return {
+        ...block,
+        props: { ...block.props },
+        bindings: {
+          ...(block.bindings ?? {}),
+          telegramTargetIds: []
+        }
+      };
+    })
+  };
+}
+
+function extractCloneSettingsFromTemplate(template: TemplateConfig): {
+  telegramTargetIds: string[];
+  marksSplit: { contentMax?: number; languageMax?: number };
+} {
+  const evalBlock = template.blocks.find((b) => b.type === 'examiner_evaluation');
+  const rawTargets = evalBlock?.bindings?.telegramTargetIds;
+  const telegramTargetIds = Array.isArray(rawTargets)
+    ? Array.from(new Set(rawTargets.filter((id): id is string => typeof id === 'string' && id.trim().length > 0)))
+    : [];
+  const props = (evalBlock?.props ?? {}) as Record<string, unknown>;
+  const contentMax = toPositiveInt(props.contentMax);
+  const languageMax = toPositiveInt(props.languageMax);
+  return {
+    telegramTargetIds,
+    marksSplit: {
+      ...(contentMax !== undefined ? { contentMax } : {}),
+      ...(languageMax !== undefined ? { languageMax } : {})
+    }
+  };
+}
+
+function applyCloneOverlayToTemplate(
+  baseTemplate: TemplateConfig,
+  options: {
+    totalMarks: number;
+    contentMax?: number;
+    languageMax?: number;
+    telegramTargetIds?: string[];
+  }
+): TemplateConfig {
+  return {
+    ...baseTemplate,
+    settings: { ...baseTemplate.settings, badges: [...(baseTemplate.settings.badges ?? [])] },
+    blocks: baseTemplate.blocks.map((block) => {
+      if (block.type !== 'examiner_evaluation') {
+        return {
+          ...block,
+          props: { ...block.props },
+          ...(block.bindings ? { bindings: { ...block.bindings } } : {})
+        };
+      }
+
+      const nextProps: Record<string, unknown> = {
+        ...block.props,
+        totalMarks: options.totalMarks
+      };
+      if (options.contentMax !== undefined) {
+        nextProps.contentMax = options.contentMax;
+      }
+      if (options.languageMax !== undefined) {
+        nextProps.languageMax = options.languageMax;
+      }
+
+      return {
+        ...block,
+        props: nextProps,
+        bindings: {
+          ...(block.bindings ?? {}),
+          telegramTargetIds: options.telegramTargetIds ?? []
+        }
+      };
+    })
+  };
+}
+
+interface SourcePublishedSnapshot {
+  sourceExercise: SourceExerciseRef;
+  version: PromptVersion;
+  templateSchema: TemplateConfig;
+  promptEntries: PromptEntry[];
+}
+
+async function loadSourcePublishedSnapshot(
+  sourceExerciseId: string
+): Promise<SourcePublishedSnapshot | null> {
+  const source = await prisma.exercise.findUnique({
+    where: { id: sourceExerciseId },
+    select: {
+      id: true,
+      code: true,
+      title: true,
+      skill: true,
+      promptVersions: {
+        orderBy: { version: 'desc' }
+      }
+    }
+  });
+
+  if (!source || source.promptVersions.length === 0) {
+    return null;
+  }
+
+  const chosenVersion =
+    source.promptVersions.find((v) => v.status === 'PUBLISHED' && v.isActive) ??
+    source.promptVersions.find((v) => v.status === 'PUBLISHED') ??
+    source.promptVersions[0]!;
+
+  return {
+    sourceExercise: {
+      id: source.id,
+      code: source.code,
+      title: source.title,
+      skill: source.skill
+    },
+    version: chosenVersion,
+    templateSchema: parseTemplateSchema(chosenVersion.templateSchema),
+    promptEntries: parsePromptEntries(chosenVersion)
+  };
+}
+
+async function mergeClonedExecutionState(params: {
+  exercise: Pick<Exercise, 'sourceExerciseId' | 'totalMarks'>;
+  cloneVersion: PromptVersion;
+}): Promise<{ templateSchema: TemplateConfig; promptEntries: PromptEntry[] }> {
+  const cloneTemplate = parseTemplateSchema(params.cloneVersion.templateSchema);
+  const cloneEntries = parsePromptEntries(params.cloneVersion);
+
+  if (!params.exercise.sourceExerciseId) {
+    return { templateSchema: cloneTemplate, promptEntries: cloneEntries };
+  }
+
+  const sourceSnapshot = await loadSourcePublishedSnapshot(params.exercise.sourceExerciseId);
+  if (!sourceSnapshot) {
+    return {
+      templateSchema: stripAdminTelegramTargetsFromTemplate(cloneTemplate),
+      promptEntries: cloneEntries
+    };
+  }
+
+  const overlaySettings = extractCloneSettingsFromTemplate(cloneTemplate);
+  const effectiveTemplate = applyCloneOverlayToTemplate(
+    stripAdminTelegramTargetsFromTemplate(sourceSnapshot.templateSchema),
+    {
+      totalMarks: params.exercise.totalMarks,
+      ...(overlaySettings.marksSplit.contentMax !== undefined
+        ? { contentMax: overlaySettings.marksSplit.contentMax }
+        : {}),
+      ...(overlaySettings.marksSplit.languageMax !== undefined
+        ? { languageMax: overlaySettings.marksSplit.languageMax }
+        : {}),
+      telegramTargetIds: overlaySettings.telegramTargetIds
+    }
+  );
+
+  const overrideMap = new Map<string, PromptEntry>();
+  for (const entry of cloneEntries) {
+    if (entry.content.trim().length > 0) {
+      overrideMap.set(entry.key, entry);
+    }
+  }
+
+  const effectivePrompts: PromptEntry[] = sourceSnapshot.promptEntries.map((src) => {
+    const custom = overrideMap.get(src.key);
+    if (custom) {
+      return {
+        ...src,
+        content: custom.content
+      };
+    }
+    return src;
+  });
+
+  return {
+    templateSchema: effectiveTemplate,
+    promptEntries: effectivePrompts
+  };
+}
+
+async function buildSanitizedClonedDetail(detail: AdminExerciseDetail): Promise<AdminExerciseDetail> {
+  if (!detail.sourceExerciseId) {
+    return detail;
+  }
+
+  const sourceSnapshot = await loadSourcePublishedSnapshot(detail.sourceExerciseId);
+  const primaryVersion =
+    detail.versions.find((v) => v.status === 'DRAFT') ??
+    detail.versions.find((v) => v.status === 'PUBLISHED' && v.isActive) ??
+    detail.versions[0] ??
+    null;
+
+  const cloneTemplate = primaryVersion
+    ? primaryVersion.templateSchema
+    : buildDefaultTemplateForNewExercise(detail.title, detail.totalMarks);
+  const effectiveTemplate = sourceSnapshot
+    ? applyCloneOverlayToTemplate(
+        stripAdminTelegramTargetsFromTemplate(sourceSnapshot.templateSchema),
+        {
+          totalMarks: detail.totalMarks,
+          ...extractCloneSettingsFromTemplate(cloneTemplate).marksSplit,
+          telegramTargetIds: extractCloneSettingsFromTemplate(cloneTemplate).telegramTargetIds
+        }
+      )
+    : stripAdminTelegramTargetsFromTemplate(cloneTemplate);
+
+  const { telegramTargetIds, marksSplit } = extractCloneSettingsFromTemplate(effectiveTemplate);
+
+  const overrideMap = new Map<string, PromptEntry>();
+  if (primaryVersion) {
+    for (const entry of primaryVersion.promptEntries) {
+      if (entry.content.trim().length > 0) {
+        overrideMap.set(entry.key, entry);
+      }
+    }
+  }
+
+  const allowedKeys = new Set(sourceSnapshot?.promptEntries.map((p) => p.key) ?? []);
+  const clonePromptSlots: ClonedPromptSlotView[] = (sourceSnapshot?.promptEntries ?? []).map((src) => {
+    const custom = overrideMap.get(src.key);
+    return {
+      key: src.key,
+      label: src.label,
+      ...(src.description ? { description: src.description } : {}),
+      taskType: src.taskType,
+      isOverridden: Boolean(custom),
+      // IP Guard: never expose protected platform prompt content to instructors.
+      customContent: custom ? custom.content : ''
+    };
+  });
+
+  const scrubbedVersions: AdminPromptVersionView[] = detail.versions.map((v) => {
+    const versionOverrides =
+      allowedKeys.size > 0
+        ? v.promptEntries.filter((e) => allowedKeys.has(e.key) && e.content.trim().length > 0)
+        : [];
+    const vSettings = extractCloneSettingsFromTemplate(v.templateSchema);
+    const vTemplate = sourceSnapshot
+      ? applyCloneOverlayToTemplate(
+          stripAdminTelegramTargetsFromTemplate(sourceSnapshot.templateSchema),
+          {
+            totalMarks: detail.totalMarks,
+            ...vSettings.marksSplit,
+            telegramTargetIds: vSettings.telegramTargetIds
+          }
+        )
+      : stripAdminTelegramTargetsFromTemplate(v.templateSchema);
+
+    return {
+      ...v,
+      templateSchema: vTemplate,
+      promptEntries: versionOverrides
+    };
+  });
+
+  return {
+    ...detail,
+    sourceExercise: detail.sourceExercise ?? sourceSnapshot?.sourceExercise ?? null,
+    versions: scrubbedVersions,
+    clonePromptSlots,
+    cloneTelegramTargetIds: telegramTargetIds,
+    cloneMarksSplit: marksSplit
+  };
 }
 
 function mapAdminVersion(version: PromptVersion): AdminPromptVersionView {
@@ -370,8 +672,10 @@ export async function getPublishedExerciseByCode(
     }
 
     const active = exercise.promptVersions[0]!;
-    const templateSchema = parseTemplateSchema(active.templateSchema);
-    const promptEntries = parsePromptEntries(active);
+    const { templateSchema, promptEntries } = await mergeClonedExecutionState({
+      exercise,
+      cloneVersion: active
+    });
 
     const promptMeta: PublicPromptMeta[] = promptEntries.map((entry) => ({
       key: entry.key,
@@ -503,11 +807,16 @@ export async function resolveVersionForExecution(
     }
   }
 
+  const { templateSchema, promptEntries } = await mergeClonedExecutionState({
+    exercise,
+    cloneVersion: version
+  });
+
   return {
     exercise,
     version,
-    promptEntries: parsePromptEntries(version),
-    templateSchema: parseTemplateSchema(version.templateSchema)
+    promptEntries,
+    templateSchema
   };
 }
 
@@ -517,9 +826,17 @@ const OWNER_SELECT = {
   school: true
 } as const;
 
+const SOURCE_EXERCISE_SELECT = {
+  id: true,
+  code: true,
+  title: true,
+  skill: true
+} as const;
+
 type ExerciseWithOwnerAndVersions = Prisma.ExerciseGetPayload<{
   include: {
     owner: { select: typeof OWNER_SELECT };
+    sourceExercise: { select: typeof SOURCE_EXERCISE_SELECT };
     promptVersions: true;
   };
 }>;
@@ -527,6 +844,7 @@ type ExerciseWithOwnerAndVersions = Prisma.ExerciseGetPayload<{
 type ExerciseSummaryRow = Prisma.ExerciseGetPayload<{
   include: {
     owner: { select: typeof OWNER_SELECT };
+    sourceExercise: { select: typeof SOURCE_EXERCISE_SELECT };
     promptVersions: {
       select: {
         id: true;
@@ -552,6 +870,17 @@ function mapOwner(
     : null;
 }
 
+function mapSourceExercise(source: SourceExerciseRef | null | undefined): SourceExerciseRef | null {
+  return source
+    ? {
+        id: source.id,
+        code: source.code,
+        title: source.title,
+        skill: source.skill
+      }
+    : null;
+}
+
 function mapAdminExerciseSummary(ex: ExerciseSummaryRow): AdminExerciseSummary {
   const active = ex.promptVersions.find((v) => v.status === 'PUBLISHED' && v.isActive) ?? null;
   const latestDraft = ex.promptVersions.find((v) => v.status === 'DRAFT') ?? null;
@@ -561,6 +890,8 @@ function mapAdminExerciseSummary(ex: ExerciseSummaryRow): AdminExerciseSummary {
     code: ex.code,
     ownerId: ex.ownerId ?? null,
     owner: mapOwner(ex.owner),
+    sourceExerciseId: ex.sourceExerciseId ?? null,
+    sourceExercise: mapSourceExercise(ex.sourceExercise),
     skill: ex.skill,
     title: ex.title,
     description: ex.description,
@@ -592,6 +923,8 @@ function mapAdminExerciseDetail(ex: ExerciseWithOwnerAndVersions): AdminExercise
     code: ex.code,
     ownerId: ex.ownerId ?? null,
     owner: mapOwner(ex.owner),
+    sourceExerciseId: ex.sourceExerciseId ?? null,
+    sourceExercise: mapSourceExercise(ex.sourceExercise),
     skill: ex.skill,
     title: ex.title,
     description: ex.description,
@@ -625,6 +958,7 @@ export async function listAllExercisesAdmin(): Promise<AdminExerciseSummary[]> {
     const exercises = await prisma.exercise.findMany({
       include: {
         owner: { select: OWNER_SELECT },
+        sourceExercise: { select: SOURCE_EXERCISE_SELECT },
         promptVersions: {
           select: {
             id: true,
@@ -667,7 +1001,8 @@ async function createExerciseCore(
         integrityEnabled: input.integrityEnabled
       },
       include: {
-        owner: { select: OWNER_SELECT }
+        owner: { select: OWNER_SELECT },
+        sourceExercise: { select: SOURCE_EXERCISE_SELECT }
       }
     });
 
@@ -710,6 +1045,7 @@ export async function getExerciseAdmin(code: string): Promise<AdminExerciseDetai
       where: { code },
       include: {
         owner: { select: OWNER_SELECT },
+        sourceExercise: { select: SOURCE_EXERCISE_SELECT },
         promptVersions: {
           orderBy: { version: 'desc' },
           take: 3
@@ -721,7 +1057,8 @@ export async function getExerciseAdmin(code: string): Promise<AdminExerciseDetai
       throw new HttpError(404, `Exercise "${code}" not found.`, 'EXERCISE_NOT_FOUND');
     }
 
-    return mapAdminExerciseDetail(exercise);
+    const detail = mapAdminExerciseDetail(exercise);
+    return detail.sourceExerciseId ? await buildSanitizedClonedDetail(detail) : detail;
   });
 }
 
@@ -753,6 +1090,18 @@ async function saveExerciseDraftCore(
 
     if (expectedOwnerId !== undefined && exercise.ownerId !== expectedOwnerId) {
       throw new HttpError(403, 'You can only access your own exercises.', 'FORBIDDEN');
+    }
+
+    if (
+      expectedOwnerId !== undefined &&
+      exercise.sourceExerciseId !== null &&
+      validatedTemplate !== undefined
+    ) {
+      throw new HttpError(
+        400,
+        'Cloned official exercises have a locked block structure. Use the cloned exercise configuration editor instead.',
+        'CLONED_STRUCTURE_LOCKED'
+      );
     }
 
     if (
@@ -846,6 +1195,7 @@ async function saveExerciseDraftCore(
       where: { id: exercise.id },
       include: {
         owner: { select: OWNER_SELECT },
+        sourceExercise: { select: SOURCE_EXERCISE_SELECT },
         promptVersions: {
           orderBy: { version: 'desc' },
           take: 3
@@ -856,7 +1206,10 @@ async function saveExerciseDraftCore(
     return { refreshed, draftVersion };
   }, TX_OPTIONS);
 
-  const exerciseDetail = mapAdminExerciseDetail(result.refreshed);
+  const rawDetail = mapAdminExerciseDetail(result.refreshed);
+  const exerciseDetail = rawDetail.sourceExerciseId
+    ? await buildSanitizedClonedDetail(rawDetail)
+    : rawDetail;
 
   appCache.delPrefix('exercises:');
   if (expectedOwnerId === undefined) {
@@ -948,6 +1301,7 @@ async function publishExerciseCore(
       where: { id: exercise.id },
       include: {
         owner: { select: OWNER_SELECT },
+        sourceExercise: { select: SOURCE_EXERCISE_SELECT },
         promptVersions: {
           orderBy: { version: 'desc' },
           take: 3
@@ -958,7 +1312,10 @@ async function publishExerciseCore(
     return { refreshed, published };
   }, TX_OPTIONS);
 
-  const exerciseDetail = mapAdminExerciseDetail(result.refreshed);
+  const rawDetail = mapAdminExerciseDetail(result.refreshed);
+  const exerciseDetail = rawDetail.sourceExerciseId
+    ? await buildSanitizedClonedDetail(rawDetail)
+    : rawDetail;
 
   appCache.delPrefix('exercises:');
   if (expectedOwnerId === undefined) {
@@ -1039,9 +1396,13 @@ async function duplicateExerciseCore(
   }
 
   const latestVersion = source.promptVersions[0] ?? null;
-  const clonedTemplate = latestVersion
+  const isClonedSource = source.sourceExerciseId !== null;
+  const rawClonedTemplate = latestVersion
     ? parseTemplateSchema(latestVersion.templateSchema)
     : buildDefaultTemplateForNewExercise(title, source.totalMarks);
+  const clonedTemplate = isClonedSource
+    ? stripAdminTelegramTargetsFromTemplate(rawClonedTemplate)
+    : rawClonedTemplate;
   const clonedPrompts = latestVersion
     ? parsePromptEntries(latestVersion)
     : buildDefaultPromptEntriesForNewExercise();
@@ -1053,6 +1414,7 @@ async function duplicateExerciseCore(
     const exercise = await tx.exercise.create({
       data: {
         ownerId: options.newOwnerId,
+        sourceExerciseId: isClonedSource ? source.sourceExerciseId : null,
         code: targetCode,
         skill: source.skill,
         title: title.trim(),
@@ -1061,7 +1423,8 @@ async function duplicateExerciseCore(
         integrityEnabled: source.integrityEnabled
       },
       include: {
-        owner: { select: OWNER_SELECT }
+        owner: { select: OWNER_SELECT },
+        sourceExercise: { select: SOURCE_EXERCISE_SELECT }
       }
     });
 
@@ -1071,9 +1434,9 @@ async function duplicateExerciseCore(
         version: 1,
         status: 'DRAFT',
         isActive: false,
-        transcriptionPrompt: latestVersion?.transcriptionPrompt ?? '',
-        evaluationPrompt: latestVersion?.evaluationPrompt ?? '',
-        rubricPrompt: latestVersion?.rubricPrompt ?? '',
+        transcriptionPrompt: isClonedSource ? '' : (latestVersion?.transcriptionPrompt ?? ''),
+        evaluationPrompt: isClonedSource ? '' : (latestVersion?.evaluationPrompt ?? ''),
+        rubricPrompt: isClonedSource ? '' : (latestVersion?.rubricPrompt ?? ''),
         markingSchema: clonedMarkingSchema as Prisma.InputJsonValue,
         templateSchema: clonedTemplate as unknown as Prisma.InputJsonValue,
         promptEntries: clonedPrompts as unknown as Prisma.InputJsonValue
@@ -1083,12 +1446,16 @@ async function duplicateExerciseCore(
     return mapAdminExerciseDetail({ ...exercise, promptVersions: [draftVersion] });
   }, TX_OPTIONS);
 
+  const finalDetail = created.sourceExerciseId
+    ? await buildSanitizedClonedDetail(created)
+    : created;
+
   appCache.delPrefix('exercises:');
   if (options.newOwnerId === null) {
-    appCache.set(`exercises:admin:code:${created.code}`, created, 60_000);
+    appCache.set(`exercises:admin:code:${finalDetail.code}`, finalDetail, 60_000);
   }
 
-  return created;
+  return finalDetail;
 }
 
 export async function duplicateExerciseAdmin(
@@ -1107,6 +1474,7 @@ export async function listExercisesForInstructor(
       where: { ownerId: instructorId },
       include: {
         owner: { select: OWNER_SELECT },
+        sourceExercise: { select: SOURCE_EXERCISE_SELECT },
         promptVersions: {
           select: {
             id: true,
@@ -1193,6 +1561,7 @@ export async function getExerciseInstructor(
     where: { code },
     include: {
       owner: { select: OWNER_SELECT },
+      sourceExercise: { select: SOURCE_EXERCISE_SELECT },
       promptVersions: {
         orderBy: { version: 'desc' },
         take: 3
@@ -1208,7 +1577,327 @@ export async function getExerciseInstructor(
     throw new HttpError(403, 'You can only access your own exercises.', 'FORBIDDEN');
   }
 
-  return mapAdminExerciseDetail(exercise);
+  const detail = mapAdminExerciseDetail(exercise);
+  return detail.sourceExerciseId ? await buildSanitizedClonedDetail(detail) : detail;
+}
+
+export async function cloneOfficialExerciseInstructor(
+  instructorId: string,
+  sourceCode: string,
+  rawInput: unknown
+): Promise<AdminExerciseDetail> {
+  const input = CloneOfficialExerciseSchema.parse(rawInput);
+
+  const source = await prisma.exercise.findUnique({
+    where: { code: sourceCode },
+    include: {
+      promptVersions: {
+        where: {
+          status: 'PUBLISHED',
+          isActive: true
+        },
+        orderBy: { version: 'desc' },
+        take: 1
+      }
+    }
+  });
+
+  if (!source) {
+    throw new HttpError(404, `Official exercise "${sourceCode}" not found.`, 'EXERCISE_NOT_FOUND');
+  }
+
+  if (source.ownerId !== null) {
+    throw new HttpError(
+      403,
+      'Only official EdumenAI platform exercises can be cloned as templates.',
+      'ONLY_OFFICIAL_CLONEABLE'
+    );
+  }
+
+  const activeVersion = source.promptVersions[0];
+  if (!activeVersion) {
+    throw new HttpError(
+      400,
+      `Official exercise "${sourceCode}" has no active published version to clone.`,
+      'NO_PUBLISHED_VERSION'
+    );
+  }
+
+  const scopedCode = buildInstructorScopedCode(instructorId, input.code);
+  const existingCode = await prisma.exercise.findUnique({
+    where: { code: scopedCode },
+    select: { id: true }
+  });
+  if (existingCode) {
+    throw new HttpError(
+      409,
+      `You already have an exercise with code "${scopedCode}". Please choose a different slug.`,
+      'EXERCISE_CODE_EXISTS'
+    );
+  }
+
+  const sourceTemplate = parseTemplateSchema(activeVersion.templateSchema);
+  const clonedTemplate = stripAdminTelegramTargetsFromTemplate(sourceTemplate);
+  const sourceMarks = extractCloneSettingsFromTemplate(sourceTemplate).marksSplit;
+  const markingSchema = buildMarkingJsonSchema({
+    ...(sourceMarks.contentMax !== undefined ? { contentMax: sourceMarks.contentMax } : {}),
+    ...(sourceMarks.languageMax !== undefined ? { languageMax: sourceMarks.languageMax } : {}),
+    totalMax: source.totalMarks
+  });
+
+  const created = await prisma.$transaction(async (tx) => {
+    const exercise = await tx.exercise.create({
+      data: {
+        ownerId: instructorId,
+        sourceExerciseId: source.id,
+        code: scopedCode,
+        skill: source.skill,
+        title: input.title,
+        description: source.description,
+        totalMarks: source.totalMarks,
+        integrityEnabled: source.integrityEnabled
+      },
+      include: {
+        owner: { select: OWNER_SELECT },
+        sourceExercise: { select: SOURCE_EXERCISE_SELECT }
+      }
+    });
+
+    const draftVersion = await tx.promptVersion.create({
+      data: {
+        exerciseId: exercise.id,
+        version: 1,
+        status: 'DRAFT',
+        isActive: false,
+        // IP Guard: zero platform prompt text is copied into the clone.
+        transcriptionPrompt: '',
+        evaluationPrompt: '',
+        rubricPrompt: '',
+        markingSchema: markingSchema as unknown as Prisma.InputJsonValue,
+        templateSchema: clonedTemplate as unknown as Prisma.InputJsonValue,
+        promptEntries: [] as unknown as Prisma.InputJsonValue
+      }
+    });
+
+    return mapAdminExerciseDetail({ ...exercise, promptVersions: [draftVersion] });
+  }, TX_OPTIONS);
+
+  appCache.delPrefix('exercises:');
+  return buildSanitizedClonedDetail(created);
+}
+
+export async function saveClonedExerciseConfigInstructor(
+  instructorId: string,
+  code: string,
+  rawInput: unknown
+): Promise<{ exercise: AdminExerciseDetail; draftVersion: AdminPromptVersionView }> {
+  const input = SaveClonedExerciseConfigSchema.parse(rawInput);
+
+  const exerciseRow = await prisma.exercise.findUnique({
+    where: { code },
+    include: {
+      promptVersions: {
+        orderBy: { version: 'desc' }
+      }
+    }
+  });
+
+  if (!exerciseRow) {
+    throw new HttpError(404, `Exercise "${code}" not found.`, 'EXERCISE_NOT_FOUND');
+  }
+
+  if (exerciseRow.ownerId !== instructorId) {
+    throw new HttpError(403, 'You can only access your own exercises.', 'FORBIDDEN');
+  }
+
+  if (!exerciseRow.sourceExerciseId) {
+    throw new HttpError(
+      400,
+      'This endpoint only supports cloned official exercises.',
+      'NOT_CLONED_EXERCISE'
+    );
+  }
+
+  const sourceSnapshot = await loadSourcePublishedSnapshot(exerciseRow.sourceExerciseId);
+  const existingDraft = exerciseRow.promptVersions.find((v) => v.status === 'DRAFT');
+  const activePublished =
+    exerciseRow.promptVersions.find((v) => v.status === 'PUBLISHED' && v.isActive) ??
+    exerciseRow.promptVersions[0] ??
+    null;
+
+  const baseCloneVersion = existingDraft ?? activePublished;
+  const existingCloneTemplate = baseCloneVersion
+    ? parseTemplateSchema(baseCloneVersion.templateSchema)
+    : buildDefaultTemplateForNewExercise(exerciseRow.title, exerciseRow.totalMarks);
+  const existingCloneSettings = extractCloneSettingsFromTemplate(existingCloneTemplate);
+  const sourcePromptList = sourceSnapshot?.promptEntries ?? [];
+  const sourcePromptMap = new Map(sourcePromptList.map((entry) => [entry.key, entry]));
+
+  let validatedTelegramIds = existingCloneSettings.telegramTargetIds;
+  if (input.telegramTargetIds !== undefined) {
+    const requestedIds = Array.from(new Set(input.telegramTargetIds.map((id) => id.trim()).filter(Boolean)));
+    if (requestedIds.length > 0) {
+      const ownedTargets = await prisma.telegramTarget.findMany({
+        where: {
+          id: { in: requestedIds },
+          ownerId: instructorId,
+          isActive: true
+        },
+        select: { id: true }
+      });
+      const ownedSet = new Set(ownedTargets.map((t) => t.id));
+      const invalidIds = requestedIds.filter((id) => !ownedSet.has(id));
+      if (invalidIds.length > 0) {
+        throw new HttpError(
+          400,
+          'One or more selected Telegram targets do not belong to your instructor account.',
+          'INVALID_TELEGRAM_TARGETS'
+        );
+      }
+      validatedTelegramIds = requestedIds;
+    } else {
+      validatedTelegramIds = [];
+    }
+  }
+
+  let nextOverrideEntries: PromptEntry[] = baseCloneVersion
+    ? parsePromptEntries(baseCloneVersion)
+    : [];
+  if (input.promptOverrides !== undefined) {
+    const deduped = new Map<string, string>();
+    for (const ov of input.promptOverrides) {
+      if (!sourcePromptMap.has(ov.key)) {
+        throw new HttpError(
+          400,
+          `Prompt key "${ov.key}" does not exist on the source official template.`,
+          'UNKNOWN_PROMPT_KEY'
+        );
+      }
+      const trimmed = ov.content.trim();
+      if (trimmed.length > 0) {
+        deduped.set(ov.key, trimmed);
+      }
+    }
+
+    nextOverrideEntries = Array.from(deduped.entries()).map(([key, content]) => {
+      const src = sourcePromptMap.get(key)!;
+      return {
+        key: src.key,
+        label: src.label,
+        ...(src.description ? { description: src.description } : {}),
+        taskType: src.taskType,
+        content,
+        outputSchema: src.outputSchema ?? null
+      };
+    });
+  }
+
+  const splitMarksUpdated = input.contentMax !== undefined || input.languageMax !== undefined;
+
+  const nextContentMax =
+    input.contentMax !== undefined
+      ? (input.contentMax ?? undefined)
+      : existingCloneSettings.marksSplit.contentMax;
+  const nextLanguageMax =
+    input.languageMax !== undefined
+      ? (input.languageMax ?? undefined)
+      : existingCloneSettings.marksSplit.languageMax;
+
+  let nextTotalMarks = input.totalMarks ?? exerciseRow.totalMarks;
+  if (
+    splitMarksUpdated &&
+    input.totalMarks === undefined &&
+    nextContentMax !== undefined &&
+    nextLanguageMax !== undefined
+  ) {
+    nextTotalMarks = nextContentMax + nextLanguageMax;
+  }
+
+  const baseLiveTemplate = sourceSnapshot
+    ? stripAdminTelegramTargetsFromTemplate(sourceSnapshot.templateSchema)
+    : stripAdminTelegramTargetsFromTemplate(existingCloneTemplate);
+
+  const nextTemplateSchema = applyCloneOverlayToTemplate(baseLiveTemplate, {
+    totalMarks: nextTotalMarks,
+    ...(nextContentMax !== undefined ? { contentMax: nextContentMax } : {}),
+    ...(nextLanguageMax !== undefined ? { languageMax: nextLanguageMax } : {}),
+    telegramTargetIds: validatedTelegramIds
+  });
+
+  const nextMarkingSchema = buildMarkingJsonSchema({
+    ...(nextContentMax !== undefined ? { contentMax: nextContentMax } : {}),
+    ...(nextLanguageMax !== undefined ? { languageMax: nextLanguageMax } : {}),
+    totalMax: nextTotalMarks
+  });
+
+  const result = await prisma.$transaction(async (tx) => {
+    await tx.exercise.update({
+      where: { id: exerciseRow.id },
+      data: {
+        ...(input.title !== undefined ? { title: input.title } : {}),
+        ...(input.description !== undefined ? { description: input.description } : {}),
+        totalMarks: nextTotalMarks,
+        ...(input.integrityEnabled !== undefined
+          ? { integrityEnabled: input.integrityEnabled }
+          : {})
+      }
+    });
+
+    let draftVersion: PromptVersion;
+    if (existingDraft) {
+      draftVersion = await tx.promptVersion.update({
+        where: { id: existingDraft.id },
+        data: {
+          markingSchema: nextMarkingSchema as unknown as Prisma.InputJsonValue,
+          templateSchema: nextTemplateSchema as unknown as Prisma.InputJsonValue,
+          promptEntries: nextOverrideEntries as unknown as Prisma.InputJsonValue
+        }
+      });
+    } else {
+      const maxVersion = exerciseRow.promptVersions.reduce(
+        (max, v) => (v.version > max ? v.version : max),
+        0
+      );
+      draftVersion = await tx.promptVersion.create({
+        data: {
+          exerciseId: exerciseRow.id,
+          version: maxVersion + 1,
+          status: 'DRAFT',
+          isActive: false,
+          transcriptionPrompt: '',
+          evaluationPrompt: '',
+          rubricPrompt: '',
+          markingSchema: nextMarkingSchema as unknown as Prisma.InputJsonValue,
+          templateSchema: nextTemplateSchema as unknown as Prisma.InputJsonValue,
+          promptEntries: nextOverrideEntries as unknown as Prisma.InputJsonValue
+        }
+      });
+    }
+
+    const refreshed = await tx.exercise.findUniqueOrThrow({
+      where: { id: exerciseRow.id },
+      include: {
+        owner: { select: OWNER_SELECT },
+        sourceExercise: { select: SOURCE_EXERCISE_SELECT },
+        promptVersions: {
+          orderBy: { version: 'desc' },
+          take: 3
+        }
+      }
+    });
+
+    return { refreshed, draftVersion };
+  }, TX_OPTIONS);
+
+  appCache.delPrefix('exercises:');
+  const sanitizedExercise = await buildSanitizedClonedDetail(
+    mapAdminExerciseDetail(result.refreshed)
+  );
+
+  return {
+    exercise: sanitizedExercise,
+    draftVersion: mapAdminVersion(result.draftVersion)
+  };
 }
 
 export async function saveExerciseDraftInstructor(

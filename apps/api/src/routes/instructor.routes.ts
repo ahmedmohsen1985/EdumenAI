@@ -7,12 +7,14 @@ import {
 } from '@edumenai/shared';
 import { requireRole } from '../middleware/auth.middleware.js';
 import {
+  cloneOfficialExerciseInstructor,
   createExerciseInstructor,
   deleteExerciseInstructor,
   duplicateExerciseInstructor,
   getExerciseInstructor,
   listExercisesForInstructor,
   publishExerciseInstructor,
+  saveClonedExerciseConfigInstructor,
   saveExerciseDraftInstructor
 } from '../services/exercise.service.js';
 import {
@@ -130,6 +132,34 @@ router.get('/exercises/:code', async (req: Request, res: Response, next: NextFun
     const reqUser = res.locals.authUser as User;
     const detail = await getExerciseInstructor(reqUser.id, req.params.code ?? '');
     res.json({ success: true, data: detail });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/exercises/clone-official/:code', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const reqUser = res.locals.authUser as User;
+    const cloned = await cloneOfficialExerciseInstructor(
+      reqUser.id,
+      req.params.code ?? '',
+      req.body
+    );
+    res.status(201).json({ success: true, data: cloned });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.put('/exercises/:code/clone-config', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const reqUser = res.locals.authUser as User;
+    const saved = await saveClonedExerciseConfigInstructor(
+      reqUser.id,
+      req.params.code ?? '',
+      req.body
+    );
+    res.json({ success: true, data: saved });
   } catch (err) {
     next(err);
   }

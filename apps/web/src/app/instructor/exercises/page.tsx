@@ -26,6 +26,7 @@ import {
 import type { AdminExerciseSummary } from '../../../lib/admin-exercises-api';
 import type { PublishedExerciseSummary } from '../../../lib/api';
 import {
+  cloneOfficialExercise,
   createInstructorExercise,
   deleteInstructorExercise,
   duplicateInstructorExercise,
@@ -100,6 +101,14 @@ function InstructorExercisesContent(): React.ReactElement {
   const [dupError, setDupError] = useState<string | null>(null);
   const [isDuplicating, setIsDuplicating] = useState<boolean>(false);
 
+  // Clone official exercise modal
+  const [cloneTarget, setCloneTarget] = useState<PublishedExerciseSummary | null>(null);
+  const [cloneTitle, setCloneTitle] = useState<string>('');
+  const [cloneCode, setCloneCode] = useState<string>('');
+  const [cloneError, setCloneError] = useState<string | null>(null);
+  const [isCloning, setIsCloning] = useState<boolean>(false);
+  const [pendingCloneQuery, setPendingCloneQuery] = useState<string | null>(null);
+
   // Delete inline confirm
   const [confirmDeleteCode, setConfirmDeleteCode] = useState<string | null>(null);
   const [deletingCode, setDeletingCode] = useState<string | null>(null);
@@ -130,7 +139,29 @@ function InstructorExercisesContent(): React.ReactElement {
 
   useEffect(() => {
     void loadData(false);
+    const params = new URLSearchParams(window.location.search);
+    const cloneParam = params.get('clone')?.trim();
+    if (cloneParam) {
+      setPendingCloneQuery(cloneParam);
+      setActiveTab('official');
+    }
   }, [loadData]);
+
+  const openCloneModal = useCallback((ex: PublishedExerciseSummary): void => {
+    setCloneTarget(ex);
+    setCloneTitle(`${ex.title} — Custom`);
+    setCloneCode(slugifyCode(`${ex.code}-custom`));
+    setCloneError(null);
+  }, []);
+
+  useEffect(() => {
+    if (!pendingCloneQuery || platformExercises.length === 0) return;
+    const match = platformExercises.find((ex) => ex.code === pendingCloneQuery);
+    setPendingCloneQuery(null);
+    if (match) {
+      openCloneModal(match);
+    }
+  }, [pendingCloneQuery, platformExercises, openCloneModal]);
 
   const filteredMyExercises = useMemo(() => {
     if (skillFilter === 'ALL') return myExercises;
@@ -199,6 +230,32 @@ function InstructorExercisesContent(): React.ReactElement {
       setDupError(err instanceof Error ? err.message : 'Failed to duplicate exercise.');
     } finally {
       setIsDuplicating(false);
+    }
+  };
+
+  const handleCloneSubmit = async (e: React.FormEvent): Promise<void> => {
+    e.preventDefault();
+    if (!cloneTarget) return;
+    const trimmedTitle = cloneTitle.trim();
+    const cleanedCode = slugifyCode(cloneCode);
+    if (!trimmedTitle || !cleanedCode) {
+      setCloneError('Please enter a valid title and URL slug.');
+      return;
+    }
+
+    setIsCloning(true);
+    setCloneError(null);
+    try {
+      const cloned = await cloneOfficialExercise(cloneTarget.code, {
+        title: trimmedTitle,
+        code: cleanedCode
+      });
+      setCloneTarget(null);
+      router.push(`/instructor/exercises/${encodeURIComponent(cloned.code)}/builder`);
+    } catch (err: unknown) {
+      setCloneError(err instanceof Error ? err.message : 'Failed to clone official exercise.');
+    } finally {
+      setIsCloning(false);
     }
   };
 
@@ -406,7 +463,15 @@ function InstructorExercisesContent(): React.ReactElement {
                     <article className="glass-card flex h-full flex-col justify-between p-5">
                       <div>
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="glass-pill">{ex.skill}</span>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="glass-pill">{ex.skill}</span>
+                            {ex.sourceExerciseId && (
+                              <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-indigo-200 bg-indigo-50/90 px-2 py-0.5 text-[11px] font-semibold text-indigo-800">
+                                <ShieldCheck className="h-3 w-3" />
+                                Cloned Template
+                              </span>
+                            )}
+                          </div>
                           <div className="flex shrink-0 items-center gap-1.5">
                             <span className="glass-pill">{ex.totalMarks} Marks</span>
                             {isPublished ? (
@@ -464,7 +529,7 @@ function InstructorExercisesContent(): React.ReactElement {
                               className="glass-btn-primary flex-1 !py-2 !text-xs"
                             >
                               <Pencil className="h-3.5 w-3.5" />
-                              Open Builder
+                              {ex.sourceExerciseId ? 'Customize Prompts' : 'Open Builder'}
                             </Link>
                             <button
                               type="button"
@@ -501,8 +566,10 @@ function InstructorExercisesContent(): React.ReactElement {
             <div className="flex items-center gap-2">
               <ShieldCheck className="h-4 w-4 text-zinc-700" />
               <span>
-                Official EdumenAI exercises are available to all students and protected as
-                read-only platform content.
+                Official EdumenAI exercises are read-only platform templates—preview them or{' '}
+                <strong className="text-zinc-900">Clone to Your Studio</strong> to customize
+                prompts, marks, exam integrity, and Telegram routing without building blocks from
+                scratch.
               </span>
             </div>
           </div>
@@ -538,14 +605,22 @@ function InstructorExercisesContent(): React.ReactElement {
                       )}
                     </div>
 
-                    <div className="mt-5 border-t border-zinc-900/[0.06] pt-4">
+                    <div className="mt-5 flex items-center gap-2 border-t border-zinc-900/[0.06] pt-4">
+                      <button
+                        type="button"
+                        onClick={() => openCloneModal(ex)}
+                        className="glass-btn-primary flex-1 !py-2 !text-xs"
+                      >
+                        <Copy className="h-3.5 w-3.5" />
+                        Clone to My Studio
+                      </button>
                       <Link
                         href={`/exercises/${encodeURIComponent(ex.code)}`}
-                        className="glass-btn-secondary w-full !py-2 !text-xs"
+                        className="glass-btn-secondary !px-3 !py-2 !text-xs"
+                        title="Preview official exercise"
                       >
                         <Eye className="h-3.5 w-3.5" />
-                        Preview Exercise
-                        <ArrowRight className="h-3.5 w-3.5" />
+                        Preview
                       </Link>
                     </div>
                   </article>
@@ -711,6 +786,113 @@ function InstructorExercisesContent(): React.ReactElement {
                 <Plus className="h-4 w-4" />
               )}
               Create &amp; Open Builder
+            </button>
+          </div>
+        </form>
+      </AnimatedModal>
+
+      {/* Clone Official Exercise Modal */}
+      <AnimatedModal
+        open={cloneTarget !== null}
+        onClose={() => {
+          if (!isCloning) setCloneTarget(null);
+        }}
+        ariaLabelledBy="clone-official-exercise-title"
+        maxWidthClassName="max-w-md"
+      >
+        <form onSubmit={(e) => void handleCloneSubmit(e)} className="space-y-4 p-6">
+          <div className="flex items-center justify-between border-b border-zinc-900/[0.06] pb-3">
+            <div>
+              <h2
+                id="clone-official-exercise-title"
+                className="text-lg font-extrabold tracking-tight text-zinc-950"
+              >
+                Clone Official Template
+              </h2>
+              {cloneTarget && (
+                <p className="mt-0.5 text-xs text-zinc-500">
+                  Source: <strong className="text-zinc-800">{cloneTarget.title}</strong>
+                </p>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setCloneTarget(null)}
+              disabled={isCloning}
+              aria-label="Close modal"
+              className="rounded-lg p-1.5 text-zinc-500 hover:bg-zinc-900/[0.06]"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          <p className="rounded-xl border border-indigo-200/80 bg-indigo-50/60 px-3.5 py-2.5 text-xs leading-relaxed text-indigo-950">
+            Creates a Draft in your studio using the official layout and marks. All AI prompts run
+            with EdumenAI&apos;s protected defaults until you customize them.
+          </p>
+
+          {cloneError && (
+            <div
+              role="alert"
+              className="rounded-xl border border-rose-200/80 bg-rose-50/85 px-3.5 py-2.5 text-xs text-rose-800"
+            >
+              {cloneError}
+            </div>
+          )}
+
+          <div>
+            <label
+              htmlFor="clone-ex-title"
+              className="mb-1 block text-xs font-semibold text-zinc-600"
+            >
+              Your Exercise Title *
+            </label>
+            <input
+              id="clone-ex-title"
+              type="text"
+              required
+              value={cloneTitle}
+              onChange={(e) => setCloneTitle(e.target.value)}
+              className="glass-input"
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="clone-ex-code"
+              className="mb-1 block text-xs font-semibold text-zinc-600"
+            >
+              URL Slug *
+            </label>
+            <input
+              id="clone-ex-code"
+              type="text"
+              required
+              value={cloneCode}
+              onChange={(e) => setCloneCode(slugifyCode(e.target.value))}
+              className="glass-input font-mono text-xs"
+            />
+            <p className="mt-1 text-[11px] text-zinc-400">
+              Automatically scoped to your instructor prefix.
+            </p>
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              disabled={isCloning}
+              onClick={() => setCloneTarget(null)}
+              className="glass-btn-secondary"
+            >
+              Cancel
+            </button>
+            <button type="submit" disabled={isCloning} className="glass-btn-primary">
+              {isCloning ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Copy className="h-4 w-4" />
+              )}
+              Clone &amp; Customize
             </button>
           </div>
         </form>

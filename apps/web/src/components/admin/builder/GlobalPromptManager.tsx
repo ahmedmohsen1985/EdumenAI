@@ -12,9 +12,11 @@ import {
 } from '@edumenai/shared';
 import {
   AlertTriangle,
-  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Copy,
   FileCode2,
+  Lock,
   Plus,
   Sparkles,
   Trash2
@@ -92,7 +94,7 @@ export function GlobalPromptManager({
   onChangePrompts
 }: GlobalPromptManagerProps): React.ReactElement {
   const [selectedIndex, setSelectedIndex] = useState<number>(0);
-  const [schemaDrafts, setSchemaDrafts] = useState<Record<number, string>>({});
+  const [showSchemaPreview, setShowSchemaPreview] = useState<boolean>(false);
   const [confirmDeleteIndex, setConfirmDeleteIndex] = useState<number | null>(null);
 
   const safeSelectedIndex =
@@ -131,33 +133,6 @@ export function GlobalPromptManager({
     return counts;
   }, [promptEntries]);
 
-  const schemaValidationByIndex = useMemo(() => {
-    const map = new Map<number, { valid: boolean; error?: string }>();
-    promptEntries.forEach((entry, idx) => {
-      const draftText =
-        schemaDrafts[idx] ??
-        (entry.outputSchema ? JSON.stringify(entry.outputSchema, null, 2) : '');
-      if (!draftText.trim()) {
-        map.set(idx, { valid: true });
-        return;
-      }
-      try {
-        const parsed: unknown = JSON.parse(draftText);
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-          map.set(idx, { valid: false, error: 'Output schema must be a JSON object.' });
-        } else {
-          map.set(idx, { valid: true });
-        }
-      } catch (err) {
-        map.set(idx, {
-          valid: false,
-          error: err instanceof Error ? err.message : 'Invalid JSON syntax.'
-        });
-      }
-    });
-    return map;
-  }, [promptEntries, schemaDrafts]);
-
   const overallValidationError = useMemo((): string | null => {
     for (let idx = 0; idx < promptEntries.length; idx += 1) {
       const entry = promptEntries[idx]!;
@@ -168,13 +143,9 @@ export function GlobalPromptManager({
       if ((duplicateKeys.get(entry.key) ?? 0) > 1) {
         return `Duplicate prompt key "${entry.key}".`;
       }
-      const schemaState = schemaValidationByIndex.get(idx);
-      if (schemaState && !schemaState.valid) {
-        return `Invalid JSON output schema in "${entry.key}": ${schemaState.error ?? 'Invalid JSON'}`;
-      }
     }
     return null;
-  }, [duplicateKeys, promptEntries, schemaValidationByIndex]);
+  }, [duplicateKeys, promptEntries]);
 
   useEffect(() => {
     onValidationChange?.(overallValidationError);
@@ -183,6 +154,7 @@ export function GlobalPromptManager({
   const handleSelect = (idx: number): void => {
     setSelectedIndex(idx);
     setConfirmDeleteIndex(null);
+    setShowSchemaPreview(false);
   };
 
   const handleAddBlank = (): void => {
@@ -227,15 +199,6 @@ export function GlobalPromptManager({
 
   const handleDelete = (idxToRemove: number): void => {
     const next = promptEntries.filter((_, idx) => idx !== idxToRemove);
-    setSchemaDrafts((prev) => {
-      const remapped: Record<number, string> = {};
-      for (const [rawKey, val] of Object.entries(prev)) {
-        const idx = Number(rawKey);
-        if (idx < idxToRemove) remapped[idx] = val;
-        else if (idx > idxToRemove) remapped[idx - 1] = val;
-      }
-      return remapped;
-    });
     onChangePrompts(next);
     setConfirmDeleteIndex(null);
     if (safeSelectedIndex >= next.length) {
@@ -251,45 +214,22 @@ export function GlobalPromptManager({
     onChangePrompts(next);
   };
 
-  const activeSchemaText =
-    safeSelectedIndex >= 0 && selectedEntry
-      ? schemaDrafts[safeSelectedIndex] ??
-        (selectedEntry.outputSchema
-          ? JSON.stringify(selectedEntry.outputSchema, null, 2)
-          : '')
-      : '';
-
-  const schemaValidation =
-    safeSelectedIndex >= 0
-      ? schemaValidationByIndex.get(safeSelectedIndex) ?? { valid: true }
-      : { valid: true };
-
-  const handleSchemaChange = (rawText: string): void => {
-    if (safeSelectedIndex < 0) return;
-    setSchemaDrafts((prev) => ({ ...prev, [safeSelectedIndex]: rawText }));
-
-    if (!rawText.trim()) {
-      updateSelected({ outputSchema: null });
-      return;
+  const managedSchemaObject = useMemo(() => {
+    if (!selectedEntry) return null;
+    if (selectedEntry.taskType === 'evaluation') {
+      return buildMarkingJsonSchema(marksLimits) as unknown as Record<string, unknown>;
     }
-
-    try {
-      const parsed: unknown = JSON.parse(rawText);
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        updateSelected({ outputSchema: parsed as Record<string, unknown> });
-      }
-    } catch {
-      // Keep draft text visible while user finishes typing valid JSON
+    if (selectedEntry.taskType === 'vision') {
+      return selectedEntry.outputSchema && typeof selectedEntry.outputSchema === 'object'
+        ? (TRANSCRIPTION_JSON_SCHEMA as unknown as Record<string, unknown>)
+        : null;
     }
-  };
+    return null;
+  }, [marksLimits, selectedEntry]);
 
-  const handleLoadDefaultMarkingSchema = (): void => {
-    if (safeSelectedIndex < 0) return;
-    const schemaObj = buildMarkingJsonSchema(marksLimits) as unknown as Record<string, unknown>;
-    const formatted = JSON.stringify(schemaObj, null, 2);
-    setSchemaDrafts((prev) => ({ ...prev, [safeSelectedIndex]: formatted }));
-    updateSelected({ outputSchema: schemaObj });
-  };
+  const isVisionStructured =
+    selectedEntry?.taskType === 'vision' &&
+    Boolean(selectedEntry.outputSchema && typeof selectedEntry.outputSchema === 'object');
 
   return (
     <div className="grid gap-6 lg:grid-cols-12">
@@ -526,39 +466,95 @@ export function GlobalPromptManager({
               />
             </div>
 
-            <div className="space-y-2 border-t border-zinc-200/70 pt-4">
+            <div className="space-y-3 border-t border-zinc-200/70 pt-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <label className="block text-xs font-semibold text-zinc-700">
-                  Structured Output JSON Schema (optional)
-                </label>
                 <div className="flex items-center gap-2">
+                  <Lock className="h-3.5 w-3.5 text-zinc-500" />
+                  <span className="text-xs font-semibold text-zinc-800">
+                    System-Managed Output Format
+                  </span>
+                  <span className="rounded-full border border-emerald-200 bg-emerald-50/85 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                    Locked &amp; Auto-Synced
+                  </span>
+                </div>
+
+                {managedSchemaObject && (
                   <button
                     type="button"
-                    onClick={handleLoadDefaultMarkingSchema}
-                    className="glass-btn-secondary !rounded-lg !px-2.5 !py-1 !text-[11px]"
+                    onClick={() => setShowSchemaPreview((prev) => !prev)}
+                    className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-900"
                   >
-                    Load Default Marking Schema
+                    {showSchemaPreview ? (
+                      <>
+                        <ChevronUp className="h-3.5 w-3.5" />
+                        Hide Read-Only Schema
+                      </>
+                    ) : (
+                      <>
+                        <ChevronDown className="h-3.5 w-3.5" />
+                        Inspect Read-Only Schema
+                      </>
+                    )}
                   </button>
-                  {schemaValidation.valid ? (
-                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                      Valid JSON
-                    </span>
-                  ) : (
-                    <span className="text-[11px] font-semibold text-rose-600">
-                      {schemaValidation.error}
-                    </span>
-                  )}
-                </div>
+                )}
               </div>
 
-              <textarea
-                rows={6}
-                value={activeSchemaText}
-                onChange={(e) => handleSchemaChange(e.target.value)}
-                placeholder="Leave blank for plain text output, or paste a JSON Schema object..."
-                className="glass-input w-full !bg-white/60 !px-3 !py-2 font-mono !text-[11px]"
-              />
+              {selectedEntry.taskType === 'evaluation' ? (
+                <p className="rounded-xl border border-zinc-200/80 bg-zinc-50/80 px-3.5 py-2.5 text-xs leading-relaxed text-zinc-600">
+                  Evaluation outputs use EdumenAI&apos;s fixed structured marking report format (
+                  <code className="font-mono text-[11px]">marks</code>,{' '}
+                  <code className="font-mono text-[11px]">justification</code>,{' '}
+                  <code className="font-mono text-[11px]">errors</code>,{' '}
+                  <code className="font-mono text-[11px]">content_feedback</code>,{' '}
+                  <code className="font-mono text-[11px]">corrected_version</code>) automatically
+                  synced to your exercise&apos;s mark limits.
+                </p>
+              ) : selectedEntry.taskType === 'vision' ? (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-200/80 bg-zinc-50/80 px-3.5 py-2.5">
+                  <p className="text-xs text-zinc-600">
+                    Choose the system-managed vision output format:
+                  </p>
+                  <div className="inline-flex rounded-xl border border-zinc-200/90 bg-white p-0.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateSelected({
+                          outputSchema:
+                            TRANSCRIPTION_JSON_SCHEMA as unknown as Record<string, unknown>
+                        })
+                      }
+                      className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                        isVisionStructured
+                          ? 'bg-zinc-900 text-white'
+                          : 'text-zinc-600 hover:text-zinc-900'
+                      }`}
+                    >
+                      Structured Handwriting OCR
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => updateSelected({ outputSchema: null })}
+                      className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                        !isVisionStructured
+                          ? 'bg-zinc-900 text-white'
+                          : 'text-zinc-600 hover:text-zinc-900'
+                      }`}
+                    >
+                      Plain Text Extraction
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <p className="rounded-xl border border-zinc-200/80 bg-zinc-50/80 px-3.5 py-2.5 text-xs text-zinc-600">
+                  Plain text / system-managed output format for this AI task type.
+                </p>
+              )}
+
+              {showSchemaPreview && managedSchemaObject && (
+                <pre className="max-h-56 overflow-auto rounded-xl border border-zinc-200/80 bg-zinc-950/[0.03] p-3 font-mono text-[11px] leading-relaxed text-zinc-700 select-all">
+                  {JSON.stringify(managedSchemaObject, null, 2)}
+                </pre>
+              )}
             </div>
           </div>
         )}

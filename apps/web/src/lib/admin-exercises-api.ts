@@ -1,6 +1,7 @@
 import type {
   AiProviderConfigView,
   AiTaskRouteView,
+  ClonedPromptSlotView,
   ExerciseSkill,
   PromptEntry,
   TelegramConfigView,
@@ -18,9 +19,18 @@ export const ADMIN_EXERCISES_CACHE_KEYS = {
   stats: 'admin:stats'
 } as const;
 
+export interface SourceExerciseRef {
+  id: string;
+  code: string;
+  title: string;
+  skill: ExerciseSkill;
+}
+
 export interface AdminExerciseSummary {
   id: string;
   code: string;
+  sourceExerciseId?: string | null;
+  sourceExercise?: SourceExerciseRef | null;
   skill: ExerciseSkill;
   title: string;
   description: string | null;
@@ -57,6 +67,8 @@ export interface AdminPromptVersionView {
 export interface AdminExerciseDetail {
   id: string;
   code: string;
+  sourceExerciseId?: string | null;
+  sourceExercise?: SourceExerciseRef | null;
   skill: ExerciseSkill;
   title: string;
   description: string | null;
@@ -65,6 +77,12 @@ export interface AdminExerciseDetail {
   createdAt: string;
   updatedAt: string;
   versions: AdminPromptVersionView[];
+  clonePromptSlots?: ClonedPromptSlotView[];
+  cloneTelegramTargetIds?: string[];
+  cloneMarksSplit?: {
+    contentMax?: number;
+    languageMax?: number;
+  };
 }
 
 export interface CreateExerciseAdminInput {

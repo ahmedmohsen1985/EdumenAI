@@ -6,6 +6,7 @@ import type { ExerciseSkill } from '@edumenai/shared';
 import {
   ArrowRight,
   BookOpen,
+  Copy,
   Headphones,
   Mic,
   PenTool,
@@ -345,14 +346,24 @@ export function ExercisesHub(): React.ReactElement {
                     )}
                   </div>
 
-                  <div className="mt-5 border-t border-zinc-900/[0.06] pt-4">
+                  <div className="mt-5 flex items-center gap-2 border-t border-zinc-900/[0.06] pt-4">
                     <Link
                       href={`/exercises/${encodeURIComponent(ex.code)}`}
-                      className="glass-btn-primary group w-full"
+                      className="glass-btn-primary group flex-1"
                     >
                       Start Exercise
                       <ArrowRight className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-0.5" />
                     </Link>
+                    {user?.role === 'INSTRUCTOR' && !ex.owner && (
+                      <Link
+                        href={`/instructor/exercises?clone=${encodeURIComponent(ex.code)}`}
+                        className="glass-btn-secondary !px-3"
+                        title="Clone official exercise to your Instructor Studio"
+                      >
+                        <Copy className="h-4 w-4" />
+                        <span className="sr-only sm:not-sr-only sm:text-xs">Clone</span>
+                      </Link>
+                    )}
                   </div>
                 </article>
               </StaggerCard>

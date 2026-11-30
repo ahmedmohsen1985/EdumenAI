@@ -152,17 +152,26 @@ export function ExercisesHub(): React.ReactElement {
 
   const activeTabMeta = SKILL_TABS.find((t) => t.id === activeSkill) ?? SKILL_TABS[0]!;
   const portalLabel =
-    user?.role === 'INSTRUCTOR'
-      ? 'Instructor Portal'
-      : user?.role === 'ADMIN'
-        ? 'Admin Portal'
-        : 'Student Portal';
+    authLoading && !user
+      ? null
+      : user?.role === 'INSTRUCTOR'
+        ? 'Instructor Portal'
+        : user?.role === 'ADMIN'
+          ? 'Admin Portal'
+          : 'Student Portal';
 
   return (
     <div className="space-y-6">
       <PageEntrance>
         <div className="mb-2">
-          <div className="glass-pill">{portalLabel}</div>
+          {portalLabel ? (
+            <div className="glass-pill">{portalLabel}</div>
+          ) : (
+            <div
+              className="inline-block h-6 w-28 animate-pulse rounded-full bg-zinc-200/80"
+              aria-hidden="true"
+            />
+          )}
           <h1 className="mt-3 text-3xl font-extrabold tracking-tight text-zinc-950 sm:text-4xl">
             All Exercises
           </h1>
@@ -233,7 +242,7 @@ export function ExercisesHub(): React.ReactElement {
       )}
 
       {/* Loading Skeleton */}
-      {isLoading ? (
+      {isLoading || authLoading ? (
         <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
           {[1, 2, 3].map((idx) => (
             <div key={idx} className="glass-panel h-52 animate-pulse p-5">

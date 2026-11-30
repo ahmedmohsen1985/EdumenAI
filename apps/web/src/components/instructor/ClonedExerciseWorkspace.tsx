@@ -359,6 +359,11 @@ export function ClonedExerciseWorkspace({
                 type="button"
                 role="switch"
                 aria-checked={integrityEnabled}
+                title={
+                  integrityEnabled
+                    ? 'Academic Integrity & AI Detection ON (AI screening deducts from your instructor credit balance)'
+                    : 'Academic Integrity & AI Detection OFF (click to enable; AI screening deducts from your instructor credits)'
+                }
                 onClick={() => {
                   setIntegrityEnabled((prev) => !prev);
                   setIsDirty(true);
@@ -628,6 +633,28 @@ export function ClonedExerciseWorkspace({
                 <span>
                   Output JSON report schema automatically updates to match your mark totals.
                 </span>
+              </div>
+
+              <div
+                className={`flex items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs ${
+                  integrityEnabled
+                    ? 'border-amber-200/90 bg-amber-50/80 text-amber-950'
+                    : 'border-zinc-200/80 bg-zinc-50/75 text-zinc-600'
+                }`}
+              >
+                {integrityEnabled ? (
+                  <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+                ) : (
+                  <ShieldOff className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />
+                )}
+                <div>
+                  <span className="font-semibold">
+                    Academic Integrity is {integrityEnabled ? 'Enabled' : 'Disabled'}:
+                  </span>{' '}
+                  {integrityEnabled
+                    ? 'Academic Integrity AI screening deducts credits from your instructor credit balance on eligible student submissions.'
+                    : 'Turn Integrity ON above to enable exam anti-cheat protection and AI content screening (deducts from your instructor credit balance when enabled).'}
+                </div>
               </div>
             </section>
 

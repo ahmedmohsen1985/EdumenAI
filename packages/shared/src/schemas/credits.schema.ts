@@ -111,18 +111,81 @@ export interface TokenMetricsAvailableModel {
   evaluations: number;
 }
 
+export type MetricsOperationKey =
+  | 'evaluation'
+  | 'ocr'
+  | 'ai_detection'
+  | 'self_study_integrity';
+
+export interface OperationMetricsRow {
+  operation: MetricsOperationKey;
+  label: string;
+  billingLabel: string;
+  runs: number;
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  estimatedCostUsd: number;
+  creditsDeducted: number;
+  billedValueUsd: number;
+  netProfitUsd: number;
+  marginPercent: number;
+}
+
+export interface UserConsumptionMetricsRow {
+  userId: string;
+  name: string;
+  email: string | null;
+  role: 'STUDENT' | 'INSTRUCTOR' | 'ADMIN';
+  creditBalance: number;
+  totalRuns: number;
+  evaluationRuns: number;
+  ocrRuns: number;
+  integrityRuns: number;
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  evaluationCredits: number;
+  ocrCredits: number;
+  integrityCredits: number;
+  totalCreditsDeducted: number;
+  estimatedCostUsd: number;
+  billedValueUsd: number;
+  netProfitUsd: number;
+  marginPercent: number;
+}
+
+export interface RoleFinancialSummary {
+  activeUsers: number;
+  totalRuns: number;
+  totalTokens: number;
+  estimatedCostUsd: number;
+  creditsDeducted: number;
+  billedValueUsd: number;
+  netProfitUsd: number;
+  marginPercent: number;
+}
+
 export interface TokenMetricsResponse {
   periodDays: number;
   modelFilter: string | null;
   availableModels: TokenMetricsAvailableModel[];
   summary: {
     totalEvaluations: number;
+    totalOperations: number;
+    totalOcrRuns: number;
+    totalIntegrityRuns: number;
+    totalSelfStudyIntegrityRuns: number;
     totalPromptTokens: number;
     totalCompletionTokens: number;
     totalTokens: number;
     avgLatencyMs: number;
     totalCreditsDeducted: number;
+    totalStudentCreditsDeducted: number;
+    totalInstructorCreditsDeducted: number;
     totalEstimatedCostUsd: number;
+    selfStudyAbsorbedCostUsd: number;
+    selfStudyAbsorbedTokens: number;
     totalBilledValueUsd: number;
     estimatedNetProfitUsd: number;
     estimatedMarginPercent: number;
@@ -130,6 +193,12 @@ export interface TokenMetricsResponse {
     markupPercent: number;
     vatReferencePercent: number;
   };
+  byOperation: OperationMetricsRow[];
+  byRole: {
+    student: RoleFinancialSummary;
+    instructor: RoleFinancialSummary;
+  };
+  byUser: UserConsumptionMetricsRow[];
   byProviderModel: Array<{
     provider: string;
     model: string;

@@ -710,8 +710,12 @@ export function ExerciseBuilderWorkspace({
               }
               title={
                 integrityEnabled
-                  ? 'Exam Integrity Protection: ON (blocks copy/paste/right-click & tracks tab switches)'
-                  : 'Exam Integrity Protection: OFF (click to enable)'
+                  ? isInstructorMode
+                    ? 'Academic Integrity & AI Detection: ON (AI screening deducts from your instructor credit balance)'
+                    : 'Academic Integrity & AI Detection: ON (blocks copy/paste & runs AI detection; Self-Study usage is tracked under platform cost)'
+                  : isInstructorMode
+                    ? 'Academic Integrity & AI Detection: OFF (click to enable; deducts from your instructor credit balance)'
+                    : 'Academic Integrity & AI Detection: OFF (click to enable)'
               }
               onClick={() => {
                 setIntegrityEnabled((prev) => !prev);
@@ -775,6 +779,34 @@ export function ExerciseBuilderWorkspace({
               <span>Publish</span>
             </button>
           </div>
+        </div>
+
+        {/* Academic Integrity Billing Clarification */}
+        <div
+          className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-[11px] ${
+            integrityEnabled
+              ? isInstructorMode
+                ? 'border-amber-200/80 bg-amber-50/75 text-amber-950'
+                : 'border-indigo-200/80 bg-indigo-50/65 text-indigo-950'
+              : 'border-zinc-200/75 bg-zinc-50/70 text-zinc-600'
+          }`}
+        >
+          <span className="inline-flex items-center gap-1.5">
+            {integrityEnabled ? (
+              <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+            ) : (
+              <ShieldOff className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+            )}
+            <span>
+              {isInstructorMode
+                ? integrityEnabled
+                  ? 'Academic Integrity ON: AI content screening on student submissions deducts credits from your instructor credit balance.'
+                  : 'Academic Integrity OFF: Click the shield toggle to enable AI screening (uses your instructor credits when ON).'
+                : integrityEnabled
+                  ? 'Academic Integrity ON: Enrolled submissions bill their instructor; official Self-Study submissions are absorbed under Self-Study Usage.'
+                  : 'Academic Integrity OFF for this official exercise (both browser lockdown & AI detection skipped).'}
+            </span>
+          </span>
         </div>
 
         {/* Collapsible Metadata & Badges Drawer */}

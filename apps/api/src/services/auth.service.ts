@@ -318,7 +318,7 @@ export async function registerUser(
       }
     }
 
-    if (role === 'STUDENT') {
+    if (role === 'STUDENT' || role === 'INSTRUCTOR') {
       await grantWelcomeBonusTx(tx, created.id);
     }
 

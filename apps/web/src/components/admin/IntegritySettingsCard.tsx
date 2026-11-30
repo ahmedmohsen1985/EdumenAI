@@ -307,6 +307,18 @@ export function IntegritySettingsCard(): React.ReactElement {
             </label>
           </div>
 
+          {/* Mandatory SOW Clause 5 Disclaimer & Billing Model Note */}
+          <div className="rounded-xl border border-indigo-200/80 bg-indigo-50/75 p-4 text-xs text-indigo-950">
+            <div className="font-bold">Credit Billing Scope for Academic Integrity</div>
+            <p className="mt-1 leading-relaxed text-indigo-900/90">
+              When Academic Integrity is enabled on an exercise, instructor-owned exercises and
+              enrolled student submissions bill AI screening credits to the{' '}
+              <strong>instructor&apos;s balance</strong>. Official exercise submissions by{' '}
+              <strong>Self-Study students</strong> run at 0 student credits and are tracked under{' '}
+              <strong>Self-Study Usage (Platform-Absorbed)</strong> in P&amp;L reports.
+            </p>
+          </div>
+
           {/* Mandatory SOW Clause 5 Disclaimer */}
           <div className="flex items-start gap-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/80 px-4 py-3 text-xs leading-relaxed text-zinc-600">
             <Info className="mt-0.5 h-4 w-4 shrink-0 text-zinc-500" />

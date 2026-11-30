@@ -448,11 +448,17 @@ model EvaluationReport {
   aiDetectionFlagged   Boolean            @default(false)
   aiDetectionThreshold Int?
   aiDetectionResult    Json?
-  aiDetectionProvider  String?
-  aiDetectionModel     String?
-  aiDetectionTokens    Int?
-  aiDetectionLatencyMs Int?
-  aiDetectedAt         DateTime?
+  aiDetectionProvider          String?
+  aiDetectionModel             String?
+  aiDetectionTokens            Int?
+  aiDetectionPromptTokens      Int?
+  aiDetectionCompletionTokens  Int?
+  aiDetectionCostUsd           Float?
+  aiDetectionCreditsCharged    Int?
+  aiDetectionBillingScope      String?
+  aiDetectionBilledUserId      String?
+  aiDetectionLatencyMs         Int?
+  aiDetectedAt                 DateTime?
   createdAt            DateTime           @default(now())
 
   @@index([aiDetectionFlagged, createdAt])

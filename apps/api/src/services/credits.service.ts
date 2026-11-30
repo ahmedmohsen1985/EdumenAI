@@ -173,10 +173,18 @@ export async function checkCreditEligibility(
   studentUser: User,
   instructorId?: string | null
 ): Promise<void> {
+  if (studentUser.role === 'ADMIN') {
+    return;
+  }
+
   const [config, billableUser] = await Promise.all([
     getBillingConfig(),
     resolveBillableUser(studentUser, instructorId)
   ]);
+
+  if (billableUser.role === 'ADMIN') {
+    return;
+  }
 
   if (config.enforceCredits && billableUser.creditBalance <= 0) {
     throw new HttpError(
@@ -185,6 +193,24 @@ export async function checkCreditEligibility(
       'INSUFFICIENT_CREDITS'
     );
   }
+}
+
+export async function getUserCreditStatus(
+  userId: string
+): Promise<{ enforceCredits: boolean; creditBalance: number; role: User['role'] } | null> {
+  const [config, userRow] = await Promise.all([
+    getBillingConfig(),
+    prisma.user.findUnique({
+      where: { id: userId },
+      select: { creditBalance: true, role: true }
+    })
+  ]);
+  if (!userRow) return null;
+  return {
+    enforceCredits: config.enforceCredits,
+    creditBalance: userRow.creditBalance,
+    role: userRow.role
+  };
 }
 
 export async function calculateAiCreditCost(params: {
@@ -263,13 +289,14 @@ export async function calculateAiCreditCost(params: {
 export async function deductCreditsForAiUsage(params: {
   studentUser: User;
   instructorId?: string | null;
+  directBilledUserId?: string | null;
   submissionId?: string | null;
   provider?: string | null;
   model?: string | null;
   promptTokens?: number | null;
   completionTokens?: number | null;
   tokensUsed?: number | null;
-  operation: 'ocr' | 'evaluation';
+  operation: 'ocr' | 'evaluation' | 'ai_detection';
 }): Promise<{
   creditsDeducted: number;
   balanceAfter: number;
@@ -277,10 +304,17 @@ export async function deductCreditsForAiUsage(params: {
   billedUserId: string;
   estimatedCostUsd: number | null;
 }> {
-  const [config, billableUser] = await Promise.all([
-    getBillingConfig(),
-    resolveBillableUser(params.studentUser, params.instructorId)
-  ]);
+  const config = await getBillingConfig();
+  let billableUser: User;
+
+  if (params.directBilledUserId?.trim()) {
+    const directUser = await prisma.user.findUnique({
+      where: { id: params.directBilledUserId.trim() }
+    });
+    billableUser = directUser ?? params.studentUser;
+  } else {
+    billableUser = await resolveBillableUser(params.studentUser, params.instructorId);
+  }
 
   const costResult = await calculateAiCreditCost({
     provider: params.provider,
@@ -291,6 +325,12 @@ export async function deductCreditsForAiUsage(params: {
     config
   });
   const cost = costResult.credits;
+  const txNote =
+    params.operation === 'ocr'
+      ? 'AI Handwriting OCR'
+      : params.operation === 'ai_detection'
+        ? 'Academic Integrity AI Screening'
+        : 'AI Assessment Evaluation';
 
   const result = await prisma.$transaction(async (tx) => {
     const freshUser = await tx.user.findUniqueOrThrow({
@@ -327,7 +367,7 @@ export async function deductCreditsForAiUsage(params: {
         completionTokens: params.completionTokens ?? null,
         estimatedCostUsd: costResult.estimatedCostUsd,
         operation: params.operation,
-        note: params.operation === 'ocr' ? 'AI Handwriting OCR' : 'AI Assessment Evaluation'
+        note: txNote
       }
     });
 
@@ -400,6 +440,17 @@ export async function grantWelcomeBonusTx(
   tx: Prisma.TransactionClient,
   userId: string
 ): Promise<void> {
+  const existingBonus = await tx.creditTransaction.findFirst({
+    where: {
+      userId,
+      type: 'WELCOME_BONUS'
+    },
+    select: { id: true }
+  });
+  if (existingBonus) {
+    return;
+  }
+
   const cfg = await tx.platformBillingConfig.findUnique({
     where: { key: 'default' }
   });

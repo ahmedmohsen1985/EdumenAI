@@ -687,6 +687,11 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
 
               <div className="flex flex-wrap items-center gap-2">
                 {(ai || log) && <IntegrityAuditBadge aiDetection={ai} integrityLog={log} />}
+                {user?.role === 'INSTRUCTOR' && (
+                  <span className="rounded-full border border-amber-200/80 bg-amber-50/85 px-2.5 py-0.5 text-[10px] font-semibold text-amber-900">
+                    Uses instructor credits
+                  </span>
+                )}
                 <button
                   type="button"
                   disabled={

@@ -764,11 +764,13 @@ router.post(
         }
       }
 
-      if (!isPreview) {
+      if (!isPreview && resolved.exercise.integrityEnabled !== false) {
         void triggerBackgroundAiScreening(persisted.reportId).catch((bgErr: unknown) => {
           logger.warn({ err: bgErr, reportId: persisted.reportId }, 'Failed triggering background AI screening');
         });
+      }
 
+      if (!isPreview) {
         void (async () => {
           try {
             if (resolvedStudent.telegram) {

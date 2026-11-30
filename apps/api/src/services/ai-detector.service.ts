@@ -1,4 +1,4 @@
-import { type AiDetectionStatus, type PlatformIntegrityConfig } from '@prisma/client';
+import { type AiDetectionStatus, type PlatformIntegrityConfig, type User } from '@prisma/client';
 import {
   AI_DETECTION_JSON_SCHEMA,
   AiDetectionResultSchema,
@@ -17,6 +17,11 @@ import { invokeAiModel } from '../ai-gateway/index.js';
 import { appCache } from '../lib/cache.js';
 import { logger } from '../lib/logger.js';
 import { prisma } from '../lib/prisma.js';
+import {
+  calculateAiCreditCost,
+  deductCreditsForAiUsage,
+  getBillingConfig
+} from './credits.service.js';
 import { HttpError } from './exercise.service.js';
 import { sendTeacherAiIntegrityAlert } from './telegram.service.js';
 
@@ -260,9 +265,45 @@ function toReportView(
   };
 }
 
+type IntegrityBillingScope = 'INSTRUCTOR' | 'SELF_STUDY_PLATFORM' | 'ADMIN_PLATFORM';
+
+async function resolveIntegrityBillingTarget(params: {
+  manual?: boolean;
+  requestedByUser?: User | null;
+  isAdminOverride?: boolean;
+  submissionInstructorId?: string | null;
+  exerciseOwnerId?: string | null;
+}): Promise<{ scope: IntegrityBillingScope; billedInstructor: User | null }> {
+  if (params.manual && (params.isAdminOverride || params.requestedByUser?.role === 'ADMIN')) {
+    return { scope: 'ADMIN_PLATFORM', billedInstructor: null };
+  }
+
+  if (params.manual && params.requestedByUser?.role === 'INSTRUCTOR') {
+    return { scope: 'INSTRUCTOR', billedInstructor: params.requestedByUser };
+  }
+
+  const candidateInstructorId =
+    params.submissionInstructorId?.trim() || params.exerciseOwnerId?.trim() || null;
+  if (candidateInstructorId) {
+    const ownerUser = await prisma.user.findUnique({
+      where: { id: candidateInstructorId }
+    });
+    if (ownerUser && ownerUser.role === 'INSTRUCTOR') {
+      return { scope: 'INSTRUCTOR', billedInstructor: ownerUser };
+    }
+  }
+
+  return { scope: 'SELF_STUDY_PLATFORM', billedInstructor: null };
+}
+
 export async function runAiContentScreeningForReport(
   reportId: string,
-  options?: { manual?: boolean; suppressTelegram?: boolean }
+  options?: {
+    manual?: boolean;
+    suppressTelegram?: boolean;
+    requestedByUser?: User | null;
+    isAdminOverride?: boolean;
+  }
 ): Promise<AiDetectionReportView> {
   const record = await prisma.evaluationReport.findUnique({
     where: { id: reportId },
@@ -291,6 +332,45 @@ export async function runAiContentScreeningForReport(
 
   const localMetrics = computeLocalStylometrics(record.submission.finalText);
 
+  if (!options?.manual && record.submission.exercise.integrityEnabled === false) {
+    const disabledResult: AiDetectionResult = {
+      verdict: 'LIKELY_HUMAN',
+      confidence: 'LOW',
+      overallProbability: 0,
+      stylometricScore: 0,
+      burstinessScore: 0,
+      perplexityScore: 0,
+      localMetrics,
+      summary: 'Academic Integrity AI screening is disabled for this exercise.',
+      flaggedSections: [],
+      disclaimer: SOW_AI_DETECTION_DISCLAIMER
+    };
+
+    const saved = await prisma.evaluationReport.update({
+      where: { id: record.id },
+      data: {
+        aiDetectionStatus: 'SKIPPED',
+        aiDetectionScore: null,
+        aiDetectionFlagged: false,
+        aiDetectionThreshold: config.sensitivityThreshold,
+        aiDetectionResult: disabledResult as never,
+        aiDetectionProvider: null,
+        aiDetectionModel: null,
+        aiDetectionTokens: null,
+        aiDetectionPromptTokens: null,
+        aiDetectionCompletionTokens: null,
+        aiDetectionCostUsd: 0,
+        aiDetectionCreditsCharged: 0,
+        aiDetectionBillingScope: null,
+        aiDetectionBilledUserId: null,
+        aiDetectionLatencyMs: null,
+        aiDetectedAt: new Date()
+      }
+    });
+
+    return toReportView(saved, config.includeInInstructorPdf);
+  }
+
   if (localMetrics.wordCount < config.minWordCount) {
     const skippedResult: AiDetectionResult = {
       verdict: 'INSUFFICIENT_TEXT',
@@ -316,12 +396,85 @@ export async function runAiContentScreeningForReport(
         aiDetectionProvider: null,
         aiDetectionModel: null,
         aiDetectionTokens: null,
+        aiDetectionPromptTokens: null,
+        aiDetectionCompletionTokens: null,
+        aiDetectionCostUsd: 0,
+        aiDetectionCreditsCharged: 0,
+        aiDetectionBillingScope: null,
+        aiDetectionBilledUserId: null,
         aiDetectionLatencyMs: null,
         aiDetectedAt: new Date()
       }
     });
 
     return toReportView(saved, config.includeInInstructorPdf);
+  }
+
+  const [{ scope: billingScope, billedInstructor }, billingConfig] = await Promise.all([
+    resolveIntegrityBillingTarget({
+      manual: options?.manual,
+      requestedByUser: options?.requestedByUser ?? null,
+      isAdminOverride: options?.isAdminOverride ?? false,
+      submissionInstructorId: record.submission.instructorId,
+      exerciseOwnerId: record.submission.exercise.ownerId
+    }),
+    getBillingConfig()
+  ]);
+
+  if (billingScope === 'INSTRUCTOR' && billedInstructor) {
+    const freshInstructor = await prisma.user.findUnique({
+      where: { id: billedInstructor.id },
+      select: { creditBalance: true }
+    });
+    const freshBalance = freshInstructor?.creditBalance ?? billedInstructor.creditBalance;
+
+    if (billingConfig.enforceCredits && freshBalance <= 0) {
+      if (options?.manual) {
+        throw new HttpError(
+          402,
+          'Insufficient instructor credits remaining to run Academic Integrity AI screening. Please top up your credit balance.',
+          'INSUFFICIENT_CREDITS'
+        );
+      }
+
+      const insufficientResult: AiDetectionResult = {
+        verdict: 'LIKELY_HUMAN',
+        confidence: 'LOW',
+        overallProbability: 0,
+        stylometricScore: 0,
+        burstinessScore: 0,
+        perplexityScore: 0,
+        localMetrics,
+        summary:
+          'Academic Integrity AI screening was skipped because the instructor credit balance is 0. Top up credits and click Re-Scan to analyze this submission.',
+        flaggedSections: [],
+        disclaimer: SOW_AI_DETECTION_DISCLAIMER
+      };
+
+      const saved = await prisma.evaluationReport.update({
+        where: { id: record.id },
+        data: {
+          aiDetectionStatus: 'SKIPPED',
+          aiDetectionScore: null,
+          aiDetectionFlagged: false,
+          aiDetectionThreshold: config.sensitivityThreshold,
+          aiDetectionResult: insufficientResult as never,
+          aiDetectionProvider: null,
+          aiDetectionModel: null,
+          aiDetectionTokens: null,
+          aiDetectionPromptTokens: null,
+          aiDetectionCompletionTokens: null,
+          aiDetectionCostUsd: 0,
+          aiDetectionCreditsCharged: 0,
+          aiDetectionBillingScope: 'INSTRUCTOR',
+          aiDetectionBilledUserId: billedInstructor.id,
+          aiDetectionLatencyMs: null,
+          aiDetectedAt: new Date()
+        }
+      });
+
+      return toReportView(saved, config.includeInInstructorPdf);
+    }
   }
 
   await prisma.evaluationReport.update({
@@ -420,6 +573,58 @@ CRITICAL ESL CALIBRATION RULES:
       disclaimer: SOW_AI_DETECTION_DISCLAIMER
     };
 
+    const promptTokens = aiRes.usage.promptTokens ?? null;
+    const completionTokens = aiRes.usage.completionTokens ?? null;
+    const totalTokens = aiRes.usage.totalTokens ?? null;
+
+    let creditsCharged = 0;
+    let estimatedCostUsd: number | null = null;
+    let billedUserId: string | null = null;
+
+    if (billingScope === 'INSTRUCTOR' && billedInstructor) {
+      billedUserId = billedInstructor.id;
+      try {
+        const deduction = await deductCreditsForAiUsage({
+          studentUser: billedInstructor,
+          directBilledUserId: billedInstructor.id,
+          submissionId: record.submissionId,
+          provider: aiRes.provider,
+          model: aiRes.model,
+          promptTokens,
+          completionTokens,
+          tokensUsed: totalTokens ?? 0,
+          operation: 'ai_detection'
+        });
+        creditsCharged = deduction.creditsDeducted;
+        estimatedCostUsd = deduction.estimatedCostUsd;
+      } catch (billingErr: unknown) {
+        logger.warn(
+          { err: billingErr, reportId: record.id, instructorId: billedInstructor.id },
+          'Failed to deduct Academic Integrity credits from instructor'
+        );
+        const fallbackCost = await calculateAiCreditCost({
+          provider: aiRes.provider,
+          model: aiRes.model,
+          promptTokens,
+          completionTokens,
+          totalTokens,
+          config: billingConfig
+        });
+        estimatedCostUsd = fallbackCost.estimatedCostUsd;
+      }
+    } else {
+      const platformCost = await calculateAiCreditCost({
+        provider: aiRes.provider,
+        model: aiRes.model,
+        promptTokens,
+        completionTokens,
+        totalTokens,
+        config: billingConfig
+      });
+      estimatedCostUsd = platformCost.estimatedCostUsd;
+      creditsCharged = 0;
+    }
+
     const saved = await prisma.evaluationReport.update({
       where: { id: record.id },
       data: {
@@ -430,11 +635,19 @@ CRITICAL ESL CALIBRATION RULES:
         aiDetectionResult: result as never,
         aiDetectionProvider: aiRes.provider,
         aiDetectionModel: aiRes.model,
-        aiDetectionTokens: aiRes.usage.totalTokens ?? null,
+        aiDetectionTokens: totalTokens,
+        aiDetectionPromptTokens: promptTokens,
+        aiDetectionCompletionTokens: completionTokens,
+        aiDetectionCostUsd: estimatedCostUsd,
+        aiDetectionCreditsCharged: creditsCharged,
+        aiDetectionBillingScope: billingScope,
+        aiDetectionBilledUserId: billedUserId,
         aiDetectionLatencyMs: aiRes.latencyMs,
         aiDetectedAt: new Date()
       }
     });
+
+    appCache.delPrefix('metrics:');
 
     if (
       flagged &&
@@ -493,8 +706,26 @@ CRITICAL ESL CALIBRATION RULES:
 }
 
 export async function triggerBackgroundAiScreening(reportId: string): Promise<void> {
-  const config = await getIntegrityConfig();
-  if (!config.aiDetectorEnabled) {
+  const [config, report] = await Promise.all([
+    getIntegrityConfig(),
+    prisma.evaluationReport.findUnique({
+      where: { id: reportId },
+      select: {
+        id: true,
+        submission: {
+          select: {
+            exercise: {
+              select: {
+                integrityEnabled: true
+              }
+            }
+          }
+        }
+      }
+    })
+  ]);
+
+  if (!config.aiDetectorEnabled || !report || report.submission.exercise.integrityEnabled === false) {
     return;
   }
 

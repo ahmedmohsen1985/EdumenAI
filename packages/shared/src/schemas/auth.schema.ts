@@ -99,7 +99,8 @@ export const CreateUserAdminSchema = z.object({
   telegramId: OptionalStrict(TelegramUserIdSchema),
   parentPhone: OptionalStrict(PhoneSchema),
   parentTelegramId: OptionalStrict(TelegramUserIdSchema),
-  bio: OptionalTrimmed(1000)
+  bio: OptionalTrimmed(1000),
+  grantWelcomeBonus: z.boolean().optional().default(true)
 });
 
 export const UpdateUserAdminSchema = z.object({

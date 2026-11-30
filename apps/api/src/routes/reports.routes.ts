@@ -162,7 +162,9 @@ router.post('/:id/ai-detect', async (req: Request, res: Response, next: NextFunc
     await getReportAccessContext(reportId, authUser ?? null, authorizedAdmin);
     const data = await runAiContentScreeningForReport(reportId, {
       manual: true,
-      suppressTelegram: true
+      suppressTelegram: true,
+      requestedByUser: authUser ?? null,
+      isAdminOverride: authorizedAdmin
     });
 
     res.json({

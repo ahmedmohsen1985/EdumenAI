@@ -81,7 +81,13 @@ function formatRate(price: number | null): string {
   return `$${price.toFixed(2)}`;
 }
 
-export function TokenMetricsAndBilling(): React.ReactElement {
+export function TokenMetricsAndBilling({
+  showMetricsSection = true,
+  onBillingSaved
+}: {
+  showMetricsSection?: boolean;
+  onBillingSaved?: () => void;
+} = {}): React.ReactElement {
   // Token metrics & P&L state
   const [periodDays, setPeriodDays] = useState<number>(30);
   const [selectedModelFilter, setSelectedModelFilter] = useState<string>('');
@@ -200,8 +206,10 @@ export function TokenMetricsAndBilling(): React.ReactElement {
   }, []);
 
   useEffect(() => {
-    void loadMetrics(periodDays, selectedModelFilter, false);
-  }, [loadMetrics, periodDays, selectedModelFilter]);
+    if (showMetricsSection) {
+      void loadMetrics(periodDays, selectedModelFilter, false);
+    }
+  }, [showMetricsSection, loadMetrics, periodDays, selectedModelFilter]);
 
   useEffect(() => {
     void loadBilling(false);
@@ -297,7 +305,10 @@ export function TokenMetricsAndBilling(): React.ReactElement {
         ok: true,
         message: 'Smart credit billing & model policy saved.'
       });
-      void loadMetrics(periodDays, selectedModelFilter, true);
+      if (showMetricsSection) {
+        void loadMetrics(periodDays, selectedModelFilter, true);
+      }
+      onBillingSaved?.();
     } catch (err: unknown) {
       setBillingStatus({
         ok: false,
@@ -467,6 +478,7 @@ export function TokenMetricsAndBilling(): React.ReactElement {
   return (
     <div className="space-y-8">
       {/* Section 3: Token Consumption & P&L Metrics */}
+      {showMetricsSection && (
       <section className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -845,6 +857,7 @@ export function TokenMetricsAndBilling(): React.ReactElement {
           </div>
         ) : null}
       </section>
+      )}
 
       {/* Section 4: Smart Credit Billing, Pricing & Model Catalog */}
       <section className="glass-panel-strong space-y-7 p-6">
@@ -943,7 +956,7 @@ export function TokenMetricsAndBilling(): React.ReactElement {
                   className="glass-input"
                 />
                 <p className="mt-1 text-[11px] text-zinc-500">
-                  Free credits for new students.
+                  Free credits for new students &amp; instructors.
                 </p>
               </div>
 

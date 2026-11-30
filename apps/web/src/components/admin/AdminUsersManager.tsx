@@ -94,6 +94,7 @@ interface CreateUserFormState {
   parentPhone: string;
   parentTelegramId: string;
   bio: string;
+  grantWelcomeBonus: boolean;
 }
 
 const INITIAL_CREATE_FORM: CreateUserFormState = {
@@ -108,7 +109,8 @@ const INITIAL_CREATE_FORM: CreateUserFormState = {
   telegramId: '',
   parentPhone: '',
   parentTelegramId: '',
-  bio: ''
+  bio: '',
+  grantWelcomeBonus: true
 };
 
 function formatRoleLabel(role: UserRole): string {
@@ -512,7 +514,8 @@ export function AdminUsersManager(): React.ReactElement {
       parentTelegramId: showCreateStudentFields
         ? createForm.parentTelegramId.trim() || undefined
         : undefined,
-      bio: createForm.bio.trim() || undefined
+      bio: createForm.bio.trim() || undefined,
+      grantWelcomeBonus: !isCreateAdmin ? createForm.grantWelcomeBonus : false
     };
 
     setIsCreating(true);
@@ -1463,6 +1466,25 @@ export function AdminUsersManager(): React.ReactElement {
                 className="glass-input resize-y"
               />
             </div>
+
+            {!isCreateAdmin && (
+              <div className="sm:col-span-2">
+                <label className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/80 px-3.5 py-2.5 text-xs font-medium text-zinc-800">
+                  <input
+                    type="checkbox"
+                    checked={createForm.grantWelcomeBonus}
+                    onChange={(e) =>
+                      setCreateForm((f) => ({ ...f, grantWelcomeBonus: e.target.checked }))
+                    }
+                    className="h-4 w-4 rounded border-zinc-300 text-zinc-900 focus:ring-zinc-900/20"
+                  />
+                  <span>
+                    Grant platform welcome bonus credits automatically to this new{' '}
+                    {isCreateStudent ? 'student' : 'instructor'} account
+                  </span>
+                </label>
+              </div>
+            )}
           </div>
 
           <div className="flex items-center justify-end gap-2 border-t border-zinc-200/70 pt-4">

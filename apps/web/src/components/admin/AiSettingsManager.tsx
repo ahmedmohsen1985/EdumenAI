@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
 import type {
   AiProviderConfigView,
   AiProviderId,
@@ -9,6 +10,7 @@ import type {
 } from '@edumenai/shared';
 import {
   AlertCircle,
+  BarChart3,
   Bot,
   CheckCircle2,
   Cpu,
@@ -43,9 +45,7 @@ import {
   ModelSearchCombobox,
   type ModelSearchCapability
 } from '../ai/ModelSearchCombobox';
-import { PageEntrance } from '../ui/MotionPrimitives';
-import { IntegritySettingsCard } from './IntegritySettingsCard';
-import { TokenMetricsAndBilling } from './TokenMetricsAndBilling';
+import { PageEntrance, SlidingTabButton } from '../ui/MotionPrimitives';
 
 interface ProviderMeta {
   id: AiProviderId;
@@ -212,6 +212,7 @@ function taskTypeToCapability(taskType: AiTaskType): ModelSearchCapability {
 export function AiSettingsManager(): React.ReactElement {
   const cachedAi = getCached<AiSettingsData>(ADMIN_SETTINGS_CACHE_KEYS.ai);
 
+  const [activeTab, setActiveTab] = useState<'providers' | 'routing'>('providers');
   const [providers, setProviders] = useState<AiProviderConfigView[]>(cachedAi?.providers ?? []);
   const [routes, setRoutes] = useState<AiTaskRouteView[]>(cachedAi?.routes ?? []);
   const [providerForms, setProviderForms] = useState<Record<AiProviderId, ProviderFormState>>(() => {
@@ -574,26 +575,65 @@ export function AiSettingsManager(): React.ReactElement {
   };
 
   return (
-    <PageEntrance className="space-y-8">
+    <PageEntrance className="space-y-6">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-zinc-900">
-            AI Providers &amp; Task Routing
+            AI Providers
           </h1>
           <p className="mt-1 text-sm text-zinc-600">
-            Manage encrypted provider credentials and route Vision, Evaluation, and Audio tasks.
+            Configure encrypted API keys for Google, OpenAI, Anthropic, and OpenRouter.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => void loadSettings({ force: true })}
-          disabled={isLoading}
-          className="glass-btn-secondary !py-2"
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href="/admin/finance"
+            className="glass-btn-secondary !inline-flex !items-center !gap-1.5 !py-2 !text-xs"
+          >
+            <BarChart3 className="h-3.5 w-3.5" />
+            <span>Finance, Credits &amp; Integrity →</span>
+          </Link>
+          <button
+            type="button"
+            onClick={() => void loadSettings({ force: true })}
+            disabled={isLoading}
+            className="glass-btn-secondary !py-2"
+          >
+            <RefreshCw className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`} />
+            Refresh
+          </button>
+        </div>
+      </div>
+
+      {/* Compact Sub-Tabs: Keep Providers clean & primary */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div
+          role="tablist"
+          aria-label="AI configuration tabs"
+          className="glass-panel inline-flex gap-1 p-1"
         >
-          <RefreshCw className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`} />
-          Refresh
-        </button>
+          <SlidingTabButton
+            asTab
+            layoutId="ai-settings-tab-pill"
+            isActive={activeTab === 'providers'}
+            onClick={() => setActiveTab('providers')}
+            className="!px-4 !py-2 !text-xs"
+          >
+            <KeyRound className="h-3.5 w-3.5" />
+            <span>AI Providers ({providers.filter((p) => p.hasApiKey).length})</span>
+          </SlidingTabButton>
+          <SlidingTabButton
+            asTab
+            layoutId="ai-settings-tab-pill"
+            isActive={activeTab === 'routing'}
+            onClick={() => setActiveTab('routing')}
+            className="!px-4 !py-2 !text-xs"
+          >
+            <Cpu className="h-3.5 w-3.5" />
+            <span>Task Routing ({routes.length})</span>
+          </SlidingTabButton>
+        </div>
       </div>
 
       {loadError && (
@@ -613,12 +653,13 @@ export function AiSettingsManager(): React.ReactElement {
         </div>
       ) : (
         <>
-          {/* Section A: AI Provider Credentials */}
+          {/* Tab 1: AI Provider Credentials */}
+          {activeTab === 'providers' && (
           <section className="space-y-4">
             <div className="flex items-center gap-2 border-b border-zinc-200/70 pb-2.5">
               <KeyRound className="h-5 w-5 text-zinc-700" />
               <h2 className="text-lg font-bold text-zinc-900">
-                Section A — AI Provider Credentials
+                AI Provider Credentials
               </h2>
             </div>
 
@@ -876,13 +917,15 @@ export function AiSettingsManager(): React.ReactElement {
               })}
             </div>
           </section>
+          )}
 
-          {/* Section B: Per-Task Specialist Routing */}
+          {/* Tab 2: Per-Task Specialist Routing */}
+          {activeTab === 'routing' && (
           <section className="space-y-4">
             <div className="flex items-center gap-2 border-b border-zinc-200/70 pb-2.5">
               <Cpu className="h-5 w-5 text-zinc-700" />
               <h2 className="text-lg font-bold text-zinc-900">
-                Section B — Per-Task Specialist Routing
+                Per-Task Specialist Routing
               </h2>
             </div>
 
@@ -1278,10 +1321,7 @@ export function AiSettingsManager(): React.ReactElement {
               })}
             </div>
           </section>
-
-          <IntegritySettingsCard />
-
-          <TokenMetricsAndBilling />
+          )}
         </>
       )}
     </PageEntrance>

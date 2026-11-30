@@ -25,21 +25,120 @@ function csvRow(cells: Array<string | number | null | undefined>): string {
 
 export function buildMetricsCsv(metrics: TokenMetricsResponse): string {
   const lines: string[] = [];
-  const { summary } = metrics;
+  const { summary, byRole } = metrics;
 
   lines.push(csvRow(['Accountant Summary', 'Value']));
   lines.push(csvRow(['Period', `${metrics.periodDays} days`]));
   lines.push(csvRow(['Model Filter', metrics.modelFilter || 'All Models']));
-  lines.push(csvRow(['Total Runs', summary.totalEvaluations]));
+  lines.push(csvRow(['Total AI Operations', summary.totalOperations]));
+  lines.push(csvRow(['Evaluation Runs', summary.totalEvaluations]));
+  lines.push(csvRow(['OCR Runs', summary.totalOcrRuns]));
+  lines.push(csvRow(['Academic Integrity Runs (Instructor)', summary.totalIntegrityRuns]));
+  lines.push(
+    csvRow([
+      'Self-Study Integrity Runs (Platform Absorbed)',
+      summary.totalSelfStudyIntegrityRuns
+    ])
+  );
   lines.push(csvRow(['Prompt Tokens', summary.totalPromptTokens]));
   lines.push(csvRow(['Completion Tokens', summary.totalCompletionTokens]));
   lines.push(csvRow(['Total Tokens', summary.totalTokens]));
-  lines.push(csvRow(['API Cost (USD)', summary.totalEstimatedCostUsd.toFixed(6)]));
-  lines.push(csvRow(['Credits Deducted', summary.totalCreditsDeducted]));
+  lines.push(csvRow(['Total API Cost (USD)', summary.totalEstimatedCostUsd.toFixed(6)]));
+  lines.push(
+    csvRow([
+      'Self-Study Absorbed Cost (USD)',
+      summary.selfStudyAbsorbedCostUsd.toFixed(6)
+    ])
+  );
+  lines.push(csvRow(['Credits Deducted (Total)', summary.totalCreditsDeducted]));
+  lines.push(csvRow(['Student Credits Deducted', summary.totalStudentCreditsDeducted]));
+  lines.push(csvRow(['Instructor Credits Deducted', summary.totalInstructorCreditsDeducted]));
   lines.push(csvRow(['Billed Revenue (USD)', summary.totalBilledValueUsd.toFixed(6)]));
   lines.push(csvRow(['Net Profit (USD)', summary.estimatedNetProfitUsd.toFixed(6)]));
   lines.push(csvRow(['Margin (%)', `${summary.estimatedMarginPercent.toFixed(2)}%`]));
+  lines.push(csvRow(['Student Net Profit (USD)', byRole.student.netProfitUsd.toFixed(6)]));
+  lines.push(
+    csvRow(['Instructor Net Profit (USD)', byRole.instructor.netProfitUsd.toFixed(6)])
+  );
   lines.push(csvRow(['VAT Reference', `${summary.vatReferencePercent}%`]));
+  lines.push('');
+
+  lines.push(csvRow(['Operations Breakdown (Evaluation / OCR / Academic Integrity / Self-Study)']));
+  lines.push(
+    csvRow([
+      'Operation',
+      'Billing Scope',
+      'Runs',
+      'Prompt Tokens',
+      'Completion Tokens',
+      'Total Tokens',
+      'API Cost (USD)',
+      'Credits Billed',
+      'Billed Revenue (USD)',
+      'Net Profit (USD)',
+      'Margin (%)'
+    ])
+  );
+
+  for (const op of metrics.byOperation) {
+    lines.push(
+      csvRow([
+        op.label,
+        op.billingLabel,
+        op.runs,
+        op.promptTokens,
+        op.completionTokens,
+        op.totalTokens,
+        op.estimatedCostUsd.toFixed(6),
+        op.creditsDeducted,
+        op.billedValueUsd.toFixed(6),
+        op.netProfitUsd.toFixed(6),
+        `${op.marginPercent.toFixed(2)}%`
+      ])
+    );
+  }
+  lines.push('');
+
+  lines.push(csvRow(['User Consumption & Profitability (Students & Instructors)']));
+  lines.push(
+    csvRow([
+      'User Name',
+      'Email',
+      'Role',
+      'Current Balance',
+      'Total Runs',
+      'Eval Credits',
+      'OCR Credits',
+      'Integrity Credits',
+      'Total Credits',
+      'Total Tokens',
+      'API Cost (USD)',
+      'Billed Revenue (USD)',
+      'Net Profit (USD)',
+      'Margin (%)'
+    ])
+  );
+
+  for (const u of metrics.byUser) {
+    lines.push(
+      csvRow([
+        u.name,
+        u.email || '',
+        u.role,
+        u.creditBalance,
+        u.totalRuns,
+        u.evaluationCredits,
+        u.ocrCredits,
+        u.integrityCredits,
+        u.totalCreditsDeducted,
+        u.totalTokens,
+        u.estimatedCostUsd.toFixed(6),
+        u.billedValueUsd.toFixed(6),
+        u.netProfitUsd.toFixed(6),
+        `${u.marginPercent.toFixed(2)}%`
+      ])
+    );
+  }
   lines.push('');
 
   lines.push(csvRow(['Provider & Model P&L Breakdown']));
@@ -192,7 +291,7 @@ export async function buildMetricsWorkbookBuffer(
   workbook.creator = 'EdumenAI Finance & P&L';
   workbook.created = new Date();
 
-  const { summary } = metrics;
+  const { summary, byRole } = metrics;
 
   // 1. P&L Executive Summary
   const summarySheet = workbook.addWorksheet('P&L Executive Summary');
@@ -205,20 +304,27 @@ export async function buildMetricsWorkbookBuffer(
       label: 'Model Filter',
       value: sanitizeSpreadsheetText(metrics.modelFilter || 'All Models')
     },
-    { label: 'Evaluations', value: summary.totalEvaluations, numFmt: INTEGER_FORMAT },
+    { label: 'Total AI Operations (Eval + OCR + Integrity)', value: summary.totalOperations, numFmt: INTEGER_FORMAT },
+    { label: 'Evaluation Runs', value: summary.totalEvaluations, numFmt: INTEGER_FORMAT },
+    { label: 'Handwriting OCR Runs', value: summary.totalOcrRuns, numFmt: INTEGER_FORMAT },
+    { label: 'Academic Integrity Runs (Instructor-Billed)', value: summary.totalIntegrityRuns, numFmt: INTEGER_FORMAT },
+    { label: 'Self-Study Integrity Runs (Platform-Absorbed)', value: summary.totalSelfStudyIntegrityRuns, numFmt: INTEGER_FORMAT },
     { label: 'Prompt Tokens', value: summary.totalPromptTokens, numFmt: INTEGER_FORMAT },
-    {
-      label: 'Completion Tokens',
-      value: summary.totalCompletionTokens,
-      numFmt: INTEGER_FORMAT
-    },
+    { label: 'Completion Tokens', value: summary.totalCompletionTokens, numFmt: INTEGER_FORMAT },
     { label: 'Total Tokens', value: summary.totalTokens, numFmt: INTEGER_FORMAT },
     {
-      label: 'Actual API Cost (USD)',
+      label: 'Total Actual API Cost (USD)',
       value: summary.totalEstimatedCostUsd,
       numFmt: CURRENCY_FORMAT
     },
-    { label: 'Credits Charged', value: summary.totalCreditsDeducted, numFmt: INTEGER_FORMAT },
+    {
+      label: 'Self-Study Platform-Absorbed Cost (USD)',
+      value: summary.selfStudyAbsorbedCostUsd,
+      numFmt: CURRENCY_FORMAT
+    },
+    { label: 'Credits Charged (Total)', value: summary.totalCreditsDeducted, numFmt: INTEGER_FORMAT },
+    { label: 'Student Credits Deducted', value: summary.totalStudentCreditsDeducted, numFmt: INTEGER_FORMAT },
+    { label: 'Instructor Credits Deducted', value: summary.totalInstructorCreditsDeducted, numFmt: INTEGER_FORMAT },
     {
       label: 'Gross Billed Revenue (USD)',
       value: summary.totalBilledValueUsd,
@@ -233,6 +339,16 @@ export async function buildMetricsWorkbookBuffer(
       label: 'Gross Margin %',
       value: summary.estimatedMarginPercent / 100,
       numFmt: PERCENT_FORMAT
+    },
+    {
+      label: 'Student Net Profit (USD)',
+      value: byRole.student.netProfitUsd,
+      numFmt: CURRENCY_FORMAT
+    },
+    {
+      label: 'Instructor Net Profit (USD)',
+      value: byRole.instructor.netProfitUsd,
+      numFmt: CURRENCY_FORMAT
     },
     {
       label: 'VAT Reference (14%)',
@@ -257,9 +373,160 @@ export async function buildMetricsWorkbookBuffer(
       row.getCell(2).numFmt = item.numFmt;
     }
   }
-  autoSizeColumns(summarySheet, 18, 44);
+  autoSizeColumns(summarySheet, 20, 48);
 
-  // 2. By Provider & Model
+  // 2. By Operation (Evaluation / OCR / Academic Integrity / Self-Study)
+  const opSheet = workbook.addWorksheet('By Operation (Eval-OCR-Int)');
+  opSheet.addRow([
+    'Operation',
+    'Billing Scope',
+    'Runs',
+    'Prompt Tokens',
+    'Completion Tokens',
+    'Total Tokens',
+    'API Cost (USD)',
+    'Credits Billed',
+    'Billed Revenue (USD)',
+    'Net Profit (USD)',
+    'Margin %'
+  ]);
+  styleHeaderRow(opSheet);
+
+  const opStartRow = 2;
+  for (const op of metrics.byOperation) {
+    const marginRatio = op.billedValueUsd > 0 ? op.netProfitUsd / op.billedValueUsd : 0;
+    const row = opSheet.addRow([
+      sanitizeSpreadsheetText(op.label),
+      sanitizeSpreadsheetText(op.billingLabel),
+      op.runs,
+      op.promptTokens,
+      op.completionTokens,
+      op.totalTokens,
+      op.estimatedCostUsd,
+      op.creditsDeducted,
+      op.billedValueUsd,
+      op.netProfitUsd,
+      marginRatio
+    ]);
+    [3, 4, 5, 6, 8].forEach((c) => {
+      row.getCell(c).numFmt = INTEGER_FORMAT;
+    });
+    [7, 9, 10].forEach((c) => {
+      row.getCell(c).numFmt = CURRENCY_FORMAT;
+    });
+    row.getCell(11).numFmt = PERCENT_FORMAT;
+  }
+
+  const opEndRow = opStartRow + metrics.byOperation.length - 1;
+  const opTotalRow = opSheet.addRow([
+    'TOTAL',
+    '',
+    sumFormulaOrZero('C', opStartRow, opEndRow),
+    sumFormulaOrZero('D', opStartRow, opEndRow),
+    sumFormulaOrZero('E', opStartRow, opEndRow),
+    sumFormulaOrZero('F', opStartRow, opEndRow),
+    sumFormulaOrZero('G', opStartRow, opEndRow),
+    sumFormulaOrZero('H', opStartRow, opEndRow),
+    sumFormulaOrZero('I', opStartRow, opEndRow),
+    sumFormulaOrZero('J', opStartRow, opEndRow),
+    opEndRow >= opStartRow
+      ? { formula: `IF(I${opEndRow + 1}>0,J${opEndRow + 1}/I${opEndRow + 1},0)` }
+      : 0
+  ]);
+  opTotalRow.eachCell((cell) => {
+    cell.fill = TOTAL_FILL;
+    cell.font = TOTAL_FONT;
+  });
+  [3, 4, 5, 6, 8].forEach((c) => {
+    opTotalRow.getCell(c).numFmt = INTEGER_FORMAT;
+  });
+  [7, 9, 10].forEach((c) => {
+    opTotalRow.getCell(c).numFmt = CURRENCY_FORMAT;
+  });
+  opTotalRow.getCell(11).numFmt = PERCENT_FORMAT;
+  autoSizeColumns(opSheet);
+
+  // 3. By User (Cost & Profit)
+  const userSheet = workbook.addWorksheet('By User (Cost & Profit)');
+  userSheet.addRow([
+    'User Name',
+    'Email',
+    'Role',
+    'Current Balance',
+    'Total Runs',
+    'Eval Credits',
+    'OCR Credits',
+    'Integrity Credits',
+    'Total Credits',
+    'Total Tokens',
+    'API Cost (USD)',
+    'Billed Revenue (USD)',
+    'Net Profit (USD)',
+    'Margin %'
+  ]);
+  styleHeaderRow(userSheet);
+
+  const userStartRow = 2;
+  for (const u of metrics.byUser) {
+    const marginRatio = u.billedValueUsd > 0 ? u.netProfitUsd / u.billedValueUsd : 0;
+    const row = userSheet.addRow([
+      sanitizeSpreadsheetText(u.name),
+      sanitizeSpreadsheetText(u.email || ''),
+      sanitizeSpreadsheetText(u.role),
+      u.creditBalance,
+      u.totalRuns,
+      u.evaluationCredits,
+      u.ocrCredits,
+      u.integrityCredits,
+      u.totalCreditsDeducted,
+      u.totalTokens,
+      u.estimatedCostUsd,
+      u.billedValueUsd,
+      u.netProfitUsd,
+      marginRatio
+    ]);
+    [4, 5, 6, 7, 8, 9, 10].forEach((c) => {
+      row.getCell(c).numFmt = INTEGER_FORMAT;
+    });
+    [11, 12, 13].forEach((c) => {
+      row.getCell(c).numFmt = CURRENCY_FORMAT;
+    });
+    row.getCell(14).numFmt = PERCENT_FORMAT;
+  }
+
+  const userEndRow = userStartRow + metrics.byUser.length - 1;
+  const userTotalRow = userSheet.addRow([
+    'TOTAL',
+    '',
+    '',
+    null,
+    sumFormulaOrZero('E', userStartRow, userEndRow),
+    sumFormulaOrZero('F', userStartRow, userEndRow),
+    sumFormulaOrZero('G', userStartRow, userEndRow),
+    sumFormulaOrZero('H', userStartRow, userEndRow),
+    sumFormulaOrZero('I', userStartRow, userEndRow),
+    sumFormulaOrZero('J', userStartRow, userEndRow),
+    sumFormulaOrZero('K', userStartRow, userEndRow),
+    sumFormulaOrZero('L', userStartRow, userEndRow),
+    sumFormulaOrZero('M', userStartRow, userEndRow),
+    userEndRow >= userStartRow
+      ? { formula: `IF(L${userEndRow + 1}>0,M${userEndRow + 1}/L${userEndRow + 1},0)` }
+      : 0
+  ]);
+  userTotalRow.eachCell((cell) => {
+    cell.fill = TOTAL_FILL;
+    cell.font = TOTAL_FONT;
+  });
+  [5, 6, 7, 8, 9, 10].forEach((c) => {
+    userTotalRow.getCell(c).numFmt = INTEGER_FORMAT;
+  });
+  [11, 12, 13].forEach((c) => {
+    userTotalRow.getCell(c).numFmt = CURRENCY_FORMAT;
+  });
+  userTotalRow.getCell(14).numFmt = PERCENT_FORMAT;
+  autoSizeColumns(userSheet);
+
+  // 4. By Provider & Model
   const pmSheet = workbook.addWorksheet('By Provider & Model');
   pmSheet.addRow([
     'Provider',
@@ -341,7 +608,7 @@ export async function buildMetricsWorkbookBuffer(
   pmTotalRow.getCell(13).numFmt = PERCENT_FORMAT;
   autoSizeColumns(pmSheet);
 
-  // 3. By Exercise
+  // 5. By Exercise
   const exSheet = workbook.addWorksheet('By Exercise');
   exSheet.addRow([
     'Exercise Code',
@@ -383,7 +650,7 @@ export async function buildMetricsWorkbookBuffer(
   exTotalRow.getCell(5).numFmt = CURRENCY_FORMAT;
   autoSizeColumns(exSheet);
 
-  // 4. Daily Ledger
+  // 6. Daily Ledger
   const dailySheet = workbook.addWorksheet('Daily Ledger');
   dailySheet.addRow([
     'Date',

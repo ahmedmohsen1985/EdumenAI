@@ -10,8 +10,10 @@ import {
   type UserRole
 } from '@edumenai/shared';
 import { env } from '../config/env.js';
+import { appCache } from '../lib/cache.js';
 import { hashPassword } from '../lib/password.js';
 import { prisma, TX_OPTIONS } from '../lib/prisma.js';
+import { grantWelcomeBonusTx } from './credits.service.js';
 import { HttpError } from './exercise.service.js';
 import { createNotification } from './notification.service.js';
 
@@ -146,25 +148,42 @@ export async function createUserAdmin(rawInput: unknown): Promise<AdminUserView>
   const passwordHash = await hashPassword(input.password);
   const isStudent = input.role === 'STUDENT';
   const isAdmin = input.role === 'ADMIN';
+  const shouldGrantWelcomeBonus = !isAdmin && input.grantWelcomeBonus !== false;
 
-  const created = await prisma.user.create({
-    data: {
-      email: input.email,
-      passwordHash,
-      name: input.name,
-      role: input.role,
-      accountStatus: input.accountStatus,
-      emailVerified: true,
-      phone: input.phone ?? null,
-      school: isAdmin ? null : (input.school ?? null),
-      className: isStudent ? (input.className ?? null) : null,
-      telegramId: input.telegramId ?? null,
-      parentPhone: isStudent ? (input.parentPhone ?? null) : null,
-      parentTelegramId: isStudent ? (input.parentTelegramId ?? null) : null,
-      bio: input.bio ?? null
-    },
-    select: ADMIN_USER_SELECT
-  });
+  const created = await prisma.$transaction(async (tx) => {
+    const inserted = await tx.user.create({
+      data: {
+        email: input.email,
+        passwordHash,
+        name: input.name,
+        role: input.role,
+        accountStatus: input.accountStatus,
+        emailVerified: true,
+        phone: input.phone ?? null,
+        school: isAdmin ? null : (input.school ?? null),
+        className: isStudent ? (input.className ?? null) : null,
+        telegramId: input.telegramId ?? null,
+        parentPhone: isStudent ? (input.parentPhone ?? null) : null,
+        parentTelegramId: isStudent ? (input.parentTelegramId ?? null) : null,
+        bio: input.bio ?? null
+      },
+      select: ADMIN_USER_SELECT
+    });
+
+    if (shouldGrantWelcomeBonus) {
+      await grantWelcomeBonusTx(tx, inserted.id);
+      return tx.user.findUniqueOrThrow({
+        where: { id: inserted.id },
+        select: ADMIN_USER_SELECT
+      });
+    }
+
+    return inserted;
+  }, TX_OPTIONS);
+
+  if (shouldGrantWelcomeBonus) {
+    appCache.delPrefix('metrics:');
+  }
 
   return mapAdminUser(created);
 }

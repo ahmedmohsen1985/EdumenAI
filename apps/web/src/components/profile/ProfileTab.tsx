@@ -93,7 +93,7 @@ export function ProfileTab({ user, onSaved }: ProfileTabProps): React.ReactEleme
   const nameErr = validateFullName(name);
   const schoolErr = validateSchoolName(school, false);
   const classErr = isStudent ? validateClassName(className, false) : null;
-  const telegramErr = isStudent || isAdmin ? validateTelegramUserId(telegramId, false) : null;
+  const telegramErr = validateTelegramUserId(telegramId, false);
   const parentPhoneErr = isStudent ? validatePhone(parentPhone, false) : null;
   const parentTelegramErr = isStudent ? validateTelegramUserId(parentTelegramId, false) : null;
   const firstProfileErr =
@@ -125,6 +125,7 @@ export function ProfileTab({ user, onSaved }: ProfileTabProps): React.ReactEleme
       payload = {
         name: trimmedName,
         school: toNullable(school),
+        telegramId: toNullable(telegramId),
         bio: toNullable(bio),
         sponsorStudentCredits: sponsor
       };
@@ -264,20 +265,30 @@ export function ProfileTab({ user, onSaved }: ProfileTabProps): React.ReactEleme
             </>
           ) : null}
 
-          {isAdmin ? (
-            <Field id="profile-telegram" label="Telegram ID" hint="Numeric ID from @userinfobot">
-              <input
+          {isInstructor || isAdmin ? (
+            <div className={isInstructor ? 'sm:col-span-2' : undefined}>
+              <Field
                 id="profile-telegram"
-                className={`glass-input ${telegramErr ? '!border-rose-300' : ''}`}
-                value={telegramId}
-                onChange={(e) => setTelegramId(e.target.value)}
-                maxLength={20}
-                placeholder="e.g. 123456789"
-              />
-              {telegramErr && (
-                <p className="mt-1 text-[11px] font-medium text-rose-700">{telegramErr}</p>
-              )}
-            </Field>
+                label={isInstructor ? 'Personal Telegram ID' : 'Telegram ID'}
+                hint={
+                  isInstructor
+                    ? 'Numeric ID from @userinfobot — receives low-credit alerts & test report previews'
+                    : 'Numeric ID from @userinfobot'
+                }
+              >
+                <input
+                  id="profile-telegram"
+                  className={`glass-input ${telegramErr ? '!border-rose-300' : ''}`}
+                  value={telegramId}
+                  onChange={(e) => setTelegramId(e.target.value)}
+                  maxLength={20}
+                  placeholder="e.g. 123456789"
+                />
+                {telegramErr && (
+                  <p className="mt-1 text-[11px] font-medium text-rose-700">{telegramErr}</p>
+                )}
+              </Field>
+            </div>
           ) : null}
         </div>
 

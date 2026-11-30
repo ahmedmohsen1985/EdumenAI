@@ -7,9 +7,11 @@ import {
   type PlatformBillingConfigView
 } from '@edumenai/shared';
 import { appCache } from '../lib/cache.js';
+import { logger } from '../lib/logger.js';
 import { prisma, TX_OPTIONS } from '../lib/prisma.js';
 import { HttpError } from './exercise.service.js';
 import { resolveModelPricing } from './openrouter-catalog.service.js';
+import { sendLowCreditTelegramAlert } from './telegram.service.js';
 
 const DEFAULT_BILLING_CONFIG: PlatformBillingConfigView = {
   tokensPerCredit: 1000,
@@ -293,7 +295,14 @@ export async function deductCreditsForAiUsage(params: {
   const result = await prisma.$transaction(async (tx) => {
     const freshUser = await tx.user.findUniqueOrThrow({
       where: { id: billableUser.id },
-      select: { id: true, creditBalance: true }
+      select: {
+        id: true,
+        name: true,
+        role: true,
+        telegramId: true,
+        sponsorStudentCredits: true,
+        creditBalance: true
+      }
     });
 
     const current = freshUser.creditBalance;
@@ -322,19 +331,25 @@ export async function deductCreditsForAiUsage(params: {
       }
     });
 
-    if (
+    const crossedThreshold =
       config.lowCreditThreshold > 0 &&
       current > config.lowCreditThreshold &&
-      nextBalance <= config.lowCreditThreshold
-    ) {
+      nextBalance <= config.lowCreditThreshold;
+    const hitZero = current > 0 && nextBalance === 0;
+    const shouldAlertLowCredit = freshUser.role !== 'ADMIN' && (crossedThreshold || hitZero);
+
+    if (shouldAlertLowCredit) {
+      const isDepleted = nextBalance === 0;
       await tx.notification.create({
         data: {
           userId: billableUser.id,
           type: 'SYSTEM',
-          title: 'Low Credit Balance Warning',
-          body: `Your credit balance has dropped to ${nextBalance} credit${
-            nextBalance === 1 ? '' : 's'
-          } (threshold: ${config.lowCreditThreshold}). Please top up to avoid interruptions.`,
+          title: isDepleted ? 'Credit Balance Depleted' : 'Low Credit Balance Warning',
+          body: isDepleted
+            ? 'Your credit balance has reached 0 credits. Please top up to avoid interruptions.'
+            : `Your credit balance has dropped to ${nextBalance} credit${
+                nextBalance === 1 ? '' : 's'
+              } (threshold: ${config.lowCreditThreshold}). Please top up to avoid interruptions.`,
           link: '/profile',
           metadata: {
             balanceAfter: nextBalance,
@@ -349,12 +364,36 @@ export async function deductCreditsForAiUsage(params: {
       balanceAfter: nextBalance,
       isLowCredit: nextBalance <= config.lowCreditThreshold,
       billedUserId: billableUser.id,
-      estimatedCostUsd: costResult.estimatedCostUsd
+      estimatedCostUsd: costResult.estimatedCostUsd,
+      shouldAlertLowCredit,
+      alertTarget: freshUser
     };
   }, TX_OPTIONS);
 
+  if (result.shouldAlertLowCredit && result.alertTarget.telegramId?.trim()) {
+    void sendLowCreditTelegramAlert({
+      telegramId: result.alertTarget.telegramId,
+      userName: result.alertTarget.name || 'User',
+      role: result.alertTarget.role,
+      balanceAfter: result.balanceAfter,
+      lowCreditThreshold: config.lowCreditThreshold,
+      sponsorStudentCredits: result.alertTarget.sponsorStudentCredits
+    }).catch((err: unknown) => {
+      logger.warn(
+        { err, userId: result.billedUserId },
+        'Failed sending low-credit Telegram alert after deduction'
+      );
+    });
+  }
+
   appCache.delPrefix('metrics:');
-  return result;
+  return {
+    creditsDeducted: result.creditsDeducted,
+    balanceAfter: result.balanceAfter,
+    isLowCredit: result.isLowCredit,
+    billedUserId: result.billedUserId,
+    estimatedCostUsd: result.estimatedCostUsd
+  };
 }
 
 export async function grantWelcomeBonusTx(
@@ -398,18 +437,27 @@ export async function adjustUserCreditsAdmin(
   transaction: CreditTransactionView;
 }> {
   const parsed = AdminAdjustCreditsSchema.parse(rawInput);
+  const config = await getBillingConfig();
 
   const result = await prisma.$transaction(async (tx) => {
     const targetUser = await tx.user.findUnique({
       where: { id: targetUserId },
-      select: { id: true, creditBalance: true }
+      select: {
+        id: true,
+        name: true,
+        role: true,
+        telegramId: true,
+        sponsorStudentCredits: true,
+        creditBalance: true
+      }
     });
 
     if (!targetUser) {
       throw new HttpError(404, 'User not found.', 'USER_NOT_FOUND');
     }
 
-    const nextBalance = targetUser.creditBalance + parsed.amount;
+    const current = targetUser.creditBalance;
+    const nextBalance = current + parsed.amount;
     if (nextBalance < 0) {
       throw new HttpError(
         400,
@@ -434,15 +482,66 @@ export async function adjustUserCreditsAdmin(
       }
     });
 
+    const crossedThreshold =
+      parsed.amount < 0 &&
+      config.lowCreditThreshold > 0 &&
+      current > config.lowCreditThreshold &&
+      nextBalance <= config.lowCreditThreshold;
+    const hitZero = parsed.amount < 0 && current > 0 && nextBalance === 0;
+    const shouldAlertLowCredit = targetUser.role !== 'ADMIN' && (crossedThreshold || hitZero);
+
+    if (shouldAlertLowCredit) {
+      const isDepleted = nextBalance === 0;
+      await tx.notification.create({
+        data: {
+          userId: targetUserId,
+          type: 'SYSTEM',
+          title: isDepleted ? 'Credit Balance Depleted' : 'Low Credit Balance Warning',
+          body: isDepleted
+            ? 'Your credit balance has reached 0 credits. Please top up to avoid interruptions.'
+            : `Your credit balance has dropped to ${nextBalance} credit${
+                nextBalance === 1 ? '' : 's'
+              } (threshold: ${config.lowCreditThreshold}). Please top up to avoid interruptions.`,
+          link: '/profile',
+          metadata: {
+            balanceAfter: nextBalance,
+            lowCreditThreshold: config.lowCreditThreshold
+          }
+        }
+      });
+    }
+
     return {
       userId: targetUserId,
       creditBalance: nextBalance,
-      transaction: toTransactionView(txRow)
+      transaction: toTransactionView(txRow),
+      shouldAlertLowCredit,
+      alertTarget: targetUser
     };
   }, TX_OPTIONS);
 
+  if (result.shouldAlertLowCredit && result.alertTarget.telegramId?.trim()) {
+    void sendLowCreditTelegramAlert({
+      telegramId: result.alertTarget.telegramId,
+      userName: result.alertTarget.name || 'User',
+      role: result.alertTarget.role,
+      balanceAfter: result.creditBalance,
+      lowCreditThreshold: config.lowCreditThreshold,
+      sponsorStudentCredits: result.alertTarget.sponsorStudentCredits
+    }).catch((err: unknown) => {
+      logger.warn(
+        { err, userId: result.userId },
+        'Failed sending low-credit Telegram alert after admin credit adjustment'
+      );
+    });
+  }
+
   appCache.delPrefix('metrics:');
-  return result;
+  return {
+    userId: result.userId,
+    creditBalance: result.creditBalance,
+    transaction: result.transaction
+  };
 }
 
 export async function getMyCreditsPayload(

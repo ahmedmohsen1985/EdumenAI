@@ -830,3 +830,41 @@ ${safeSummary}
   }
   return results;
 }
+
+export async function sendLowCreditTelegramAlert(params: {
+  telegramId: string;
+  userName: string;
+  role: 'STUDENT' | 'INSTRUCTOR' | 'ADMIN';
+  balanceAfter: number;
+  lowCreditThreshold: number;
+  sponsorStudentCredits?: boolean;
+}): Promise<TelegramApiResult | null> {
+  const cleanId = String(params.telegramId || '').trim();
+  if (!cleanId || !/^-?\d+$/.test(cleanId)) {
+    return null;
+  }
+
+  const isDepleted = params.balanceAfter <= 0;
+  const header = isDepleted
+    ? '🚨 <b>EdumenAI — Credit Balance Depleted</b>'
+    : '⚠️ <b>EdumenAI — Low Credit Balance Alert</b>';
+
+  const actionLine =
+    params.role === 'INSTRUCTOR'
+      ? params.sponsorStudentCredits
+        ? 'Sponsored student AI grading relies on this balance. Please contact a platform administrator to top up your credits.'
+        : 'Please contact a platform administrator to top up your credits to avoid interruptions.'
+      : 'Please contact your instructor or platform administrator to top up your credits to avoid interruptions.';
+
+  const msg = `
+${header}
+👤 <b>Account:</b> ${escapeTelegramHtml(params.userName || 'User')}
+💳 <b>Remaining Credits:</b> <b>${params.balanceAfter}</b> (alert threshold: ${params.lowCreditThreshold})
+
+${actionLine}
+
+<i>EdumenAI powered by EDUMENIA</i>
+`;
+
+  return sendTelegramMessage(cleanId, msg);
+}

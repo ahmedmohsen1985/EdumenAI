@@ -75,7 +75,12 @@ export interface MePayload {
 
 export type LoginServiceResult =
   | { requiresTwoFactor: true; challenge: TwoFactorChallengeView }
-  | { requiresTwoFactor: false; user: AuthUserView; sessionToken: string };
+  | {
+      requiresTwoFactor: false;
+      user: AuthUserView;
+      sessionToken: string;
+      matchedTrustedDevice?: boolean;
+    };
 
 export interface VerifyOtpServiceResult {
   user: AuthUserView;
@@ -424,7 +429,7 @@ export async function verifyRegistrationOtp(
 
 export async function loginUser(
   rawInput: unknown,
-  meta?: RequestClientMeta & { trustedDeviceToken?: string }
+  meta?: RequestClientMeta & { trustedDeviceToken?: string; trustedDeviceTokens?: string[] }
 ): Promise<LoginServiceResult> {
   const input = LoginRequestSchema.parse(rawInput);
 
@@ -477,16 +482,29 @@ export async function loginUser(
   }
 
   if (user.twoFactorEnabled) {
-    const presentedDeviceToken = meta?.trustedDeviceToken?.trim();
-    if (presentedDeviceToken) {
-      const trustedDevice = await prisma.trustedDevice.findUnique({
-        where: { tokenHash: sha256Hex(presentedDeviceToken) }
+    const candidateSet = new Set<string>();
+    for (const tok of meta?.trustedDeviceTokens ?? []) {
+      const cleaned = tok.trim();
+      if (cleaned.length >= 16) candidateSet.add(cleaned);
+    }
+    if (meta?.trustedDeviceToken) {
+      for (const part of meta.trustedDeviceToken.split('.')) {
+        const cleaned = part.trim();
+        if (cleaned.length >= 16) candidateSet.add(cleaned);
+      }
+    }
+
+    const presentedTokens = Array.from(candidateSet);
+    if (presentedTokens.length > 0) {
+      const candidateHashes = presentedTokens.map((tok) => sha256Hex(tok));
+      const trustedDevice = await prisma.trustedDevice.findFirst({
+        where: {
+          userId: user.id,
+          tokenHash: { in: candidateHashes },
+          expiresAt: { gt: new Date() }
+        }
       });
-      if (
-        trustedDevice &&
-        trustedDevice.userId === user.id &&
-        trustedDevice.expiresAt.getTime() > Date.now()
-      ) {
+      if (trustedDevice) {
         const sessionToken = generateOpaqueToken(32);
         await prisma.session.create({
           data: {
@@ -501,7 +519,8 @@ export async function loginUser(
         return {
           requiresTwoFactor: false,
           user: toAuthUserView(user),
-          sessionToken
+          sessionToken,
+          matchedTrustedDevice: true
         };
       }
     }

@@ -8,8 +8,9 @@ import {
   SESSION_TTL_MS
 } from '../services/auth.service.js';
 
-export function extractCookieValue(cookieHeader: string | undefined, name: string): string {
-  if (!cookieHeader) return '';
+export function extractAllCookieValues(cookieHeader: string | undefined, name: string): string[] {
+  if (!cookieHeader) return [];
+  const results: string[] = [];
   const pairs = cookieHeader.split(';');
   for (const pair of pairs) {
     const idx = pair.indexOf('=');
@@ -18,13 +19,18 @@ export function extractCookieValue(cookieHeader: string | undefined, name: strin
     if (key === name) {
       const val = pair.slice(idx + 1).trim();
       try {
-        return decodeURIComponent(val);
+        results.push(decodeURIComponent(val));
       } catch {
-        return val;
+        results.push(val);
       }
     }
   }
-  return '';
+  return results;
+}
+
+export function extractCookieValue(cookieHeader: string | undefined, name: string): string {
+  const values = extractAllCookieValues(cookieHeader, name);
+  return values[0] ?? '';
 }
 
 export function extractSessionToken(req: Request): string {
@@ -62,6 +68,25 @@ function resolveCookieOptions() {
 
 export const TRUSTED_DEVICE_COOKIE_NAME = 'edumenai_trusted_device';
 export const TRUSTED_DEVICE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+export const MAX_TRUSTED_DEVICE_TOKENS = 8;
+
+export function extractTrustedDeviceTokens(cookieHeader: string | undefined): string[] {
+  const rawValues = extractAllCookieValues(cookieHeader, TRUSTED_DEVICE_COOKIE_NAME);
+  const seen = new Set<string>();
+  const tokens: string[] = [];
+
+  for (const raw of rawValues) {
+    for (const part of raw.split('.')) {
+      const trimmed = part.trim();
+      if (trimmed.length >= 16 && !seen.has(trimmed)) {
+        seen.add(trimmed);
+        tokens.push(trimmed);
+      }
+    }
+  }
+
+  return tokens;
+}
 
 export function setSessionCookie(res: Response, token: string): void {
   res.cookie(SESSION_COOKIE_NAME, token, {
@@ -79,6 +104,46 @@ export function setTrustedDeviceCookie(res: Response, token: string): void {
     ...resolveCookieOptions(),
     maxAge: TRUSTED_DEVICE_TTL_MS
   });
+}
+
+export function appendTrustedDeviceCookie(
+  res: Response,
+  existingCookieHeader: string | undefined,
+  newToken: string
+): void {
+  const cleanNew = newToken.trim();
+  const merged: string[] = [];
+  const seen = new Set<string>();
+
+  if (cleanNew.length >= 16) {
+    seen.add(cleanNew);
+    merged.push(cleanNew);
+  }
+
+  for (const prev of extractTrustedDeviceTokens(existingCookieHeader)) {
+    if (!seen.has(prev)) {
+      seen.add(prev);
+      merged.push(prev);
+      if (merged.length >= MAX_TRUSTED_DEVICE_TOKENS) break;
+    }
+  }
+
+  if (merged.length > 0) {
+    setTrustedDeviceCookie(res, merged.join('.'));
+  }
+}
+
+export function refreshTrustedDeviceCookie(
+  res: Response,
+  existingCookieHeader: string | undefined
+): void {
+  const tokens = extractTrustedDeviceTokens(existingCookieHeader).slice(
+    0,
+    MAX_TRUSTED_DEVICE_TOKENS
+  );
+  if (tokens.length > 0) {
+    setTrustedDeviceCookie(res, tokens.join('.'));
+  }
 }
 
 export function clearTrustedDeviceCookie(res: Response): void {

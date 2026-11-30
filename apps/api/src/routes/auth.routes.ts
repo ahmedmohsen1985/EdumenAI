@@ -1,14 +1,14 @@
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import type { User } from '@prisma/client';
 import {
+  appendTrustedDeviceCookie,
   clearSessionCookie,
   clearTrustedDeviceCookie,
-  extractCookieValue,
   extractSessionToken,
+  extractTrustedDeviceTokens,
+  refreshTrustedDeviceCookie,
   requireAuth,
-  setSessionCookie,
-  setTrustedDeviceCookie,
-  TRUSTED_DEVICE_COOKIE_NAME
+  setSessionCookie
 } from '../middleware/auth.middleware.js';
 import {
   beginTotpSetup,
@@ -99,7 +99,7 @@ router.post('/verify-registration', async (req: Request, res: Response, next: Ne
     );
     setSessionCookie(res, sessionToken);
     if (trustedDeviceToken) {
-      setTrustedDeviceCookie(res, trustedDeviceToken);
+      appendTrustedDeviceCookie(res, req.headers.cookie, trustedDeviceToken);
     }
     res.json({
       success: true,
@@ -112,13 +112,10 @@ router.post('/verify-registration', async (req: Request, res: Response, next: Ne
 
 router.post('/login', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
-    const trustedDeviceToken = extractCookieValue(
-      req.headers.cookie,
-      TRUSTED_DEVICE_COOKIE_NAME
-    );
+    const trustedDeviceTokens = extractTrustedDeviceTokens(req.headers.cookie);
     const result = await loginUser(req.body, {
       ...getClientMeta(req),
-      trustedDeviceToken
+      trustedDeviceTokens
     });
 
     if (result.requiresTwoFactor) {
@@ -130,6 +127,9 @@ router.post('/login', async (req: Request, res: Response, next: NextFunction): P
     }
 
     setSessionCookie(res, result.sessionToken);
+    if (result.matchedTrustedDevice) {
+      refreshTrustedDeviceCookie(res, req.headers.cookie);
+    }
     res.json({
       success: true,
       data: {
@@ -150,7 +150,7 @@ router.post('/verify-2fa', async (req: Request, res: Response, next: NextFunctio
     );
     setSessionCookie(res, sessionToken);
     if (trustedDeviceToken) {
-      setTrustedDeviceCookie(res, trustedDeviceToken);
+      appendTrustedDeviceCookie(res, req.headers.cookie, trustedDeviceToken);
     }
     res.json({
       success: true,

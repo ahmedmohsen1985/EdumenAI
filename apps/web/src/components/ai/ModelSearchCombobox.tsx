@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { OpenRouterModelInfo } from '@edumenai/shared';
 import {
   AlertCircle,
@@ -72,10 +73,18 @@ export function ModelSearchCombobox({
   const listboxId = `${id ?? generatedId}-listbox`;
 
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const dropdownRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const requestCounterRef = useRef<number>(0);
 
   const [isOpen, setIsOpen] = useState<boolean>(false);
+  const [popoverStyle, setPopoverStyle] = useState<{
+    top?: number;
+    bottom?: number;
+    left: number;
+    width: number;
+    maxHeight: number;
+  } | null>(null);
   const [inputText, setInputText] = useState<string>(value ?? '');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [models, setModels] = useState<OpenRouterModelInfo[]>([]);
@@ -83,6 +92,44 @@ export function ModelSearchCombobox({
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [highlightedIndex, setHighlightedIndex] = useState<number>(-1);
+
+  const updatePosition = useCallback(() => {
+    const el = containerRef.current;
+    if (!el || typeof window === 'undefined') return;
+    const rect = el.getBoundingClientRect();
+    const spaceBelow = window.innerHeight - rect.bottom - 12;
+    const spaceAbove = rect.top - 12;
+
+    if (spaceBelow < 240 && spaceAbove > spaceBelow) {
+      setPopoverStyle({
+        bottom: window.innerHeight - rect.top + 6,
+        left: rect.left,
+        width: rect.width,
+        maxHeight: Math.min(340, Math.max(160, spaceAbove - 12))
+      });
+    } else {
+      setPopoverStyle({
+        top: rect.bottom + 6,
+        left: rect.left,
+        width: rect.width,
+        maxHeight: Math.min(340, Math.max(160, spaceBelow - 12))
+      });
+    }
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!isOpen) {
+      setPopoverStyle(null);
+      return;
+    }
+    updatePosition();
+    window.addEventListener('scroll', updatePosition, true);
+    window.addEventListener('resize', updatePosition);
+    return () => {
+      window.removeEventListener('scroll', updatePosition, true);
+      window.removeEventListener('resize', updatePosition);
+    };
+  }, [isOpen, updatePosition]);
 
   // Keep visible input synced when external value changes while closed (or in custom mode)
   useEffect(() => {
@@ -95,7 +142,10 @@ export function ModelSearchCombobox({
   useEffect(() => {
     if (!isOpen) return;
     const handlePointerDown = (event: MouseEvent): void => {
-      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
+      const target = event.target as Node;
+      const inInput = containerRef.current?.contains(target) ?? false;
+      const inDropdown = dropdownRef.current?.contains(target) ?? false;
+      if (!inInput && !inDropdown) {
         setIsOpen(false);
         if (!allowCustomInput) {
           setInputText(value ?? '');
@@ -283,46 +333,61 @@ export function ModelSearchCombobox({
         </div>
       </div>
 
-      {isOpen && (
-        <div className="absolute left-0 right-0 z-50 mt-1.5 overflow-hidden rounded-2xl border border-white/90 bg-white/95 shadow-glass-lg ring-1 ring-zinc-900/[0.08] backdrop-blur-2xl">
-          {/* Popover Header */}
-          <div className="flex items-center justify-between gap-2 border-b border-zinc-200/70 bg-zinc-50/75 px-3 py-2">
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-zinc-600">
-              <Sparkles className="h-3 w-3 text-zinc-500" />
-              <span>
-                OpenRouter Catalog
-                {capability === 'vision'
-                  ? ' · Vision'
-                  : capability === 'evaluation'
-                    ? ' · Structured JSON'
-                    : ''}
-              </span>
-              {!isLoading && !error && (
-                <span className="rounded-full bg-zinc-200/70 px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-zinc-700">
-                  {models.length}
+      {isOpen &&
+        popoverStyle &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={dropdownRef}
+            style={{
+              position: 'fixed',
+              left: popoverStyle.left,
+              width: popoverStyle.width,
+              top: popoverStyle.top,
+              bottom: popoverStyle.bottom,
+              zIndex: 9999
+            }}
+            className="overflow-hidden rounded-2xl border border-white/95 bg-white/95 shadow-glass-lg ring-1 ring-zinc-900/[0.08] backdrop-blur-2xl"
+          >
+            {/* Popover Header */}
+            <div className="flex items-center justify-between gap-2 border-b border-zinc-200/70 bg-zinc-50/75 px-3 py-2">
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-zinc-600">
+                <Sparkles className="h-3 w-3 text-zinc-500" />
+                <span>
+                  OpenRouter Catalog
+                  {capability === 'vision'
+                    ? ' · Vision'
+                    : capability === 'evaluation'
+                      ? ' · Structured JSON'
+                      : ''}
                 </span>
-              )}
+                {!isLoading && !error && (
+                  <span className="rounded-full bg-zinc-200/70 px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-zinc-700">
+                    {models.length}
+                  </span>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => void executeFetch(searchQuery, true)}
+                disabled={isRefreshing || isLoading}
+                className="inline-flex items-center gap-1 rounded-lg border border-zinc-200/80 bg-white/80 px-2 py-0.5 text-[10px] font-semibold text-zinc-700 transition-colors hover:border-zinc-300 hover:bg-white disabled:opacity-50"
+              >
+                <RefreshCw
+                  className={`h-3 w-3 ${isRefreshing ? 'animate-spin' : ''}`}
+                />
+                Refresh Catalog
+              </button>
             </div>
 
-            <button
-              type="button"
-              onClick={() => void executeFetch(searchQuery, true)}
-              disabled={isRefreshing || isLoading}
-              className="inline-flex items-center gap-1 rounded-lg border border-zinc-200/80 bg-white/80 px-2 py-0.5 text-[10px] font-semibold text-zinc-700 transition-colors hover:border-zinc-300 hover:bg-white disabled:opacity-50"
+            {/* Options List */}
+            <div
+              id={listboxId}
+              role="listbox"
+              style={{ maxHeight: Math.max(140, popoverStyle.maxHeight - 44) }}
+              className="overflow-y-auto p-1.5"
             >
-              <RefreshCw
-                className={`h-3 w-3 ${isRefreshing ? 'animate-spin' : ''}`}
-              />
-              Refresh Catalog
-            </button>
-          </div>
-
-          {/* Options List */}
-          <div
-            id={listboxId}
-            role="listbox"
-            className="max-h-72 overflow-y-auto p-1.5"
-          >
             {isLoading && models.length === 0 ? (
               <div className="flex items-center justify-center gap-2 py-6 text-xs text-zinc-500">
                 <Loader2 className="h-4 w-4 animate-spin text-zinc-600" />
@@ -462,9 +527,10 @@ export function ModelSearchCombobox({
                 );
               })
             )}
-          </div>
-        </div>
-      )}
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

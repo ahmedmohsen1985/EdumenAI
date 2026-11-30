@@ -224,6 +224,9 @@ export function InstructorStudentsTab({
                       Class
                     </th>
                     <th scope="col" className="px-4 py-3">
+                      Phone
+                    </th>
+                    <th scope="col" className="px-4 py-3">
                       Telegram ID
                     </th>
                     <th scope="col" className="px-4 py-3">
@@ -252,6 +255,9 @@ export function InstructorStudentsTab({
                         <td className="px-4 py-3 text-zinc-700">{orDash(item.student?.school)}</td>
                         <td className="px-4 py-3 text-zinc-700">
                           {orDash(item.student?.className)}
+                        </td>
+                        <td className="px-4 py-3 text-zinc-700">
+                          {orDash(item.student?.phone)}
                         </td>
                         <td className="px-4 py-3 text-zinc-700">
                           {orDash(item.student?.telegramId)}
@@ -346,6 +352,12 @@ export function InstructorStudentsTab({
                           Class
                         </dt>
                         <dd className="text-zinc-700">{orDash(item.student?.className)}</dd>
+                      </div>
+                      <div>
+                        <dt className="font-semibold uppercase tracking-wide text-zinc-400">
+                          Phone
+                        </dt>
+                        <dd className="text-zinc-700">{orDash(item.student?.phone)}</dd>
                       </div>
                       <div>
                         <dt className="font-semibold uppercase tracking-wide text-zinc-400">

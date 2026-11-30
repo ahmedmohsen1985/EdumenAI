@@ -24,6 +24,7 @@ const ADMIN_USER_SELECT = {
   emailVerified: true,
   twoFactorEnabled: true,
   twoFactorMethod: true,
+  phone: true,
   school: true,
   className: true,
   telegramId: true,
@@ -56,6 +57,7 @@ function mapAdminUser(row: SelectedAdminUser): AdminUserView {
     emailVerified: row.emailVerified,
     twoFactorEnabled: row.twoFactorEnabled,
     twoFactorMethod: row.twoFactorMethod,
+    phone: row.phone,
     school: row.school,
     className: row.className,
     telegramId: row.telegramId,
@@ -105,6 +107,7 @@ export async function listUsersAdmin(
           OR: [
             { name: { contains: trimmedSearch, mode: 'insensitive' } },
             { email: { contains: trimmedSearch, mode: 'insensitive' } },
+            { phone: { contains: trimmedSearch, mode: 'insensitive' } },
             { school: { contains: trimmedSearch, mode: 'insensitive' } }
           ]
         }
@@ -152,6 +155,7 @@ export async function createUserAdmin(rawInput: unknown): Promise<AdminUserView>
       role: input.role,
       accountStatus: input.accountStatus,
       emailVerified: true,
+      phone: input.phone ?? null,
       school: isAdmin ? null : (input.school ?? null),
       className: isStudent ? (input.className ?? null) : null,
       telegramId: input.telegramId ?? null,
@@ -211,6 +215,7 @@ export async function updateUserAdmin(
         ...(input.name !== undefined ? { name: input.name } : {}),
         ...(input.role !== undefined ? { role: input.role } : {}),
         ...(input.accountStatus !== undefined ? { accountStatus: input.accountStatus } : {}),
+        ...(input.phone !== undefined ? { phone: input.phone } : {}),
         ...(isAdmin
           ? roleChangedToAdmin || input.school !== undefined
             ? { school: null }

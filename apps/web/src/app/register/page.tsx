@@ -116,6 +116,7 @@ function RegisterForm(): React.ReactElement {
   const [email, setEmail] = useState<string>('');
   const [password, setPassword] = useState<string>('');
   const [confirm, setConfirm] = useState<string>('');
+  const [phone, setPhone] = useState<string>('');
   const [school, setSchool] = useState<string>('');
   const [className, setClassName] = useState<string>('');
   const [telegramId, setTelegramId] = useState<string>('');
@@ -184,9 +185,10 @@ function RegisterForm(): React.ReactElement {
   const rawPasswordErr = validateStrongPassword(password);
   const rawConfirmErr =
     confirm !== password ? 'Passwords do not match.' : !confirm ? 'Confirm your password.' : null;
+  const rawPhoneErr = validatePhone(phone, true);
   const rawSchoolErr = validateSchoolName(school, false);
   const rawClassErr = role === 'STUDENT' ? validateClassName(className, false) : null;
-  const rawTelegramErr = role === 'STUDENT' ? validateTelegramUserId(telegramId, false) : null;
+  const rawTelegramErr = validateTelegramUserId(telegramId, false);
   const rawParentPhoneErr = role === 'STUDENT' ? validatePhone(parentPhone, false) : null;
   const rawParentTelegramErr =
     role === 'STUDENT' ? validateTelegramUserId(parentTelegramId, false) : null;
@@ -194,6 +196,7 @@ function RegisterForm(): React.ReactElement {
   const firstValidationError =
     rawNameErr ||
     rawEmailErr ||
+    rawPhoneErr ||
     rawPasswordErr ||
     rawConfirmErr ||
     rawSchoolErr ||
@@ -228,6 +231,7 @@ function RegisterForm(): React.ReactElement {
             password,
             name: name.trim(),
             role,
+            phone: phone.trim(),
             school: optionalValue(school),
             className: optionalValue(className),
             telegramId: optionalValue(telegramId),
@@ -240,7 +244,9 @@ function RegisterForm(): React.ReactElement {
             password,
             name: name.trim(),
             role,
+            phone: phone.trim(),
             school: optionalValue(school),
+            telegramId: optionalValue(telegramId),
             bio: optionalValue(bio)
           };
 
@@ -374,6 +380,21 @@ function RegisterForm(): React.ReactElement {
                   placeholder="you@example.com"
                 />
               </div>
+
+              <Field
+                id="reg-phone"
+                label="Phone Number"
+                type="tel"
+                value={phone}
+                onChange={setPhone}
+                onBlur={() => markTouched('phone')}
+                error={showErr('phone', rawPhoneErr)}
+                autoComplete="tel"
+                required
+                disabled={submitting}
+                maxLength={40}
+                placeholder="+2010XXXXXXXX or 010XXXXXXXX"
+              />
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
@@ -575,18 +596,32 @@ function RegisterForm(): React.ReactElement {
                 </>
               ) : (
                 <>
-                  <Field
-                    id="reg-inst-school"
-                    label="School / Institution"
-                    value={school}
-                    onChange={setSchool}
-                    onBlur={() => markTouched('school')}
-                    error={showErr('school', rawSchoolErr)}
-                    autoComplete="organization"
-                    disabled={submitting}
-                    maxLength={160}
-                    placeholder="Cairo Modern Academy"
-                  />
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <Field
+                      id="reg-inst-school"
+                      label="School / Institution"
+                      value={school}
+                      onChange={setSchool}
+                      onBlur={() => markTouched('school')}
+                      error={showErr('school', rawSchoolErr)}
+                      autoComplete="organization"
+                      disabled={submitting}
+                      maxLength={160}
+                      placeholder="Cairo Modern Academy"
+                    />
+                    <Field
+                      id="reg-inst-telegram"
+                      label="Personal Telegram ID"
+                      value={telegramId}
+                      onChange={setTelegramId}
+                      onBlur={() => markTouched('telegramId')}
+                      error={showErr('telegramId', rawTelegramErr)}
+                      hint="Numeric ID from @userinfobot"
+                      disabled={submitting}
+                      maxLength={20}
+                      placeholder="123456789"
+                    />
+                  </div>
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between">
                       <label htmlFor="reg-bio" className="text-xs font-semibold text-zinc-600">

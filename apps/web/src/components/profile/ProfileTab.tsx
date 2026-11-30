@@ -42,6 +42,7 @@ export interface ProfileTabProps {
 export function ProfileTab({ user, onSaved }: ProfileTabProps): React.ReactElement {
   const { isLowCredit: authLowCredit, lowCreditThreshold: authLowThreshold } = useAuth();
   const [name, setName] = useState<string>(user.name ?? '');
+  const [phone, setPhone] = useState<string>(user.phone ?? '');
   const [school, setSchool] = useState<string>(user.school ?? '');
   const [className, setClassName] = useState<string>(user.className ?? '');
   const [telegramId, setTelegramId] = useState<string>(user.telegramId ?? '');
@@ -91,13 +92,20 @@ export function ProfileTab({ user, onSaved }: ProfileTabProps): React.ReactEleme
   const isAdmin = user.role === 'ADMIN';
 
   const nameErr = validateFullName(name);
+  const phoneErr = validatePhone(phone, false);
   const schoolErr = validateSchoolName(school, false);
   const classErr = isStudent ? validateClassName(className, false) : null;
   const telegramErr = validateTelegramUserId(telegramId, false);
   const parentPhoneErr = isStudent ? validatePhone(parentPhone, false) : null;
   const parentTelegramErr = isStudent ? validateTelegramUserId(parentTelegramId, false) : null;
   const firstProfileErr =
-    nameErr || schoolErr || classErr || telegramErr || parentPhoneErr || parentTelegramErr;
+    nameErr ||
+    phoneErr ||
+    schoolErr ||
+    classErr ||
+    telegramErr ||
+    parentPhoneErr ||
+    parentTelegramErr;
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
@@ -115,6 +123,7 @@ export function ProfileTab({ user, onSaved }: ProfileTabProps): React.ReactEleme
     if (isStudent) {
       payload = {
         name: trimmedName,
+        phone: toNullable(phone),
         school: toNullable(school),
         className: toNullable(className),
         telegramId: toNullable(telegramId),
@@ -124,6 +133,7 @@ export function ProfileTab({ user, onSaved }: ProfileTabProps): React.ReactEleme
     } else if (isInstructor) {
       payload = {
         name: trimmedName,
+        phone: toNullable(phone),
         school: toNullable(school),
         telegramId: toNullable(telegramId),
         bio: toNullable(bio),
@@ -132,6 +142,7 @@ export function ProfileTab({ user, onSaved }: ProfileTabProps): React.ReactEleme
     } else {
       payload = {
         name: trimmedName,
+        phone: toNullable(phone),
         school: toNullable(school),
         telegramId: toNullable(telegramId)
       };
@@ -197,6 +208,20 @@ export function ProfileTab({ user, onSaved }: ProfileTabProps): React.ReactEleme
             {schoolErr && (
               <p className="mt-1 text-[11px] font-medium text-rose-700">{schoolErr}</p>
             )}
+          </Field>
+
+          <Field id="profile-phone" label="Phone Number">
+            <input
+              id="profile-phone"
+              className={`glass-input ${phoneErr ? '!border-rose-300' : ''}`}
+              type="tel"
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              maxLength={40}
+              autoComplete="tel"
+              placeholder="+2010XXXXXXXX or 010XXXXXXXX"
+            />
+            {phoneErr && <p className="mt-1 text-[11px] font-medium text-rose-700">{phoneErr}</p>}
           </Field>
 
           {isStudent ? (
@@ -266,29 +291,27 @@ export function ProfileTab({ user, onSaved }: ProfileTabProps): React.ReactEleme
           ) : null}
 
           {isInstructor || isAdmin ? (
-            <div className={isInstructor ? 'sm:col-span-2' : undefined}>
-              <Field
+            <Field
+              id="profile-telegram"
+              label={isInstructor ? 'Personal Telegram ID' : 'Telegram ID'}
+              hint={
+                isInstructor
+                  ? 'Numeric ID from @userinfobot — receives low-credit alerts & test report previews'
+                  : 'Numeric ID from @userinfobot'
+              }
+            >
+              <input
                 id="profile-telegram"
-                label={isInstructor ? 'Personal Telegram ID' : 'Telegram ID'}
-                hint={
-                  isInstructor
-                    ? 'Numeric ID from @userinfobot — receives low-credit alerts & test report previews'
-                    : 'Numeric ID from @userinfobot'
-                }
-              >
-                <input
-                  id="profile-telegram"
-                  className={`glass-input ${telegramErr ? '!border-rose-300' : ''}`}
-                  value={telegramId}
-                  onChange={(e) => setTelegramId(e.target.value)}
-                  maxLength={20}
-                  placeholder="e.g. 123456789"
-                />
-                {telegramErr && (
-                  <p className="mt-1 text-[11px] font-medium text-rose-700">{telegramErr}</p>
-                )}
-              </Field>
-            </div>
+                className={`glass-input ${telegramErr ? '!border-rose-300' : ''}`}
+                value={telegramId}
+                onChange={(e) => setTelegramId(e.target.value)}
+                maxLength={20}
+                placeholder="e.g. 123456789"
+              />
+              {telegramErr && (
+                <p className="mt-1 text-[11px] font-medium text-rose-700">{telegramErr}</p>
+              )}
+            </Field>
           ) : null}
         </div>
 

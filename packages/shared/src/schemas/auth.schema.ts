@@ -46,6 +46,7 @@ export const RegisterRequestSchema = z.object({
   password: StrongPasswordSchema,
   name: FullNameSchema,
   role: z.enum(['STUDENT', 'INSTRUCTOR']).default('STUDENT'),
+  phone: PhoneSchema,
   school: OptionalStrict(SchoolNameSchema),
   className: OptionalStrict(ClassNameSchema),
   telegramId: OptionalStrict(TelegramUserIdSchema),
@@ -71,6 +72,7 @@ export const ResetPasswordRequestSchema = z.object({
 
 export const UpdateProfileRequestSchema = z.object({
   name: FullNameSchema.optional(),
+  phone: OptionalStrict(PhoneSchema),
   school: OptionalStrict(SchoolNameSchema),
   className: OptionalStrict(ClassNameSchema),
   telegramId: OptionalStrict(TelegramUserIdSchema),
@@ -91,6 +93,7 @@ export const CreateUserAdminSchema = z.object({
   name: FullNameSchema,
   role: UserRoleSchema,
   accountStatus: AccountStatusSchema.default('ACTIVE'),
+  phone: OptionalStrict(PhoneSchema),
   school: OptionalStrict(SchoolNameSchema),
   className: OptionalStrict(ClassNameSchema),
   telegramId: OptionalStrict(TelegramUserIdSchema),
@@ -103,6 +106,7 @@ export const UpdateUserAdminSchema = z.object({
   name: FullNameSchema.optional(),
   role: UserRoleSchema.optional(),
   accountStatus: AccountStatusSchema.optional(),
+  phone: OptionalStrict(PhoneSchema),
   school: OptionalStrict(SchoolNameSchema),
   className: OptionalStrict(ClassNameSchema),
   telegramId: OptionalStrict(TelegramUserIdSchema),
@@ -164,6 +168,7 @@ export interface AuthUserView {
   emailVerified: boolean;
   twoFactorEnabled: boolean;
   twoFactorMethod: TwoFactorMethod;
+  phone: string | null;
   school: string | null;
   className: string | null;
   telegramId: string | null;
@@ -203,6 +208,7 @@ export interface EnrollmentView {
     id: string;
     name: string | null;
     email: string | null;
+    phone: string | null;
     school: string | null;
     className: string | null;
     telegramId: string | null;

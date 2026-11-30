@@ -87,6 +87,7 @@ interface CreateUserFormState {
   password: string;
   role: UserRole;
   accountStatus: AccountStatus;
+  phone: string;
   school: string;
   className: string;
   telegramId: string;
@@ -101,6 +102,7 @@ const INITIAL_CREATE_FORM: CreateUserFormState = {
   password: '',
   role: 'STUDENT',
   accountStatus: 'ACTIVE',
+  phone: '',
   school: '',
   className: '',
   telegramId: '',
@@ -462,6 +464,7 @@ export function AdminUsersManager(): React.ReactElement {
     name: createForm.name ? validateFullName(createForm.name) : null,
     email: createForm.email ? validateStrictEmail(createForm.email) : null,
     password: createForm.password ? validateStrongPassword(createForm.password) : null,
+    phone: validatePhone(createForm.phone, false),
     school: showCreateSchool ? validateSchoolName(createForm.school, false) : null,
     className: showCreateStudentFields ? validateClassName(createForm.className, false) : null,
     telegramId: validateTelegramUserId(createForm.telegramId, false),
@@ -483,6 +486,7 @@ export function AdminUsersManager(): React.ReactElement {
       validateFullName(name) ||
       validateStrictEmail(email) ||
       validateStrongPassword(password) ||
+      validatePhone(createForm.phone, false) ||
       (showCreateSchool ? validateSchoolName(createForm.school, false) : null) ||
       (showCreateStudentFields ? validateClassName(createForm.className, false) : null) ||
       validateTelegramUserId(createForm.telegramId, false) ||
@@ -500,6 +504,7 @@ export function AdminUsersManager(): React.ReactElement {
       password,
       role: createForm.role,
       accountStatus: createForm.accountStatus,
+      phone: createForm.phone.trim() || undefined,
       school: showCreateSchool ? createForm.school.trim() || undefined : undefined,
       className: showCreateStudentFields ? createForm.className.trim() || undefined : undefined,
       telegramId: createForm.telegramId.trim() || undefined,
@@ -541,13 +546,19 @@ export function AdminUsersManager(): React.ReactElement {
   const renderContactSummary = (u: AdminUserView): React.ReactElement => {
     const isStudent = u.role === 'STUDENT';
     const hasAny = Boolean(
-      u.telegramId || (isStudent && (u.parentPhone || u.parentTelegramId))
+      u.phone || u.telegramId || (isStudent && (u.parentPhone || u.parentTelegramId))
     );
     if (!hasAny) {
       return <span className="text-xs text-zinc-400">No contact info</span>;
     }
     return (
       <div className="space-y-1 text-xs text-zinc-700">
+        {u.phone && (
+          <div className="flex items-center gap-1.5">
+            <Phone className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+            <span className="truncate font-medium">{u.phone}</span>
+          </div>
+        )}
         {u.telegramId && (
           <div className="flex items-center gap-1.5">
             <MessageSquare className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
@@ -851,7 +862,7 @@ export function AdminUsersManager(): React.ReactElement {
             type="search"
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
-            placeholder="Search name, email, school..."
+            placeholder="Search name, email, phone, school..."
             aria-label="Search users"
             className="glass-input !pl-10 !pr-9"
           />
@@ -1339,7 +1350,25 @@ export function AdminUsersManager(): React.ReactElement {
               </div>
             )}
 
-            <div className={`space-y-1.5 ${isCreateAdmin ? 'sm:col-span-2' : ''}`}>
+            <div className="space-y-1.5">
+              <label htmlFor="create-user-phone" className="block text-xs font-semibold text-zinc-700">
+                Phone Number
+              </label>
+              <input
+                id="create-user-phone"
+                type="tel"
+                maxLength={40}
+                value={createForm.phone}
+                onChange={(e) => setCreateForm((f) => ({ ...f, phone: e.target.value }))}
+                placeholder="+2010XXXXXXXX or 010XXXXXXXX"
+                className={`glass-input ${createFieldErrors.phone ? '!border-rose-300' : ''}`}
+              />
+              {createFieldErrors.phone && (
+                <p className="text-[11px] font-medium text-rose-700">{createFieldErrors.phone}</p>
+              )}
+            </div>
+
+            <div className={`space-y-1.5 ${createForm.role === 'INSTRUCTOR' ? 'sm:col-span-2' : ''}`}>
               <label
                 htmlFor="create-user-telegram"
                 className="block text-xs font-semibold text-zinc-700"
@@ -1387,7 +1416,7 @@ export function AdminUsersManager(): React.ReactElement {
                   )}
                 </div>
 
-                <div className="space-y-1.5 sm:col-span-2">
+                <div className="space-y-1.5">
                   <label
                     htmlFor="create-user-parent-telegram"
                     className="block text-xs font-semibold text-zinc-700"

@@ -126,6 +126,7 @@ export function toAuthUserView(user: User): AuthUserView {
     emailVerified: user.emailVerified,
     twoFactorEnabled: user.twoFactorEnabled,
     twoFactorMethod: user.twoFactorMethod,
+    phone: user.phone,
     school: user.school,
     className: user.className,
     telegramId: user.telegramId,
@@ -255,6 +256,7 @@ export async function registerUser(
         emailVerified: false,
         twoFactorEnabled: true,
         twoFactorMethod: 'EMAIL_OTP',
+        phone: normalizeOptionalField(input.phone) ?? null,
         school: normalizeOptionalField(input.school) ?? null,
         className: normalizeOptionalField(input.className) ?? null,
         telegramId: normalizeOptionalField(input.telegramId) ?? null,
@@ -941,6 +943,9 @@ export async function updateMyProfile(
 
   if (input.name !== undefined) {
     data.name = normalizeOptionalField(input.name) ?? null;
+  }
+  if (input.phone !== undefined) {
+    data.phone = normalizeOptionalField(input.phone) ?? null;
   }
   if (input.school !== undefined) {
     data.school = normalizeOptionalField(input.school) ?? null;

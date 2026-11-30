@@ -20,6 +20,7 @@ const STUDENT_ROSTER_SELECT = {
   id: true,
   name: true,
   email: true,
+  phone: true,
   school: true,
   className: true,
   telegramId: true,

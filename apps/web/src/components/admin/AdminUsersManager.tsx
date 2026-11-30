@@ -453,15 +453,22 @@ export function AdminUsersManager(): React.ReactElement {
     setCreateError(null);
   };
 
+  const isCreateStudent = createForm.role === 'STUDENT';
+  const isCreateAdmin = createForm.role === 'ADMIN';
+  const showCreateSchool = !isCreateAdmin;
+  const showCreateStudentFields = isCreateStudent;
+
   const createFieldErrors = {
     name: createForm.name ? validateFullName(createForm.name) : null,
     email: createForm.email ? validateStrictEmail(createForm.email) : null,
     password: createForm.password ? validateStrongPassword(createForm.password) : null,
-    school: validateSchoolName(createForm.school, false),
-    className: validateClassName(createForm.className, false),
+    school: showCreateSchool ? validateSchoolName(createForm.school, false) : null,
+    className: showCreateStudentFields ? validateClassName(createForm.className, false) : null,
     telegramId: validateTelegramUserId(createForm.telegramId, false),
-    parentPhone: validatePhone(createForm.parentPhone, false),
-    parentTelegramId: validateTelegramUserId(createForm.parentTelegramId, false)
+    parentPhone: showCreateStudentFields ? validatePhone(createForm.parentPhone, false) : null,
+    parentTelegramId: showCreateStudentFields
+      ? validateTelegramUserId(createForm.parentTelegramId, false)
+      : null
   };
 
   const handleCreateSubmit = async (e: React.FormEvent): Promise<void> => {
@@ -476,11 +483,11 @@ export function AdminUsersManager(): React.ReactElement {
       validateFullName(name) ||
       validateStrictEmail(email) ||
       validateStrongPassword(password) ||
-      validateSchoolName(createForm.school, false) ||
-      validateClassName(createForm.className, false) ||
+      (showCreateSchool ? validateSchoolName(createForm.school, false) : null) ||
+      (showCreateStudentFields ? validateClassName(createForm.className, false) : null) ||
       validateTelegramUserId(createForm.telegramId, false) ||
-      validatePhone(createForm.parentPhone, false) ||
-      validateTelegramUserId(createForm.parentTelegramId, false);
+      (showCreateStudentFields ? validatePhone(createForm.parentPhone, false) : null) ||
+      (showCreateStudentFields ? validateTelegramUserId(createForm.parentTelegramId, false) : null);
 
     if (validationErr) {
       setCreateError(validationErr);
@@ -493,11 +500,13 @@ export function AdminUsersManager(): React.ReactElement {
       password,
       role: createForm.role,
       accountStatus: createForm.accountStatus,
-      school: createForm.school.trim() || undefined,
-      className: createForm.className.trim() || undefined,
+      school: showCreateSchool ? createForm.school.trim() || undefined : undefined,
+      className: showCreateStudentFields ? createForm.className.trim() || undefined : undefined,
       telegramId: createForm.telegramId.trim() || undefined,
-      parentPhone: createForm.parentPhone.trim() || undefined,
-      parentTelegramId: createForm.parentTelegramId.trim() || undefined,
+      parentPhone: showCreateStudentFields ? createForm.parentPhone.trim() || undefined : undefined,
+      parentTelegramId: showCreateStudentFields
+        ? createForm.parentTelegramId.trim() || undefined
+        : undefined,
       bio: createForm.bio.trim() || undefined
     };
 
@@ -530,7 +539,10 @@ export function AdminUsersManager(): React.ReactElement {
   ];
 
   const renderContactSummary = (u: AdminUserView): React.ReactElement => {
-    const hasAny = Boolean(u.telegramId || u.parentPhone || u.parentTelegramId);
+    const isStudent = u.role === 'STUDENT';
+    const hasAny = Boolean(
+      u.telegramId || (isStudent && (u.parentPhone || u.parentTelegramId))
+    );
     if (!hasAny) {
       return <span className="text-xs text-zinc-400">No contact info</span>;
     }
@@ -539,16 +551,18 @@ export function AdminUsersManager(): React.ReactElement {
         {u.telegramId && (
           <div className="flex items-center gap-1.5">
             <MessageSquare className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-            <span className="truncate font-medium">Student: {u.telegramId}</span>
+            <span className="truncate font-medium">
+              {isStudent ? 'Student' : 'Telegram'}: {u.telegramId}
+            </span>
           </div>
         )}
-        {u.parentPhone && (
+        {isStudent && u.parentPhone && (
           <div className="flex items-center gap-1.5">
             <Phone className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
             <span className="truncate">Parent: {u.parentPhone}</span>
           </div>
         )}
-        {u.parentTelegramId && (
+        {isStudent && u.parentTelegramId && (
           <div className="flex items-center gap-1.5">
             <MessageSquare className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
             <span className="truncate">Parent TG: {u.parentTelegramId}</span>
@@ -1225,9 +1239,19 @@ export function AdminUsersManager(): React.ReactElement {
                 <select
                   id="create-user-role"
                   value={createForm.role}
-                  onChange={(e) =>
-                    setCreateForm((f) => ({ ...f, role: e.target.value as UserRole }))
-                  }
+                  onChange={(e) => {
+                    const nextRole = e.target.value as UserRole;
+                    setCreateError(null);
+                    setCreateForm((f) => ({
+                      ...f,
+                      role: nextRole,
+                      ...(nextRole === 'ADMIN'
+                        ? { school: '', className: '', parentPhone: '', parentTelegramId: '' }
+                        : nextRole === 'INSTRUCTOR'
+                          ? { className: '', parentPhone: '', parentTelegramId: '' }
+                          : {})
+                    }));
+                  }}
                   className="glass-input"
                 >
                   {ROLE_OPTIONS.map((opt) => (
@@ -1265,56 +1289,62 @@ export function AdminUsersManager(): React.ReactElement {
               </div>
             </div>
 
-            <div className="space-y-1.5">
-              <label
-                htmlFor="create-user-school"
-                className="block text-xs font-semibold text-zinc-700"
-              >
-                School
-              </label>
-              <input
-                id="create-user-school"
-                type="text"
-                maxLength={160}
-                value={createForm.school}
-                onChange={(e) => setCreateForm((f) => ({ ...f, school: e.target.value }))}
-                placeholder="School or academy name"
-                className={`glass-input ${createFieldErrors.school ? '!border-rose-300' : ''}`}
-              />
-              {createFieldErrors.school && (
-                <p className="text-[11px] font-medium text-rose-700">{createFieldErrors.school}</p>
-              )}
-            </div>
+            {showCreateSchool && (
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="create-user-school"
+                  className="block text-xs font-semibold text-zinc-700"
+                >
+                  School
+                </label>
+                <input
+                  id="create-user-school"
+                  type="text"
+                  maxLength={160}
+                  value={createForm.school}
+                  onChange={(e) => setCreateForm((f) => ({ ...f, school: e.target.value }))}
+                  placeholder="School or academy name"
+                  className={`glass-input ${createFieldErrors.school ? '!border-rose-300' : ''}`}
+                />
+                {createFieldErrors.school && (
+                  <p className="text-[11px] font-medium text-rose-700">
+                    {createFieldErrors.school}
+                  </p>
+                )}
+              </div>
+            )}
 
-            <div className="space-y-1.5">
-              <label
-                htmlFor="create-user-class"
-                className="block text-xs font-semibold text-zinc-700"
-              >
-                Class / Group
-              </label>
-              <input
-                id="create-user-class"
-                type="text"
-                maxLength={60}
-                value={createForm.className}
-                onChange={(e) => setCreateForm((f) => ({ ...f, className: e.target.value }))}
-                placeholder="e.g. Year 10B"
-                className={`glass-input ${createFieldErrors.className ? '!border-rose-300' : ''}`}
-              />
-              {createFieldErrors.className && (
-                <p className="text-[11px] font-medium text-rose-700">
-                  {createFieldErrors.className}
-                </p>
-              )}
-            </div>
+            {showCreateStudentFields && (
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="create-user-class"
+                  className="block text-xs font-semibold text-zinc-700"
+                >
+                  Class / Group
+                </label>
+                <input
+                  id="create-user-class"
+                  type="text"
+                  maxLength={60}
+                  value={createForm.className}
+                  onChange={(e) => setCreateForm((f) => ({ ...f, className: e.target.value }))}
+                  placeholder="e.g. Year 10B"
+                  className={`glass-input ${createFieldErrors.className ? '!border-rose-300' : ''}`}
+                />
+                {createFieldErrors.className && (
+                  <p className="text-[11px] font-medium text-rose-700">
+                    {createFieldErrors.className}
+                  </p>
+                )}
+              </div>
+            )}
 
-            <div className="space-y-1.5">
+            <div className={`space-y-1.5 ${isCreateAdmin ? 'sm:col-span-2' : ''}`}>
               <label
                 htmlFor="create-user-telegram"
                 className="block text-xs font-semibold text-zinc-700"
               >
-                Telegram User ID
+                {isCreateStudent ? 'Student Telegram ID' : 'Telegram User ID'}
               </label>
               <input
                 id="create-user-telegram"
@@ -1332,53 +1362,57 @@ export function AdminUsersManager(): React.ReactElement {
               )}
             </div>
 
-            <div className="space-y-1.5">
-              <label
-                htmlFor="create-user-parent-phone"
-                className="block text-xs font-semibold text-zinc-700"
-              >
-                Parent Phone
-              </label>
-              <input
-                id="create-user-parent-phone"
-                type="tel"
-                maxLength={40}
-                value={createForm.parentPhone}
-                onChange={(e) => setCreateForm((f) => ({ ...f, parentPhone: e.target.value }))}
-                placeholder="+2010XXXXXXXX"
-                className={`glass-input ${createFieldErrors.parentPhone ? '!border-rose-300' : ''}`}
-              />
-              {createFieldErrors.parentPhone && (
-                <p className="text-[11px] font-medium text-rose-700">
-                  {createFieldErrors.parentPhone}
-                </p>
-              )}
-            </div>
+            {showCreateStudentFields && (
+              <>
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="create-user-parent-phone"
+                    className="block text-xs font-semibold text-zinc-700"
+                  >
+                    Parent Phone
+                  </label>
+                  <input
+                    id="create-user-parent-phone"
+                    type="tel"
+                    maxLength={40}
+                    value={createForm.parentPhone}
+                    onChange={(e) => setCreateForm((f) => ({ ...f, parentPhone: e.target.value }))}
+                    placeholder="+2010XXXXXXXX"
+                    className={`glass-input ${createFieldErrors.parentPhone ? '!border-rose-300' : ''}`}
+                  />
+                  {createFieldErrors.parentPhone && (
+                    <p className="text-[11px] font-medium text-rose-700">
+                      {createFieldErrors.parentPhone}
+                    </p>
+                  )}
+                </div>
 
-            <div className="space-y-1.5 sm:col-span-2">
-              <label
-                htmlFor="create-user-parent-telegram"
-                className="block text-xs font-semibold text-zinc-700"
-              >
-                Parent Telegram User ID
-              </label>
-              <input
-                id="create-user-parent-telegram"
-                type="text"
-                maxLength={20}
-                value={createForm.parentTelegramId}
-                onChange={(e) =>
-                  setCreateForm((f) => ({ ...f, parentTelegramId: e.target.value }))
-                }
-                placeholder="Numeric ID (e.g. 987654321)"
-                className={`glass-input ${createFieldErrors.parentTelegramId ? '!border-rose-300' : ''}`}
-              />
-              {createFieldErrors.parentTelegramId && (
-                <p className="text-[11px] font-medium text-rose-700">
-                  {createFieldErrors.parentTelegramId}
-                </p>
-              )}
-            </div>
+                <div className="space-y-1.5 sm:col-span-2">
+                  <label
+                    htmlFor="create-user-parent-telegram"
+                    className="block text-xs font-semibold text-zinc-700"
+                  >
+                    Parent Telegram User ID
+                  </label>
+                  <input
+                    id="create-user-parent-telegram"
+                    type="text"
+                    maxLength={20}
+                    value={createForm.parentTelegramId}
+                    onChange={(e) =>
+                      setCreateForm((f) => ({ ...f, parentTelegramId: e.target.value }))
+                    }
+                    placeholder="Numeric ID (e.g. 987654321)"
+                    className={`glass-input ${createFieldErrors.parentTelegramId ? '!border-rose-300' : ''}`}
+                  />
+                  {createFieldErrors.parentTelegramId && (
+                    <p className="text-[11px] font-medium text-rose-700">
+                      {createFieldErrors.parentTelegramId}
+                    </p>
+                  )}
+                </div>
+              </>
+            )}
 
             <div className="space-y-1.5 sm:col-span-2">
               <label htmlFor="create-user-bio" className="block text-xs font-semibold text-zinc-700">
@@ -1390,7 +1424,13 @@ export function AdminUsersManager(): React.ReactElement {
                 maxLength={1000}
                 value={createForm.bio}
                 onChange={(e) => setCreateForm((f) => ({ ...f, bio: e.target.value }))}
-                placeholder="Optional instructor bio or student notes..."
+                placeholder={
+                  isCreateAdmin
+                    ? 'Optional administrator notes...'
+                    : isCreateStudent
+                      ? 'Optional student notes...'
+                      : 'Optional instructor bio...'
+                }
                 className="glass-input resize-y"
               />
             </div>

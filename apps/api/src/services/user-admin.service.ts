@@ -141,6 +141,8 @@ export async function createUserAdmin(rawInput: unknown): Promise<AdminUserView>
   }
 
   const passwordHash = await hashPassword(input.password);
+  const isStudent = input.role === 'STUDENT';
+  const isAdmin = input.role === 'ADMIN';
 
   const created = await prisma.user.create({
     data: {
@@ -150,11 +152,11 @@ export async function createUserAdmin(rawInput: unknown): Promise<AdminUserView>
       role: input.role,
       accountStatus: input.accountStatus,
       emailVerified: true,
-      school: input.school ?? null,
-      className: input.className ?? null,
+      school: isAdmin ? null : (input.school ?? null),
+      className: isStudent ? (input.className ?? null) : null,
       telegramId: input.telegramId ?? null,
-      parentPhone: input.parentPhone ?? null,
-      parentTelegramId: input.parentTelegramId ?? null,
+      parentPhone: isStudent ? (input.parentPhone ?? null) : null,
+      parentTelegramId: isStudent ? (input.parentTelegramId ?? null) : null,
       bio: input.bio ?? null
     },
     select: ADMIN_USER_SELECT
@@ -196,6 +198,12 @@ export async function updateUserAdmin(
     }
   }
 
+  const effectiveRole = input.role ?? existing.role;
+  const isStudent = effectiveRole === 'STUDENT';
+  const isAdmin = effectiveRole === 'ADMIN';
+  const roleChangedAwayFromStudent = existing.role === 'STUDENT' && !isStudent;
+  const roleChangedToAdmin = existing.role !== 'ADMIN' && isAdmin;
+
   const updated = await prisma.$transaction(async (tx) => {
     const row = await tx.user.update({
       where: { id: existing.id },
@@ -203,13 +211,32 @@ export async function updateUserAdmin(
         ...(input.name !== undefined ? { name: input.name } : {}),
         ...(input.role !== undefined ? { role: input.role } : {}),
         ...(input.accountStatus !== undefined ? { accountStatus: input.accountStatus } : {}),
-        ...(input.school !== undefined ? { school: input.school } : {}),
-        ...(input.className !== undefined ? { className: input.className } : {}),
+        ...(isAdmin
+          ? roleChangedToAdmin || input.school !== undefined
+            ? { school: null }
+            : {}
+          : input.school !== undefined
+            ? { school: input.school }
+            : {}),
+        ...(isStudent
+          ? {
+              ...(input.className !== undefined ? { className: input.className } : {}),
+              ...(input.parentPhone !== undefined ? { parentPhone: input.parentPhone } : {}),
+              ...(input.parentTelegramId !== undefined
+                ? { parentTelegramId: input.parentTelegramId }
+                : {})
+            }
+          : roleChangedAwayFromStudent ||
+              input.className !== undefined ||
+              input.parentPhone !== undefined ||
+              input.parentTelegramId !== undefined
+            ? {
+                className: null,
+                parentPhone: null,
+                parentTelegramId: null
+              }
+            : {}),
         ...(input.telegramId !== undefined ? { telegramId: input.telegramId } : {}),
-        ...(input.parentPhone !== undefined ? { parentPhone: input.parentPhone } : {}),
-        ...(input.parentTelegramId !== undefined
-          ? { parentTelegramId: input.parentTelegramId }
-          : {}),
         ...(input.bio !== undefined ? { bio: input.bio } : {}),
         ...(input.sponsorStudentCredits !== undefined
           ? { sponsorStudentCredits: input.sponsorStudentCredits }

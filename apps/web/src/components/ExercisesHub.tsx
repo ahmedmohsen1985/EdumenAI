@@ -21,7 +21,7 @@ import {
 } from '../lib/api';
 import { getCached, isCacheFresh } from '../lib/client-cache';
 import { useAuth } from './auth/AuthProvider';
-import { SlidingTabButton, StaggerCard, StaggerGrid } from './ui/MotionPrimitives';
+import { PageEntrance, SlidingTabButton, StaggerCard, StaggerGrid } from './ui/MotionPrimitives';
 
 interface SkillTabConfig {
   id: ExerciseSkill;
@@ -151,9 +151,27 @@ export function ExercisesHub(): React.ReactElement {
   );
 
   const activeTabMeta = SKILL_TABS.find((t) => t.id === activeSkill) ?? SKILL_TABS[0]!;
+  const portalLabel =
+    user?.role === 'INSTRUCTOR'
+      ? 'Instructor Portal'
+      : user?.role === 'ADMIN'
+        ? 'Admin Portal'
+        : 'Student Portal';
 
   return (
     <div className="space-y-6">
+      <PageEntrance>
+        <div className="mb-2">
+          <div className="glass-pill">{portalLabel}</div>
+          <h1 className="mt-3 text-3xl font-extrabold tracking-tight text-zinc-950 sm:text-4xl">
+            All Exercises
+          </h1>
+          <p className="mt-2 max-w-2xl text-sm leading-relaxed text-zinc-600 sm:text-base">
+            Browse published exercises across Writing, Reading, Listening, and Speaking.
+          </p>
+        </div>
+      </PageEntrance>
+
       {/* Skill Tabs */}
       <div
         role="tablist"
@@ -235,16 +253,38 @@ export function ExercisesHub(): React.ReactElement {
           <h3 className="mt-4 text-base font-semibold text-zinc-900">
             No published {activeTabMeta.label.toLowerCase()} exercises yet
           </h3>
-          <p className="mx-auto mt-1 max-w-md text-sm text-zinc-600">
-            Create and publish a {activeTabMeta.label.toLowerCase()} template in Admin Studio to
-            make it available for students here.
-          </p>
-          <div className="mt-5">
-            <Link href="/admin" className="glass-btn-secondary">
-              <Settings className="h-4 w-4" />
-              Open Admin Studio
-            </Link>
-          </div>
+          {user?.role === 'ADMIN' ? (
+            <>
+              <p className="mx-auto mt-1 max-w-md text-sm text-zinc-600">
+                Create and publish a {activeTabMeta.label.toLowerCase()} template in Admin Studio to
+                make it available for students here.
+              </p>
+              <div className="mt-5">
+                <Link href="/admin/exercises" className="glass-btn-secondary">
+                  <Settings className="h-4 w-4" />
+                  Open Admin Studio
+                </Link>
+              </div>
+            </>
+          ) : user?.role === 'INSTRUCTOR' ? (
+            <>
+              <p className="mx-auto mt-1 max-w-md text-sm text-zinc-600">
+                Create and publish a {activeTabMeta.label.toLowerCase()} template in Instructor
+                Studio to make it available for your students here.
+              </p>
+              <div className="mt-5">
+                <Link href="/instructor/exercises" className="glass-btn-secondary">
+                  <Settings className="h-4 w-4" />
+                  Open Instructor Studio
+                </Link>
+              </div>
+            </>
+          ) : (
+            <p className="mx-auto mt-1 max-w-md text-sm text-zinc-600">
+              There are no published {activeTabMeta.label.toLowerCase()} exercises available right
+              now. Check back soon or explore another skill tab above.
+            </p>
+          )}
         </div>
       ) : (
         /* Exercise Cards */

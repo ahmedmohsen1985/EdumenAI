@@ -7,6 +7,7 @@ export const AiProviderIdSchema = z.enum(['google', 'openai', 'anthropic', 'open
 export const UpsertAiProviderConfigSchema = z.object({
   provider: AiProviderIdSchema,
   apiKey: z.string().optional(),
+  clearApiKey: z.boolean().optional(),
   baseUrl: z.string().nullable().optional(),
   model: z.string().nullable().optional(),
   isDefault: z.boolean().optional(),

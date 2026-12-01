@@ -87,14 +87,30 @@ export async function saveAiProviderConfig(
   return res.data;
 }
 
-export async function testAiProvider(
+export async function clearAiProviderApiKey(
   provider: AiProviderId
+): Promise<AiProviderConfigView> {
+  const res = await adminFetch<{ success: true; data: AiProviderConfigView }>(
+    `/api/admin/settings/ai/providers/${encodeURIComponent(provider)}/key`,
+    {
+      method: 'DELETE'
+    }
+  );
+  invalidateCache('admin:ai');
+  invalidateCache('admin:stats');
+  return res.data;
+}
+
+export async function testAiProvider(
+  provider: AiProviderId,
+  apiKey?: string
 ): Promise<AiProviderTestResult> {
+  const trimmedKey = apiKey?.trim();
   const res = await adminFetch<{ success: true; data: AiProviderTestResult }>(
     `/api/admin/settings/ai/providers/${encodeURIComponent(provider)}/test`,
     {
       method: 'POST',
-      body: JSON.stringify({})
+      body: JSON.stringify(trimmedKey ? { apiKey: trimmedKey } : {})
     }
   );
   return res.data;

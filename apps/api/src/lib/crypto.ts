@@ -64,5 +64,6 @@ export function maskSecret(raw: string | null | undefined): string | null {
   const trimmed = (raw ?? '').trim();
   if (!trimmed) return null;
   if (trimmed.length <= 8) return '••••';
+  if (trimmed.length >= 18) return `${trimmed.slice(0, 6)}...${trimmed.slice(-6)}`;
   return `${trimmed.slice(0, 4)}...${trimmed.slice(-4)}`;
 }

@@ -21,6 +21,7 @@ import {
   saveExerciseDraftAdmin
 } from '../services/exercise.service.js';
 import {
+  clearAiProviderApiKey,
   deleteAiTaskRoute,
   listAiProviderConfigs,
   listAiTaskRoutes,
@@ -196,10 +197,25 @@ router.put('/settings/ai/providers/:provider', async (req: Request, res: Respons
   }
 });
 
+router.delete('/settings/ai/providers/:provider/key', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const provider = AiProviderIdSchema.parse(req.params.provider);
+    const data = await clearAiProviderApiKey(provider);
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.post('/settings/ai/providers/:provider/test', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const provider = AiProviderIdSchema.parse(req.params.provider);
-    const data = await testAiProviderConnection(provider);
+    const rawBodyKey = (req.body as Record<string, unknown> | undefined)?.apiKey;
+    const overrideKey =
+      typeof rawBodyKey === 'string' && rawBodyKey.trim().length > 0
+        ? rawBodyKey.trim()
+        : undefined;
+    const data = await testAiProviderConnection(provider, overrideKey);
     res.json({ success: true, data });
   } catch (err) {
     next(err);

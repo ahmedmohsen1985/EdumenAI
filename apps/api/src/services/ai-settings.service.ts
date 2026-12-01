@@ -339,7 +339,8 @@ export async function resolveProviderCredentials(provider: AiProviderId): Promis
 
   try {
     const dbConfig = await prisma.aIProviderConfig.findFirst({
-      where: { userId: null, provider }
+      where: { userId: null, provider },
+      orderBy: { updatedAt: 'desc' }
     });
 
     if (dbConfig) {
@@ -552,7 +553,8 @@ function mapProviderView(
 export async function listAiProviderConfigs(): Promise<AiProviderConfigView[]> {
   return appCache.getOrSet('ai:providers', async () => {
     const rows = await prisma.aIProviderConfig.findMany({
-      where: { userId: null }
+      where: { userId: null },
+      orderBy: { updatedAt: 'asc' }
     });
     const byProvider = new Map(rows.map((r) => [r.provider, r]));
     return SUPPORTED_PROVIDERS.map((p) => mapProviderView(p, byProvider.get(p) ?? null));
@@ -572,15 +574,25 @@ export async function upsertAiProviderConfig(
       });
     }
 
-    const existing = await tx.aIProviderConfig.findFirst({
-      where: { userId: null, provider: parsed.provider }
+    const matchingRows = await tx.aIProviderConfig.findMany({
+      where: { userId: null, provider: parsed.provider },
+      orderBy: { updatedAt: 'desc' }
     });
+    const [existing, ...duplicates] = matchingRows;
+
+    if (duplicates.length > 0) {
+      await tx.aIProviderConfig.deleteMany({
+        where: { id: { in: duplicates.map((d) => d.id) } }
+      });
+    }
 
     const trimmedNewKey = parsed.apiKey !== undefined ? parsed.apiKey.trim() : undefined;
     const encryptedKey =
-      trimmedNewKey && trimmedNewKey.length > 0
-        ? encryptSecret(trimmedNewKey)
-        : (existing?.apiKey ?? '');
+      parsed.clearApiKey === true
+        ? ''
+        : trimmedNewKey && trimmedNewKey.length > 0
+          ? encryptSecret(trimmedNewKey)
+          : (existing?.apiKey ?? '');
 
     if (existing) {
       return tx.aIProviderConfig.update({
@@ -613,7 +625,41 @@ export async function upsertAiProviderConfig(
   }, TX_OPTIONS);
 
   appCache.delPrefix('ai:');
+  appCache.delPrefix('openrouter:');
   return mapProviderView(parsed.provider, saved);
+}
+
+export async function clearAiProviderApiKey(
+  providerInput: AiProviderId
+): Promise<AiProviderConfigView> {
+  const provider = AiProviderIdSchema.parse(providerInput);
+
+  const updated = await prisma.$transaction(async (tx) => {
+    const matchingRows = await tx.aIProviderConfig.findMany({
+      where: { userId: null, provider },
+      orderBy: { updatedAt: 'desc' }
+    });
+    const [primary, ...duplicates] = matchingRows;
+
+    if (duplicates.length > 0) {
+      await tx.aIProviderConfig.deleteMany({
+        where: { id: { in: duplicates.map((d) => d.id) } }
+      });
+    }
+
+    if (!primary) {
+      return null;
+    }
+
+    return tx.aIProviderConfig.update({
+      where: { id: primary.id },
+      data: { apiKey: '' }
+    });
+  }, TX_OPTIONS);
+
+  appCache.delPrefix('ai:');
+  appCache.delPrefix('openrouter:');
+  return mapProviderView(provider, updated);
 }
 
 export async function listAiTaskRoutes(): Promise<AiTaskRouteView[]> {
@@ -778,7 +824,10 @@ export async function deleteAiTaskRoute(taskType: AiTaskType): Promise<{
   };
 }
 
-export async function testAiProviderConnection(providerInput: AiProviderId): Promise<{
+export async function testAiProviderConnection(
+  providerInput: AiProviderId,
+  overrideApiKey?: string
+): Promise<{
   ok: boolean;
   provider: AiProviderId;
   model: string;
@@ -787,13 +836,20 @@ export async function testAiProviderConnection(providerInput: AiProviderId): Pro
 }> {
   const provider = AiProviderIdSchema.parse(providerInput);
   const creds = await resolveProviderCredentials(provider);
+  const trimmedOverride = typeof overrideApiKey === 'string' ? overrideApiKey.trim() : '';
+  const effectiveApiKey = trimmedOverride || creds.apiKey;
+  const testingUnsavedKey = Boolean(trimmedOverride);
 
   const dbRow = await prisma.aIProviderConfig
-    .findFirst({ where: { userId: null, provider }, select: { model: true } })
+    .findFirst({
+      where: { userId: null, provider },
+      orderBy: { updatedAt: 'desc' },
+      select: { model: true }
+    })
     .catch(() => null);
   const model = dbRow?.model?.trim() || getEnvDefaultModelForProvider(provider);
 
-  if (!creds.apiKey) {
+  if (!effectiveApiKey) {
     return {
       ok: false,
       provider,
@@ -813,22 +869,22 @@ export async function testAiProviderConnection(providerInput: AiProviderId): Pro
     switch (provider) {
       case 'google': {
         url = 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1';
-        headers['x-goog-api-key'] = creds.apiKey;
+        headers['x-goog-api-key'] = effectiveApiKey;
         break;
       }
       case 'openai': {
         url = `${creds.baseUrl}/models`;
-        headers.Authorization = `Bearer ${creds.apiKey}`;
+        headers.Authorization = `Bearer ${effectiveApiKey}`;
         break;
       }
       case 'openrouter': {
-        url = `${creds.baseUrl}/models`;
-        headers.Authorization = `Bearer ${creds.apiKey}`;
+        url = `${creds.baseUrl}/auth/key`;
+        headers.Authorization = `Bearer ${effectiveApiKey}`;
         break;
       }
       case 'anthropic': {
         url = `${creds.baseUrl}/models`;
-        headers['x-api-key'] = creds.apiKey;
+        headers['x-api-key'] = effectiveApiKey;
         headers['anthropic-version'] = '2023-06-01';
         break;
       }
@@ -848,12 +904,29 @@ export async function testAiProviderConnection(providerInput: AiProviderId): Pro
       };
     }
 
+    let openRouterLabelSuffix = '';
+    if (provider === 'openrouter') {
+      try {
+        const body = (await res.json()) as { data?: { label?: unknown } };
+        const label =
+          typeof body?.data?.label === 'string' && body.data.label.trim()
+            ? body.data.label.trim()
+            : null;
+        if (label) {
+          openRouterLabelSuffix = ` (key: ${label})`;
+        }
+      } catch {
+        // Non-fatal if JSON body is omitted
+      }
+    }
+
+    const unsavedNote = testingUnsavedKey ? ' [unsaved draft key — click Save to persist]' : '';
     return {
       ok: true,
       provider,
       model,
       latencyMs,
-      message: `Connected to ${provider} successfully (${latencyMs}ms).`
+      message: `Connected to ${provider} successfully${openRouterLabelSuffix} (${latencyMs}ms).${unsavedNote}`
     };
   } catch (err) {
     const latencyMs = Date.now() - start;

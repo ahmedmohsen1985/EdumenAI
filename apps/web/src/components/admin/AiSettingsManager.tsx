@@ -27,10 +27,12 @@ import {
   ShieldAlert,
   ShieldCheck,
   Sparkles,
+  Trash2,
   Zap
 } from 'lucide-react';
 import {
   ADMIN_SETTINGS_CACHE_KEYS,
+  clearAiProviderApiKey,
   fetchAiSettings,
   resetAiTaskRoute,
   saveAiProviderConfig,
@@ -302,6 +304,8 @@ export function AiSettingsManager(): React.ReactElement {
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [savingProvider, setSavingProvider] = useState<AiProviderId | null>(null);
+  const [removingProviderKey, setRemovingProviderKey] = useState<AiProviderId | null>(null);
+  const [confirmRemoveProvider, setConfirmRemoveProvider] = useState<AiProviderId | null>(null);
   const [testingProvider, setTestingProvider] = useState<AiProviderId | null>(null);
   const [providerStatus, setProviderStatus] = useState<
     Partial<Record<AiProviderId, { ok: boolean; message: string }>>
@@ -396,6 +400,7 @@ export function AiSettingsManager(): React.ReactElement {
   const handleSaveProvider = async (providerId: AiProviderId): Promise<void> => {
     const form = providerForms[providerId];
     setSavingProvider(providerId);
+    setConfirmRemoveProvider(null);
     setProviderStatus((prev) => ({ ...prev, [providerId]: undefined }));
 
     try {
@@ -409,6 +414,7 @@ export function AiSettingsManager(): React.ReactElement {
       });
 
       setProviders((prev) => prev.map((p) => (p.provider === providerId ? updated : p)));
+      setProviderTests((prev) => ({ ...prev, [providerId]: undefined }));
       setProviderForms((prev) => ({
         ...prev,
         [providerId]: {
@@ -422,7 +428,12 @@ export function AiSettingsManager(): React.ReactElement {
       }));
       setProviderStatus((prev) => ({
         ...prev,
-        [providerId]: { ok: true, message: 'Provider settings saved.' }
+        [providerId]: {
+          ok: true,
+          message: trimmedKey
+            ? `API key replaced and saved (${updated.apiKeyMasked ?? 'stored'}).`
+            : 'Provider settings saved.'
+        }
       }));
     } catch (err: unknown) {
       setProviderStatus((prev) => ({
@@ -437,11 +448,50 @@ export function AiSettingsManager(): React.ReactElement {
     }
   };
 
+  const handleRemoveProviderKey = async (providerId: AiProviderId): Promise<void> => {
+    setRemovingProviderKey(providerId);
+    setProviderStatus((prev) => ({ ...prev, [providerId]: undefined }));
+    try {
+      const updated = await clearAiProviderApiKey(providerId);
+      setProviders((prev) => prev.map((p) => (p.provider === providerId ? updated : p)));
+      setProviderTests((prev) => ({ ...prev, [providerId]: undefined }));
+      setProviderForms((prev) => ({
+        ...prev,
+        [providerId]: {
+          ...prev[providerId],
+          apiKey: ''
+        }
+      }));
+      setConfirmRemoveProvider(null);
+      setProviderStatus((prev) => ({
+        ...prev,
+        [providerId]: {
+          ok: true,
+          message:
+            updated.source === 'env'
+              ? 'Database API key removed. Provider is now falling back to the server .env key.'
+              : 'Stored API key removed.'
+        }
+      }));
+    } catch (err: unknown) {
+      setProviderStatus((prev) => ({
+        ...prev,
+        [providerId]: {
+          ok: false,
+          message: err instanceof Error ? err.message : 'Failed to remove stored API key.'
+        }
+      }));
+    } finally {
+      setRemovingProviderKey(null);
+    }
+  };
+
   const handleTestProvider = async (providerId: AiProviderId): Promise<void> => {
     setTestingProvider(providerId);
     setProviderTests((prev) => ({ ...prev, [providerId]: undefined }));
     try {
-      const result = await testAiProvider(providerId);
+      const draftKey = providerForms[providerId]?.apiKey;
+      const result = await testAiProvider(providerId, draftKey);
       setProviderTests((prev) => ({ ...prev, [providerId]: result }));
     } catch (err: unknown) {
       setProviderTests((prev) => ({
@@ -670,7 +720,11 @@ export function AiSettingsManager(): React.ReactElement {
                 const status = providerStatus[provider.provider];
                 const testResult = providerTests[provider.provider];
                 const isSaving = savingProvider === provider.provider;
+                const isRemoving = removingProviderKey === provider.provider;
+                const isConfirmingRemove = confirmRemoveProvider === provider.provider;
                 const isTesting = testingProvider === provider.provider;
+                const hasDraftKey = form.apiKey.trim().length > 0;
+                const canRemoveDbKey = provider.source === 'database' && provider.hasApiKey;
 
                 return (
                   <div
@@ -706,20 +760,59 @@ export function AiSettingsManager(): React.ReactElement {
                         </div>
                       </div>
 
-                      {/* Masked Key Pill */}
-                      <div className="flex items-center justify-between rounded-xl border border-zinc-200/70 bg-white/60 px-3 py-2 text-xs">
-                        <span className="font-medium text-zinc-600">Stored Key:</span>
-                        <span className="font-mono font-semibold text-zinc-900">
-                          {provider.hasApiKey && provider.apiKeyMasked
-                            ? provider.apiKeyMasked
-                            : 'Not set'}
-                        </span>
+                      {/* Masked Key Pill + Remove DB Key */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-200/70 bg-white/60 px-3 py-2 text-xs">
+                        <div className="flex items-center gap-2">
+                          <span className="font-medium text-zinc-600">Stored Key:</span>
+                          <span className="font-mono font-semibold text-zinc-900">
+                            {provider.hasApiKey && provider.apiKeyMasked
+                              ? provider.apiKeyMasked
+                              : 'Not set'}
+                          </span>
+                        </div>
+
+                        {canRemoveDbKey &&
+                          (isConfirmingRemove ? (
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={isRemoving}
+                                onClick={() => void handleRemoveProviderKey(provider.provider)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-rose-300 bg-rose-600 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-rose-700 disabled:opacity-60"
+                              >
+                                {isRemoving ? (
+                                  <Loader2 className="h-3 w-3 animate-spin" />
+                                ) : (
+                                  <Trash2 className="h-3 w-3" />
+                                )}
+                                Confirm Remove
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isRemoving}
+                                onClick={() => setConfirmRemoveProvider(null)}
+                                className="rounded-lg border border-zinc-200 bg-white px-2 py-0.5 text-[11px] font-medium text-zinc-700 hover:bg-zinc-50"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={isSaving || isRemoving}
+                              onClick={() => setConfirmRemoveProvider(provider.provider)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-rose-200/90 bg-rose-50/80 px-2 py-0.5 text-[11px] font-semibold text-rose-700 transition-colors hover:bg-rose-100 disabled:opacity-50"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                              Remove Key
+                            </button>
+                          ))}
                       </div>
 
                       {/* API Key Input */}
                       <div>
                         <label className="block text-xs font-semibold text-zinc-700">
-                          API Key
+                          {provider.hasApiKey ? 'Replace API Key' : 'API Key'}
                         </label>
                         <div className="relative mt-1">
                           <input
@@ -735,7 +828,11 @@ export function AiSettingsManager(): React.ReactElement {
                                 }
                               }))
                             }
-                            placeholder="Enter new API key to save/rotate (leave blank to keep current)"
+                            placeholder={
+                              provider.hasApiKey
+                                ? 'Paste new API key to replace the stored key'
+                                : 'Paste provider API key'
+                            }
                             className="glass-input !py-2 !pr-10"
                           />
                           <button
@@ -759,6 +856,15 @@ export function AiSettingsManager(): React.ReactElement {
                             )}
                           </button>
                         </div>
+                        {hasDraftKey && (
+                          <p className="mt-1.5 text-[11px] font-medium text-amber-800">
+                            New key ready — click{' '}
+                            <strong>
+                              {provider.hasApiKey ? 'Save & Replace Key' : 'Save Provider'}
+                            </strong>{' '}
+                            below to apply it.
+                          </p>
+                        )}
                       </div>
 
                       {/* Base URL & Default Model */}
@@ -887,7 +993,7 @@ export function AiSettingsManager(): React.ReactElement {
                       <button
                         type="button"
                         onClick={() => void handleSaveProvider(provider.provider)}
-                        disabled={isSaving}
+                        disabled={isSaving || isRemoving}
                         className="glass-btn-primary !py-2"
                       >
                         {isSaving ? (
@@ -895,13 +1001,15 @@ export function AiSettingsManager(): React.ReactElement {
                         ) : (
                           <Save className="h-4 w-4" />
                         )}
-                        Save Provider
+                        {hasDraftKey && provider.hasApiKey
+                          ? 'Save & Replace Key'
+                          : 'Save Provider'}
                       </button>
 
                       <button
                         type="button"
                         onClick={() => void handleTestProvider(provider.provider)}
-                        disabled={isTesting}
+                        disabled={isTesting || isRemoving}
                         className="glass-btn-secondary !py-2"
                       >
                         {isTesting ? (
@@ -909,7 +1017,7 @@ export function AiSettingsManager(): React.ReactElement {
                         ) : (
                           <Zap className="h-4 w-4 text-zinc-700" />
                         )}
-                        Test Connection
+                        {hasDraftKey ? 'Test New Key' : 'Test Connection'}
                       </button>
                     </div>
                   </div>

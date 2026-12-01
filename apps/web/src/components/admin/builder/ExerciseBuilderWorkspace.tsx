@@ -136,6 +136,60 @@ function reindexBlocks(blocks: readonly TemplateBlock[]): TemplateBlock[] {
   return blocks.map((b, idx) => ({ ...b, order: idx }));
 }
 
+function syncEvaluationBlockBindings(blocks: readonly TemplateBlock[]): TemplateBlock[] {
+  const validFieldKeys = new Set(
+    blocks
+      .map((b) => b.fieldKey?.trim())
+      .filter((k): k is string => Boolean(k))
+  );
+  const inferred = inferInputFieldMapFromCanvas(blocks);
+  const firstEvalBlock = blocks.find((b) => b.type === 'examiner_evaluation');
+  const evalBlockIds = new Set(
+    blocks.filter((b) => b.type === 'examiner_evaluation').map((b) => b.id)
+  );
+
+  return blocks.map((b) => {
+    if (b.type === 'examiner_evaluation') {
+      const existingMap = b.bindings?.inputFieldMap ?? {};
+      const nextMap: Record<string, string> = {};
+
+      for (const [roleKey, mappedField] of Object.entries(existingMap)) {
+        if (typeof mappedField === 'string' && validFieldKeys.has(mappedField)) {
+          nextMap[roleKey] = mappedField;
+        }
+      }
+      for (const [roleKey, inferredField] of Object.entries(inferred)) {
+        if (!nextMap[roleKey] && inferredField) {
+          nextMap[roleKey] = inferredField;
+        }
+      }
+
+      return {
+        ...b,
+        bindings: {
+          ...(b.bindings ?? {}),
+          inputFieldMap: nextMap
+        }
+      };
+    }
+
+    if (b.type === 'action_button' && firstEvalBlock) {
+      const targetId = b.bindings?.targetActionBlockId;
+      if (!targetId || !evalBlockIds.has(targetId)) {
+        return {
+          ...b,
+          bindings: {
+            ...(b.bindings ?? {}),
+            targetActionBlockId: firstEvalBlock.id
+          }
+        };
+      }
+    }
+
+    return b;
+  });
+}
+
 export function ExerciseBuilderWorkspace({
   code,
   mode = 'admin'
@@ -335,7 +389,7 @@ export function ExerciseBuilderWorkspace({
         integrityEnabled,
         templateSchema: {
           ...templateSchema,
-          blocks: reindexBlocks(templateSchema.blocks)
+          blocks: syncEvaluationBlockBindings(reindexBlocks(templateSchema.blocks))
         },
         promptEntries
       };
@@ -414,7 +468,7 @@ export function ExerciseBuilderWorkspace({
 
     setTemplateSchema((prev) => ({
       ...prev,
-      blocks: reindexBlocks(nextBlocks)
+      blocks: syncEvaluationBlockBindings(reindexBlocks(nextBlocks))
     }));
     setSelectedBlockId(newBlock.id);
     setIsDirty(true);
@@ -427,7 +481,10 @@ export function ExerciseBuilderWorkspace({
     const targetIdx = direction === 'up' ? idx - 1 : idx + 1;
     if (targetIdx < 0 || targetIdx >= sorted.length) return;
     const reordered = arrayMove(sorted, idx, targetIdx);
-    setTemplateSchema((prev) => ({ ...prev, blocks: reindexBlocks(reordered) }));
+    setTemplateSchema((prev) => ({
+      ...prev,
+      blocks: syncEvaluationBlockBindings(reindexBlocks(reordered))
+    }));
     setIsDirty(true);
   };
 
@@ -446,14 +503,20 @@ export function ExerciseBuilderWorkspace({
       ...(orig.bindings ? { bindings: { ...orig.bindings } } : {})
     };
     sorted.splice(idx + 1, 0, copy);
-    setTemplateSchema((prev) => ({ ...prev, blocks: reindexBlocks(sorted) }));
+    setTemplateSchema((prev) => ({
+      ...prev,
+      blocks: syncEvaluationBlockBindings(reindexBlocks(sorted))
+    }));
     setSelectedBlockId(copy.id);
     setIsDirty(true);
   };
 
   const handleDeleteBlock = (id: string): void => {
     const remaining = templateSchema.blocks.filter((b) => b.id !== id);
-    setTemplateSchema((prev) => ({ ...prev, blocks: reindexBlocks(remaining) }));
+    setTemplateSchema((prev) => ({
+      ...prev,
+      blocks: syncEvaluationBlockBindings(reindexBlocks(remaining))
+    }));
     if (selectedBlockId === id) {
       setSelectedBlockId(remaining[0]?.id ?? null);
     }
@@ -463,7 +526,9 @@ export function ExerciseBuilderWorkspace({
   const handleUpdateBlock = (updated: TemplateBlock): void => {
     setTemplateSchema((prev) => ({
       ...prev,
-      blocks: prev.blocks.map((b) => (b.id === updated.id ? updated : b))
+      blocks: syncEvaluationBlockBindings(
+        prev.blocks.map((b) => (b.id === updated.id ? updated : b))
+      )
     }));
     setIsDirty(true);
   };

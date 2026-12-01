@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import { getStoredAdminKey } from '../../../lib/admin-auth';
 import { ApiError, runExerciseEvaluate, runExerciseOcr } from '../../../lib/api';
+import { resolveSubmissionFields } from '../../../lib/exercise-submission-resolver';
 
 interface LivePreviewPaneProps {
   code: string;
@@ -242,32 +243,34 @@ export function LivePreviewPane({
         'telegram'
       ]);
 
-      const taskPrompt = getStringField(values, [
-        fieldMap.taskPrompt ?? '',
-        'task_question',
-        'task_prompt',
-        'prompt'
-      ]);
-
-      const studentTextKey =
-        fieldMap.studentText ||
-        (['student_article', 'student_response', 'final_text'].find(
-          (k) => typeof values[k] === 'string'
-        ) ??
-          '');
-      const studentText = getStringField(values, [
+      const {
+        taskPrompt: resolvedPrompt,
         studentTextKey,
-        'student_article',
-        'student_response',
-        'final_text'
-      ]);
+        studentText,
+        staticInstructionsText
+      } = resolveSubmissionFields({
+        blocks: templateSchema.blocks,
+        fieldMap,
+        values
+      });
 
       const mediaAttachments = collectPreviewMediaAttachments(templateSchema.blocks, values);
+      const taskPrompt =
+        resolvedPrompt.trim() ||
+        (mediaAttachments.length === 0 ? staticInstructionsText : '');
 
-      if (!studentText || (!taskPrompt.trim() && mediaAttachments.length === 0)) {
+      if (!studentText) {
         setPreviewError({
           message:
-            'A student response and either a task prompt or attached stimulus media are required for AI evaluation.'
+            'Please provide or extract the student response text before submitting for AI evaluation. (If you uploaded an answer image/PDF, click "Extract Text" first.)'
+        });
+        return;
+      }
+
+      if (!taskPrompt.trim() && mediaAttachments.length === 0) {
+        setPreviewError({
+          message:
+            'Please provide a task prompt/question or attach the stimulus image/PDF before submitting for AI evaluation.'
         });
         return;
       }

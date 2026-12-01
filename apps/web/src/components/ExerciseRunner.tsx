@@ -44,6 +44,7 @@ import {
   runExerciseOcr,
   type PublishedExerciseDetail
 } from '../lib/api';
+import { resolveSubmissionFields } from '../lib/exercise-submission-resolver';
 import { getCached, isCacheFresh } from '../lib/client-cache';
 import { useAuth } from './auth/AuthProvider';
 import { PageEntrance } from './ui/MotionPrimitives';
@@ -438,32 +439,35 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
         user.telegramId?.trim() ||
         getStringField(values, [fieldMap.studentTelegram ?? '', 'student_telegram', 'telegram']);
 
-      const taskPrompt = getStringField(values, [
-        fieldMap.taskPrompt ?? '',
-        'task_question',
-        'task_prompt',
-        'prompt'
-      ]);
-
-      const studentTextKey =
-        fieldMap.studentText ||
-        (['student_article', 'student_response', 'final_text'].find(
-          (k) => typeof values[k] === 'string'
-        ) ??
-          '');
-      const studentText = getStringField(values, [
+      const {
+        taskPrompt: resolvedPrompt,
         studentTextKey,
-        'student_article',
-        'student_response',
-        'final_text'
-      ]);
+        studentText,
+        staticInstructionsText
+      } = resolveSubmissionFields({
+        blocks: filteredTemplateSchema.blocks,
+        fieldMap,
+        values
+      });
 
       const mediaAttachments = collectMediaAttachments(filteredTemplateSchema.blocks, values);
+      const taskPrompt =
+        resolvedPrompt.trim() ||
+        (mediaAttachments.length === 0 ? staticInstructionsText : '');
 
-      if (!studentText || (!taskPrompt.trim() && mediaAttachments.length === 0)) {
+      if (!studentText) {
         setSubmitError({
           message:
-            'A student response and either a task prompt or attached stimulus media are required for evaluation.'
+            'Please provide or extract the student response text before submitting for evaluation. (If you uploaded an answer image/PDF, click "Extract Text" first.)'
+        });
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+
+      if (!taskPrompt.trim() && mediaAttachments.length === 0) {
+        setSubmitError({
+          message:
+            'Please provide a task prompt/question or attach the stimulus image/PDF before submitting for evaluation.'
         });
         window.scrollTo({ top: 0, behavior: 'smooth' });
         return;

@@ -459,7 +459,7 @@ function FileUploadOcrBlockRuntime({
                 onClick={() => setManualEntryOpen(true)}
                 className="text-xs font-medium text-zinc-600 transition-colors duration-200 hover:text-zinc-900 hover:underline"
               >
-                Or type / paste question manually
+                Or type / paste text manually
               </button>
             </div>
           )}

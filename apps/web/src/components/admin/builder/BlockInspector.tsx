@@ -41,10 +41,28 @@ const FIELD_MAP_KEYS: ReadonlyArray<{
   { key: 'mediaAttachment', label: 'Stimulus Media (Image / PDF)' }
 ];
 
+const IDENTITY_FIELD_KEYS = new Set([
+  'student_name',
+  'name',
+  'full_name',
+  'student_class',
+  'class_name',
+  'class',
+  'student_school',
+  'school',
+  'student_telegram',
+  'telegram'
+]);
+
+const ANSWER_HINT_RE =
+  /answer|response|article|essay|writing|submission|script|letter|email|report|story|review/i;
+const PROMPT_HINT_RE = /prompt|question|task|topic|instruction/i;
+
 export function inferInputFieldMapFromCanvas(
   blocks: readonly TemplateBlock[]
 ): Record<string, string> {
-  const keys = blocks
+  const sorted = [...blocks].sort((a, b) => a.order - b.order);
+  const keys = sorted
     .map((b) => b.fieldKey)
     .filter((k): k is string => typeof k === 'string' && k.length > 0);
 
@@ -56,9 +74,55 @@ export function inferInputFieldMapFromCanvas(
   const studentClass = pick(['student_class', 'class_name', 'class']);
   const studentSchool = pick(['student_school', 'school']);
   const studentTelegram = pick(['student_telegram', 'telegram']);
-  const taskPrompt = pick(['task_question', 'task_prompt', 'prompt']);
-  const studentText = pick(['student_article', 'student_response', 'final_text']);
-  const mediaBlock = blocks.find((b) => b.type === 'media_upload' && b.fieldKey);
+
+  const textCapableBlocks = sorted.filter(
+    (b): b is TemplateBlock & { fieldKey: string } =>
+      (b.type === 'file_upload_ocr' || b.type === 'textarea') &&
+      typeof b.fieldKey === 'string' &&
+      b.fieldKey.trim().length > 0 &&
+      !IDENTITY_FIELD_KEYS.has(b.fieldKey.trim())
+  );
+  const shortTextBlocks = sorted.filter(
+    (b): b is TemplateBlock & { fieldKey: string } =>
+      b.type === 'text_input' &&
+      typeof b.fieldKey === 'string' &&
+      b.fieldKey.trim().length > 0 &&
+      !IDENTITY_FIELD_KEYS.has(b.fieldKey.trim())
+  );
+
+  // Resolve studentText first (by literal name -> answer hint -> last text-capable block)
+  let studentText = pick([
+    'student_article',
+    'student_response',
+    'final_text',
+    'student_answer',
+    'answer',
+    'essay'
+  ]);
+  if (!studentText) {
+    const hintedAnswer = textCapableBlocks.find((b) =>
+      ANSWER_HINT_RE.test(`${b.fieldKey} ${b.label ?? ''} ${b.section ?? ''}`)
+    );
+    studentText =
+      hintedAnswer?.fieldKey ?? textCapableBlocks[textCapableBlocks.length - 1]?.fieldKey;
+  }
+
+  // Resolve taskPrompt (by literal name -> prompt hint -> first remaining text-capable block)
+  let taskPrompt = pick(['task_question', 'task_prompt', 'prompt', 'question']);
+  if (taskPrompt === studentText) {
+    taskPrompt = undefined;
+  }
+  if (!taskPrompt) {
+    const promptCandidate = [...textCapableBlocks, ...shortTextBlocks].find(
+      (b) =>
+        b.fieldKey !== studentText &&
+        PROMPT_HINT_RE.test(`${b.fieldKey} ${b.label ?? ''} ${b.section ?? ''}`)
+    );
+    const earlierRemaining = textCapableBlocks.find((b) => b.fieldKey !== studentText);
+    taskPrompt = promptCandidate?.fieldKey ?? earlierRemaining?.fieldKey;
+  }
+
+  const mediaBlock = sorted.find((b) => b.type === 'media_upload' && b.fieldKey);
   const mediaAttachment =
     mediaBlock?.fieldKey ?? pick(['media_stimulus', 'stimulus_media', 'media_upload_1']);
 

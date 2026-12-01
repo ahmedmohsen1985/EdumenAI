@@ -56,6 +56,57 @@ function formatContextWindow(tokens: number | null): string | null {
   return `${tokens} ctx`;
 }
 
+function findTargetModelIndex(
+  list: OpenRouterModelInfo[],
+  selectedValue: string | null
+): number {
+  if (list.length === 0) return -1;
+  const raw = (selectedValue ?? '').trim().toLowerCase();
+  if (!raw) return 0;
+
+  const exactIdx = list.findIndex((m) => m.id.toLowerCase() === raw);
+  if (exactIdx >= 0) return exactIdx;
+
+  const slashIdx = raw.indexOf('/');
+  const familyPrefix = slashIdx > 0 ? raw.slice(0, slashIdx + 1) : '';
+  const modelTail = slashIdx > 0 ? raw.slice(slashIdx + 1) : raw;
+  const parts = modelTail.split(/[-_:]/).filter(Boolean);
+
+  // Try matching longest leading stem within the same family (e.g. anthropic/claude-opus-*)
+  for (let len = parts.length; len >= 1; len--) {
+    const stem = `${familyPrefix}${parts.slice(0, len).join('-')}`;
+    const stemIdx = list.findIndex((m) => m.id.toLowerCase().startsWith(stem));
+    if (stemIdx >= 0) return stemIdx;
+  }
+
+  if (familyPrefix) {
+    const familyIdx = list.findIndex((m) => m.id.toLowerCase().startsWith(familyPrefix));
+    if (familyIdx >= 0) return familyIdx;
+  }
+
+  return 0;
+}
+
+function centerElementInContainer(container: HTMLElement, item: HTMLElement): void {
+  const containerRect = container.getBoundingClientRect();
+  const itemRect = item.getBoundingClientRect();
+  const offsetInside = itemRect.top - containerRect.top + container.scrollTop;
+  const targetScroll = offsetInside - (container.clientHeight - item.offsetHeight) / 2;
+  container.scrollTop = Math.max(0, targetScroll);
+}
+
+function keepElementVisibleInContainer(container: HTMLElement, item: HTMLElement): void {
+  const containerRect = container.getBoundingClientRect();
+  const itemRect = item.getBoundingClientRect();
+  const topRel = itemRect.top - containerRect.top;
+  const bottomRel = itemRect.bottom - containerRect.top;
+  if (topRel < 0) {
+    container.scrollTop = Math.max(0, container.scrollTop + topRel - 6);
+  } else if (bottomRel > container.clientHeight) {
+    container.scrollTop = container.scrollTop + (bottomRel - container.clientHeight) + 6;
+  }
+}
+
 export function ModelSearchCombobox({
   value,
   onChange,
@@ -74,8 +125,11 @@ export function ModelSearchCombobox({
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const dropdownRef = useRef<HTMLDivElement | null>(null);
+  const listboxRef = useRef<HTMLDivElement | null>(null);
+  const optionRefs = useRef<Map<number, HTMLButtonElement | null>>(new Map());
   const inputRef = useRef<HTMLInputElement | null>(null);
   const requestCounterRef = useRef<number>(0);
+  const shouldCenterScrollRef = useRef<boolean>(false);
 
   const [isOpen, setIsOpen] = useState<boolean>(false);
   const [popoverStyle, setPopoverStyle] = useState<{
@@ -170,7 +224,11 @@ export function ModelSearchCombobox({
         const list = await fetchModels({ query, capability, refresh });
         if (requestCounterRef.current !== reqId) return;
         setModels(list);
-        setHighlightedIndex(list.length > 0 ? 0 : -1);
+        if (!query.trim() && value) {
+          setHighlightedIndex(findTargetModelIndex(list, value));
+        } else {
+          setHighlightedIndex(list.length > 0 ? 0 : -1);
+        }
       } catch (err: unknown) {
         if (requestCounterRef.current !== reqId) return;
         setError(err instanceof Error ? err.message : 'Failed to load model catalog.');
@@ -181,28 +239,46 @@ export function ModelSearchCombobox({
         }
       }
     },
-    [fetchModels, capability]
+    [fetchModels, capability, value]
   );
 
-  // Debounced fetch whenever dropdown is open or search query/capability changes
+  // Fetch catalog when dropdown opens or search query changes (instant when opening with empty query)
   useEffect(() => {
     if (!isOpen) return;
+    if (!searchQuery.trim()) {
+      void executeFetch('', false);
+      return;
+    }
     const timer = window.setTimeout(() => {
       void executeFetch(searchQuery, false);
-    }, 250);
+    }, 220);
     return () => window.clearTimeout(timer);
   }, [isOpen, searchQuery, executeFetch]);
+
+  // Center the selected / family-matched model on open after popover & list render
+  useLayoutEffect(() => {
+    if (!isOpen || !popoverStyle || models.length === 0 || highlightedIndex < 0) return;
+    if (!shouldCenterScrollRef.current) return;
+    const container = listboxRef.current;
+    const item = optionRefs.current.get(highlightedIndex);
+    if (container && item) {
+      centerElementInContainer(container, item);
+      shouldCenterScrollRef.current = false;
+    }
+  }, [isOpen, popoverStyle, models, highlightedIndex]);
 
   const handleOpen = (): void => {
     if (disabled) return;
     if (!isOpen) {
+      shouldCenterScrollRef.current = true;
       setIsOpen(true);
-      setSearchQuery(allowCustomInput ? '' : '');
+      setSearchQuery('');
     }
   };
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>): void => {
     const nextText = e.target.value;
+    shouldCenterScrollRef.current = false;
     setInputText(nextText);
     setSearchQuery(nextText);
     if (!isOpen) {
@@ -242,17 +318,27 @@ export function ModelSearchCombobox({
         handleOpen();
         return;
       }
-      setHighlightedIndex((prev) =>
-        models.length === 0 ? -1 : prev < models.length - 1 ? prev + 1 : 0
-      );
+      setHighlightedIndex((prev) => {
+        if (models.length === 0) return -1;
+        const next = prev < models.length - 1 ? prev + 1 : 0;
+        const container = listboxRef.current;
+        const item = optionRefs.current.get(next);
+        if (container && item) keepElementVisibleInContainer(container, item);
+        return next;
+      });
       return;
     }
     if (e.key === 'ArrowUp') {
       e.preventDefault();
       if (!isOpen) return;
-      setHighlightedIndex((prev) =>
-        models.length === 0 ? -1 : prev > 0 ? prev - 1 : models.length - 1
-      );
+      setHighlightedIndex((prev) => {
+        if (models.length === 0) return -1;
+        const next = prev > 0 ? prev - 1 : models.length - 1;
+        const container = listboxRef.current;
+        const item = optionRefs.current.get(next);
+        if (container && item) keepElementVisibleInContainer(container, item);
+        return next;
+      });
       return;
     }
     if (e.key === 'Enter' && isOpen) {
@@ -381,8 +467,22 @@ export function ModelSearchCombobox({
               </button>
             </div>
 
+            {/* Missing exact saved ID hint */}
+            {!isLoading &&
+              !error &&
+              !searchQuery.trim() &&
+              value &&
+              models.length > 0 &&
+              !models.some((m) => m.id.toLowerCase() === value.trim().toLowerCase()) && (
+                <div className="border-b border-amber-200/70 bg-amber-50/85 px-3 py-1.5 text-[11px] text-amber-900">
+                  Saved ID <code className="font-mono font-semibold">{value}</code> is not in the
+                  live catalog — positioned at its provider family below.
+                </div>
+              )}
+
             {/* Options List */}
             <div
+              ref={listboxRef}
               id={listboxId}
               role="listbox"
               style={{ maxHeight: Math.max(140, popoverStyle.maxHeight - 44) }}
@@ -413,13 +513,22 @@ export function ModelSearchCombobox({
               </div>
             ) : (
               models.map((model, idx) => {
-                const isSelected = value === model.id;
+                const isSelected = Boolean(
+                  value && value.trim().toLowerCase() === model.id.toLowerCase()
+                );
                 const isHighlighted = idx === highlightedIndex;
                 const ctxLabel = formatContextWindow(model.contextLength);
 
                 return (
                   <button
                     key={model.id}
+                    ref={(el) => {
+                      if (el) {
+                        optionRefs.current.set(idx, el);
+                      } else {
+                        optionRefs.current.delete(idx);
+                      }
+                    }}
                     type="button"
                     role="option"
                     aria-selected={isSelected}
@@ -427,9 +536,11 @@ export function ModelSearchCombobox({
                     onClick={() => handleSelectModel(model)}
                     className={`flex w-full flex-col gap-1 rounded-xl px-2.5 py-2 text-left transition-colors ${
                       isSelected
-                        ? 'bg-zinc-900 text-white'
+                        ? isHighlighted
+                          ? 'bg-zinc-900 text-white ring-2 ring-zinc-900/25'
+                          : 'bg-zinc-900 text-white'
                         : isHighlighted
-                          ? 'bg-zinc-900/[0.06] text-zinc-950'
+                          ? 'bg-zinc-900/[0.08] text-zinc-950 ring-1 ring-zinc-900/15'
                           : 'text-zinc-900 hover:bg-zinc-900/[0.04]'
                     }`}
                   >

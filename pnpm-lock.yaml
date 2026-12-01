@@ -349,6 +349,9 @@ importers:
 
   packages/shared:
     dependencies:
+      jspdf:
+        specifier: ^2.5.2
+        version: 2.5.2
       zod:
         specifier: ^3.23.8
         version: 3.25.76

@@ -730,6 +730,7 @@ router.post(
         isPreview,
         formData: persistedFormData,
         ...(parsedBody.integrityLog ? { integrityLog: parsedBody.integrityLog } : {}),
+        includeInternalAiMeta: authorized,
         evaluationResult
       });
 
@@ -785,9 +786,14 @@ router.post(
             if (parentTg && parentTg !== resolvedStudent.telegram?.trim()) {
               await notifyParent(
                 parentTg,
-                resolvedStudent.name,
+                resolvedStudent.name || 'Student',
                 evaluationResult.report,
-                resolved.exercise.title
+                resolved.exercise.title,
+                {
+                  className: resolvedStudent.className,
+                  school: resolvedStudent.school,
+                  integrityLog: parsedBody.integrityLog ?? null
+                }
               );
             }
             await sendTeacherAudit(
@@ -797,7 +803,8 @@ router.post(
               evaluationResult.report,
               parsedBody.telegramTargetIds,
               resolved.exercise.title,
-              resolvedInstructorId
+              resolvedInstructorId,
+              parsedBody.integrityLog ?? null
             );
           } catch (notifyErr: unknown) {
             logger.error({ err: notifyErr, code }, 'Post-evaluation Telegram notification failed');
@@ -812,9 +819,16 @@ router.post(
           submissionId: persisted.submissionId,
           isPreview: persisted.isPreview,
           report: evaluationResult.report,
-          provider: evaluationResult.provider,
-          model: evaluationResult.model,
-          usage: evaluationResult.usage,
+          provider: authorized ? evaluationResult.provider : null,
+          model: authorized ? evaluationResult.model : null,
+          usage: authorized
+            ? evaluationResult.usage
+            : {
+                promptTokens: null,
+                completionTokens: null,
+                totalTokens: null,
+                latencyMs: null
+              },
           ...(creditDeduction
             ? {
                 credits: {

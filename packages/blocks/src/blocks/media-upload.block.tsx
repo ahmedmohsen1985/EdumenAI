@@ -14,6 +14,11 @@ import {
 import { z } from 'zod';
 import type { MediaAttachment, TemplateBlock } from '@edumenai/shared';
 import type { BlockDefinition, BlockRuntimeContext } from '../types.js';
+import {
+  getMediaUploadCopy,
+  resolveDynamicUploadDescription,
+  resolveUploadFileMode
+} from '../utils/upload-copy.js';
 
 export const MediaUploadPropsSchema = z
   .object({
@@ -144,12 +149,6 @@ function MediaUploadBlockRuntime({
   const props = parsedProps.success ? parsedProps.data : {};
 
   const maxSizeMb = props.maxSizeMb ?? 10;
-  const acceptList = props.accept ?? [
-    'image/jpeg',
-    'image/png',
-    'image/webp',
-    'application/pdf'
-  ];
   const presetImageDataUrl = props.presetImageDataUrl?.trim() || '';
   const presetFileName = props.presetImageName?.trim() || 'stimulus.jpg';
   const presetMimeType = props.presetImageMimeType?.trim() || 'image/jpeg';
@@ -192,10 +191,18 @@ function MediaUploadBlockRuntime({
     presetMimeType
   ]);
 
-  const acceptsImages = acceptList.some(
-    (entry) => entry.startsWith('image/') || entry === 'image/*'
+  const {
+    acceptList,
+    acceptsImages,
+    acceptsPdf,
+    mode: fileMode
+  } = resolveUploadFileMode(props.accept);
+  const copy = getMediaUploadCopy(fileMode);
+  const resolvedDescription = resolveDynamicUploadDescription(
+    props.description,
+    fileMode,
+    'media'
   );
-  const acceptsPdf = acceptList.some((entry) => entry.includes('pdf'));
   const acceptAttribute = acceptList.join(',');
 
   const handleFileSelection = async (file: File | null): Promise<void> => {
@@ -214,7 +221,7 @@ function MediaUploadBlockRuntime({
     const img = isImageFile(file);
 
     if (!pdf && !img) {
-      setLocalError('Unsupported file type. Please upload an image or PDF.');
+      setLocalError(copy.unsupportedError);
       return;
     }
 
@@ -290,14 +297,18 @@ function MediaUploadBlockRuntime({
             {block.required && <span className="ml-1 text-rose-600">*</span>}
           </label>
           <span className="inline-flex items-center gap-1 rounded-full border border-zinc-200/80 bg-white/75 px-2.5 py-0.5 text-[11px] font-medium text-zinc-600 backdrop-blur-sm">
-            <ImageIcon className="h-3 w-3 text-zinc-500" />
-            Direct Visual / PDF Stimulus
+            {fileMode === 'pdf' ? (
+              <FileText className="h-3 w-3 text-zinc-500" />
+            ) : (
+              <ImageIcon className="h-3 w-3 text-zinc-500" />
+            )}
+            {copy.badge}
           </span>
         </div>
       )}
 
-      {props.description && (
-        <p className="text-xs leading-relaxed text-zinc-600">{props.description}</p>
+      {resolvedDescription && (
+        <p className="text-xs leading-relaxed text-zinc-600">{resolvedDescription}</p>
       )}
 
       <input
@@ -456,7 +467,7 @@ function MediaUploadBlockRuntime({
                 <UploadCloud className="h-5 w-5" />
               </div>
               <p className="text-sm font-medium text-zinc-800">
-                Drop an image or PDF here, or click to browse
+                {copy.dropzoneTitle}
               </p>
               <p className="mt-1 text-xs text-zinc-500">
                 Sent directly to the AI Examiner (max {maxSizeMb} MB, no OCR)

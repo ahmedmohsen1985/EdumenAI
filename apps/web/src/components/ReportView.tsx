@@ -277,7 +277,10 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
 
   const handleDownloadPdf = (): void => {
     if (!report) return;
-    const { doc, fileName } = generateReportPdf(report, { includeIntegrity: isStaff });
+    const { doc, fileName } = generateReportPdf(report, {
+      includeIntegrity: isStaff,
+      audience: isStaff ? 'instructor' : 'student'
+    });
     doc.save(fileName);
   };
 
@@ -741,7 +744,7 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
                     <ScanSearch className="h-4 w-4 text-zinc-700" />
                     <span>AI Content Screening</span>
                   </div>
-                  {ai.provider && ai.model && (
+                  {user?.role === 'ADMIN' && ai.provider && ai.model && (
                     <span className="text-[11px] font-medium text-zinc-400">
                       {ai.provider} · {ai.model}
                       {ai.latencyMs !== null ? ` · ${ai.latencyMs}ms` : ''}
@@ -1145,17 +1148,19 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
         </AnimatePresence>
       </section>
 
-      {/* AI Metadata Footer */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-zinc-400">
-        <span>
-          AI Provider: {report.provider} ({report.model})
-        </span>
-        <span>
-          Tokens: {report.totalTokens ?? '—'} (in: {report.promptTokens ?? '—'}, out:{' '}
-          {report.completionTokens ?? '—'}) · Latency:{' '}
-          {report.latencyMs !== null ? `${report.latencyMs}ms` : '—'}
-        </span>
-      </div>
+      {/* AI Metadata Footer (Admin-only) */}
+      {user?.role === 'ADMIN' && (report.provider || report.model) && (
+        <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-zinc-400">
+          <span>
+            AI Provider: {report.provider || '—'} ({report.model || '—'})
+          </span>
+          <span>
+            Tokens: {report.totalTokens ?? '—'} (in: {report.promptTokens ?? '—'}, out:{' '}
+            {report.completionTokens ?? '—'}) · Latency:{' '}
+            {report.latencyMs !== null ? `${report.latencyMs}ms` : '—'}
+          </span>
+        </div>
+      )}
     </PageEntrance>
   );
 }

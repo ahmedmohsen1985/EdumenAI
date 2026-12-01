@@ -32,6 +32,7 @@ export default function ReportsArchivePage(): React.ReactElement {
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const isStaff = user?.role === 'INSTRUCTOR' || user?.role === 'ADMIN';
+  const isAdmin = user?.role === 'ADMIN';
 
   const canDeleteItem = (item: PersistedReport): boolean =>
     Boolean(
@@ -241,7 +242,7 @@ export default function ReportsArchivePage(): React.ReactElement {
                   <th className="px-5 py-3.5">Exercise</th>
                   <th className="px-5 py-3.5">Score</th>
                   {isStaff && <th className="px-5 py-3.5">Integrity</th>}
-                  <th className="px-5 py-3.5">Provider / Model</th>
+                  {isAdmin && <th className="px-5 py-3.5">Provider / Model</th>}
                   <th className="px-5 py-3.5">Date</th>
                   <th className="px-5 py-3.5 text-right">Action</th>
                 </tr>
@@ -275,9 +276,11 @@ export default function ReportsArchivePage(): React.ReactElement {
                           />
                         </td>
                       )}
-                      <td className="px-5 py-4 text-xs text-zinc-600">
-                        {item.provider} · {item.model}
-                      </td>
+                      {isAdmin && (
+                        <td className="px-5 py-4 text-xs text-zinc-600">
+                          {item.provider || '—'} · {item.model || '—'}
+                        </td>
+                      )}
                       <td className="whitespace-nowrap px-5 py-4 text-xs text-zinc-600">
                         {new Date(item.createdAt).toLocaleDateString('en-GB')}
                       </td>

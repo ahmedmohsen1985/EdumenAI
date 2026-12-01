@@ -47,6 +47,7 @@ export interface CreateEvaluatedSubmissionParams {
   integrityLog?: IntegrityLog;
   estimatedCostUsd?: number | null;
   creditsCharged?: number | null;
+  includeInternalAiMeta?: boolean;
   evaluationResult: PipelineEvaluationResult;
 }
 
@@ -122,8 +123,13 @@ type ReportWithRelations = Prisma.EvaluationReportGetPayload<{
 
 function mapReportToPersisted(
   record: ReportWithRelations,
-  options?: { includeIntegrity?: boolean; includeAiScreeningInPdf?: boolean }
+  options?: {
+    includeIntegrity?: boolean;
+    includeAiScreeningInPdf?: boolean;
+    includeInternalAiMeta?: boolean;
+  }
 ): PersistedReport {
+  const includeInternalAiMeta = Boolean(options?.includeInternalAiMeta);
   const { submission } = record;
   const transcriptionMeta =
     submission.transcriptionMeta &&
@@ -159,10 +165,10 @@ function mapReportToPersisted(
         flagged: record.aiDetectionFlagged,
         threshold: record.aiDetectionThreshold ?? null,
         includeInInstructorPdf: options.includeAiScreeningInPdf ?? true,
-        provider: record.aiDetectionProvider ?? null,
-        model: record.aiDetectionModel ?? null,
-        tokens: record.aiDetectionTokens ?? null,
-        latencyMs: record.aiDetectionLatencyMs ?? null,
+        provider: includeInternalAiMeta ? (record.aiDetectionProvider ?? null) : null,
+        model: includeInternalAiMeta ? (record.aiDetectionModel ?? null) : null,
+        tokens: includeInternalAiMeta ? (record.aiDetectionTokens ?? null) : null,
+        latencyMs: includeInternalAiMeta ? (record.aiDetectionLatencyMs ?? null) : null,
         detectedAt: record.aiDetectedAt ? record.aiDetectedAt.toISOString() : null,
         result: parsedAiResult?.success ? parsedAiResult.data : null
       };
@@ -251,12 +257,12 @@ function mapReportToPersisted(
       ? (record.contentFeedback as string[])
       : [],
     correctedVersion: record.correctedVersion,
-    provider: record.provider,
-    model: record.model,
-    promptTokens: record.promptTokens,
-    completionTokens: record.completionTokens,
-    totalTokens: record.totalTokens,
-    latencyMs: record.latencyMs,
+    provider: includeInternalAiMeta ? record.provider : null,
+    model: includeInternalAiMeta ? record.model : null,
+    promptTokens: includeInternalAiMeta ? record.promptTokens : null,
+    completionTokens: includeInternalAiMeta ? record.completionTokens : null,
+    totalTokens: includeInternalAiMeta ? record.totalTokens : null,
+    latencyMs: includeInternalAiMeta ? record.latencyMs : null,
     createdAt: record.createdAt.toISOString()
   };
 }
@@ -328,7 +334,10 @@ export async function createEvaluatedSubmission(
     submissionId: created.submissionId,
     reportId: created.id,
     isPreview,
-    report: mapReportToPersisted(created, { includeIntegrity: false })
+    report: mapReportToPersisted(created, {
+      includeIntegrity: false,
+      includeInternalAiMeta: Boolean(params.includeInternalAiMeta)
+    })
   };
 }
 
@@ -414,6 +423,7 @@ export async function listReports(params: ListReportsParams = {}): Promise<ListR
   const includeIntegrity = Boolean(
     isAdminOverride || viewerUser?.role === 'ADMIN' || viewerUser?.role === 'INSTRUCTOR'
   );
+  const includeInternalAiMeta = Boolean(isAdminOverride || viewerUser?.role === 'ADMIN');
 
   const where: Prisma.EvaluationReportWhereInput = {
     submission: andConditions.length > 0 ? { AND: andConditions } : {},
@@ -436,7 +446,11 @@ export async function listReports(params: ListReportsParams = {}): Promise<ListR
 
   return {
     items: rows.map((row) =>
-      mapReportToPersisted(row, { includeIntegrity, includeAiScreeningInPdf })
+      mapReportToPersisted(row, {
+        includeIntegrity,
+        includeAiScreeningInPdf,
+        includeInternalAiMeta
+      })
     ),
     total
   };
@@ -480,11 +494,16 @@ export async function getReportAccessContext(
   const includeIntegrity = Boolean(
     isAdminOverride || viewerUser?.role === 'ADMIN' || viewerUser?.role === 'INSTRUCTOR'
   );
+  const includeInternalAiMeta = Boolean(isAdminOverride || viewerUser?.role === 'ADMIN');
   const integrityCfg = includeIntegrity ? await getIntegrityConfig().catch(() => null) : null;
   const includeAiScreeningInPdf = integrityCfg?.includeInInstructorPdf ?? true;
 
   return {
-    report: mapReportToPersisted(record, { includeIntegrity, includeAiScreeningInPdf }),
+    report: mapReportToPersisted(record, {
+      includeIntegrity,
+      includeAiScreeningInPdf,
+      includeInternalAiMeta
+    }),
     studentTelegramId: record.submission.student?.telegramId ?? null,
     parentTelegramId: record.submission.student?.parentTelegramId ?? null,
     submissionInstructorId: record.submission.instructorId,

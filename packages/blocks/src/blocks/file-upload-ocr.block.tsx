@@ -17,6 +17,11 @@ import {
 import { z } from 'zod';
 import type { TemplateBlock } from '@edumenai/shared';
 import type { BlockDefinition, BlockRuntimeContext } from '../types.js';
+import {
+  getOcrUploadCopy,
+  resolveDynamicUploadDescription,
+  resolveUploadFileMode
+} from '../utils/upload-copy.js';
 
 const FileUploadOcrPropsSchema = z
   .object({
@@ -78,7 +83,21 @@ function FileUploadOcrBlockRuntime({
   const extractedText = typeof rawValue === 'string' ? rawValue : '';
   const fieldError = ctx.errors[fieldKey];
 
-  const [activeTab, setActiveTab] = useState<'image' | 'pdf'>('image');
+  const {
+    acceptsImages,
+    acceptsPdf,
+    mode: fileMode
+  } = resolveUploadFileMode(props.accept);
+  const ocrCopy = getOcrUploadCopy(fileMode);
+  const resolvedDescription = resolveDynamicUploadDescription(
+    props.description,
+    fileMode,
+    'ocr'
+  );
+
+  const [activeTab, setActiveTab] = useState<'image' | 'pdf'>(
+    fileMode === 'pdf' ? 'pdf' : 'image'
+  );
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -86,6 +105,14 @@ function FileUploadOcrBlockRuntime({
   const [localError, setLocalError] = useState<string | null>(null);
   const [isEditingText, setIsEditingText] = useState(false);
   const [manualEntryOpen, setManualEntryOpen] = useState(false);
+
+  useEffect(() => {
+    if (fileMode === 'images' && activeTab !== 'image') {
+      setActiveTab('image');
+    } else if (fileMode === 'pdf' && activeTab !== 'pdf') {
+      setActiveTab('pdf');
+    }
+  }, [fileMode, activeTab]);
 
   useEffect(() => {
     if (!selectedFile || !isImageFile(selectedFile)) {
@@ -119,7 +146,17 @@ function FileUploadOcrBlockRuntime({
     const pdf = isPdfFile(file);
     const img = isImageFile(file);
     if (!pdf && !img) {
-      setLocalError('Unsupported file type. Please upload an image (JPG, PNG, WEBP) or PDF.');
+      setLocalError(ocrCopy.unsupportedError);
+      return;
+    }
+
+    if (pdf && !acceptsPdf) {
+      setLocalError('PDF uploads are disabled for this OCR block. Please upload an image.');
+      return;
+    }
+
+    if (img && !acceptsImages) {
+      setLocalError('Image uploads are disabled for this OCR block. Please upload a PDF document.');
       return;
     }
 
@@ -204,7 +241,7 @@ function FileUploadOcrBlockRuntime({
             )}
           </div>
         )}
-        {props.description && <p className="text-xs text-zinc-500">{props.description}</p>}
+        {resolvedDescription && <p className="text-xs text-zinc-500">{resolvedDescription}</p>}
       </div>
 
       {/* Extracted Result Display */}
@@ -318,33 +355,49 @@ function FileUploadOcrBlockRuntime({
       {/* Upload & Extraction UI (shown when not yet populated or user clicked Change/Re-upload) */}
       {!hasExtractedText && !manualEntryOpen && (
         <div className="space-y-3">
-          {/* Tabs: Upload Image | Upload PDF */}
-          <div className="inline-flex rounded-xl border border-white/70 bg-zinc-900/[0.05] p-1 shadow-[inset_0_1px_2px_rgba(15,17,21,0.05)] backdrop-blur-md">
-            <button
-              type="button"
-              onClick={() => setActiveTab('image')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all duration-200 ${
-                activeTab === 'image'
-                  ? 'bg-white text-zinc-900 shadow-sm ring-1 ring-zinc-900/[0.06]'
-                  : 'text-zinc-600 hover:bg-white/50 hover:text-zinc-900'
-              }`}
-            >
-              <ImageIcon className="h-3.5 w-3.5" />
-              Upload Image
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('pdf')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all duration-200 ${
-                activeTab === 'pdf'
-                  ? 'bg-white text-zinc-900 shadow-sm ring-1 ring-zinc-900/[0.06]'
-                  : 'text-zinc-600 hover:bg-white/50 hover:text-zinc-900'
-              }`}
-            >
-              <FileText className="h-3.5 w-3.5" />
-              Upload PDF
-            </button>
-          </div>
+          {/* Tabs: Upload Image | Upload PDF (only show when both modes enabled) */}
+          {acceptsImages && acceptsPdf ? (
+            <div className="inline-flex rounded-xl border border-white/70 bg-zinc-900/[0.05] p-1 shadow-[inset_0_1px_2px_rgba(15,17,21,0.05)] backdrop-blur-md">
+              <button
+                type="button"
+                onClick={() => setActiveTab('image')}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all duration-200 ${
+                  activeTab === 'image'
+                    ? 'bg-white text-zinc-900 shadow-sm ring-1 ring-zinc-900/[0.06]'
+                    : 'text-zinc-600 hover:bg-white/50 hover:text-zinc-900'
+                }`}
+              >
+                <ImageIcon className="h-3.5 w-3.5" />
+                Upload Image
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('pdf')}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all duration-200 ${
+                  activeTab === 'pdf'
+                    ? 'bg-white text-zinc-900 shadow-sm ring-1 ring-zinc-900/[0.06]'
+                    : 'text-zinc-600 hover:bg-white/50 hover:text-zinc-900'
+                }`}
+              >
+                <FileText className="h-3.5 w-3.5" />
+                Upload PDF
+              </button>
+            </div>
+          ) : (
+            <div className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200/80 bg-white/80 px-3 py-1 text-xs font-semibold text-zinc-700">
+              {fileMode === 'pdf' ? (
+                <>
+                  <FileText className="h-3.5 w-3.5 text-zinc-500" />
+                  <span>PDF Upload Only</span>
+                </>
+              ) : (
+                <>
+                  <ImageIcon className="h-3.5 w-3.5 text-zinc-500" />
+                  <span>Image Upload Only</span>
+                </>
+              )}
+            </div>
+          )}
 
           {/* Dropzone or Selected File Preview */}
           {!selectedFile ? (

@@ -253,12 +253,17 @@ router.get('/settings/ai/models', async (req: Request, res: Response, next: Next
     const capability =
       rawCapability === 'vision' || rawCapability === 'evaluation' ? rawCapability : 'all';
     const refresh = req.query.refresh === 'true';
+    const selectedModel =
+      typeof req.query.selectedModel === 'string' && req.query.selectedModel.trim()
+        ? req.query.selectedModel.trim()
+        : undefined;
     const billingConfig = await getBillingConfig();
 
     const data = await searchOpenRouterModels({
       query,
       capability,
       refresh,
+      selectedModel,
       forInstructor: false,
       billingConfig
     });

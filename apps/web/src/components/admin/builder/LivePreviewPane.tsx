@@ -377,10 +377,12 @@ export function LivePreviewPane({
               <CheckCircle2 className="h-5 w-5 text-emerald-600" />
               <div>
                 <h3 className="text-base font-bold tracking-tight">Preview Evaluation Complete</h3>
-                <p className="text-xs text-emerald-800">
-                  Provider: {previewResult.provider} ({previewResult.model}) · Latency:{' '}
-                  {previewResult.usage.latencyMs ?? '—'}ms
-                </p>
+                {mode === 'admin' && previewResult.provider && previewResult.model && (
+                  <p className="text-xs text-emerald-800">
+                    Provider: {previewResult.provider} ({previewResult.model}) · Latency:{' '}
+                    {previewResult.usage.latencyMs ?? '—'}ms
+                  </p>
+                )}
               </div>
             </div>
 

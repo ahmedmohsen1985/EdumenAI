@@ -3,6 +3,14 @@
 import React, { useMemo, useRef, useState } from 'react';
 import type { PromptEntry, TelegramTargetView, TemplateBlock } from '@edumenai/shared';
 import {
+  acceptListForMode,
+  getMediaUploadCopy,
+  getOcrUploadCopy,
+  isCanonicalUploadDescription,
+  resolveUploadFileMode,
+  type UploadFileMode
+} from '@edumenai/blocks';
+import {
   AlertTriangle,
   Image as ImageIcon,
   Loader2,
@@ -238,6 +246,16 @@ export function BlockInspector({
       props: {
         ...block.props,
         [key]: value
+      }
+    });
+  };
+
+  const updateProps = (patch: Record<string, unknown>): void => {
+    onChangeBlock({
+      ...block,
+      props: {
+        ...block.props,
+        ...patch
       }
     });
   };
@@ -554,7 +572,13 @@ export function BlockInspector({
         </div>
       )}
 
-      {block.type === 'file_upload_ocr' && (
+      {block.type === 'file_upload_ocr' && (() => {
+        const ocrAcceptArr = Array.isArray(block.props?.accept)
+          ? (block.props.accept as unknown[]).filter((v): v is string => typeof v === 'string')
+          : ['image/*', 'application/pdf'];
+        const ocrMode = resolveUploadFileMode(ocrAcceptArr).mode;
+
+        return (
         <div className="space-y-3 border-t border-zinc-200/70 pt-3">
           <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-400">
             OCR Upload Settings
@@ -575,6 +599,30 @@ export function BlockInspector({
                   {p.label} ({p.key})
                 </option>
               ))}
+            </select>
+          </div>
+
+          <div className="space-y-1">
+            <label className="block text-xs font-semibold text-zinc-700">
+              Accepted File Types
+            </label>
+            <select
+              value={ocrMode}
+              onChange={(e) => {
+                const val = e.target.value as UploadFileMode;
+                const nextAccept = acceptListForMode(val);
+                const currentDesc = strProp('description');
+                const patch: Record<string, unknown> = { accept: nextAccept };
+                if (isCanonicalUploadDescription(currentDesc, 'ocr')) {
+                  patch.description = getOcrUploadCopy(val).defaultDescription;
+                }
+                updateProps(patch);
+              }}
+              className="glass-input w-full !px-2.5 !py-1.5 !text-xs"
+            >
+              <option value="both">Images &amp; PDF</option>
+              <option value="images">Images Only</option>
+              <option value="pdf">PDF Only</option>
             </select>
           </div>
 
@@ -644,7 +692,8 @@ export function BlockInspector({
             </div>
           )}
         </div>
-      )}
+        );
+      })()}
 
       {block.type === 'examiner_evaluation' && (
         <div className="space-y-4 border-t border-zinc-200/70 pt-3">
@@ -995,14 +1044,14 @@ export function BlockInspector({
               <select
                 value={acceptMode}
                 onChange={(e) => {
-                  const val = e.target.value;
-                  const nextAccept =
-                    val === 'images'
-                      ? ['image/*']
-                      : val === 'pdf'
-                        ? ['application/pdf']
-                        : ['image/*', 'application/pdf'];
-                  updateProp('accept', nextAccept);
+                  const val = e.target.value as UploadFileMode;
+                  const nextAccept = acceptListForMode(val);
+                  const currentDesc = strProp('description');
+                  const patch: Record<string, unknown> = { accept: nextAccept };
+                  if (isCanonicalUploadDescription(currentDesc, 'media')) {
+                    patch.description = getMediaUploadCopy(val).defaultDescription;
+                  }
+                  updateProps(patch);
                 }}
                 className="glass-input w-full !px-2.5 !py-1.5 !text-xs"
               >

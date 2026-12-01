@@ -7,6 +7,7 @@ registerBuiltInBlocks();
 export * from './types.js';
 export * from './registry.js';
 export * from './TemplateRenderer.js';
+export * from './utils/upload-copy.js';
 export { inputBlockDefinition } from './blocks/input.block.js';
 export { dropdownBlockDefinition } from './blocks/dropdown.block.js';
 export { textareaBlockDefinition } from './blocks/textarea.block.js';

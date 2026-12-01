@@ -40,6 +40,7 @@ export interface SearchOpenRouterModelsParams {
   capability?: 'vision' | 'evaluation' | 'all';
   refresh?: boolean;
   forInstructor?: boolean;
+  selectedModel?: string;
   billingConfig?: Pick<
     PlatformBillingConfigView,
     'creditUsdValue' | 'markupPercent' | 'instructorModelMode' | 'instructorMaxPricePerMillion'
@@ -711,5 +712,39 @@ export async function searchOpenRouterModels(
     return a.id.localeCompare(b.id);
   });
 
-  return filtered.slice(0, 60);
+  const baseSlice = filtered.slice(0, 300);
+  const selectedRaw = (params.selectedModel ?? '').trim().toLowerCase();
+  if (!selectedRaw) {
+    return baseSlice;
+  }
+
+  const slashIdx = selectedRaw.indexOf('/');
+  const selectedFamily = slashIdx > 0 ? selectedRaw.slice(0, slashIdx + 1) : '';
+  const alreadyHasExact = baseSlice.some((m) => m.id.toLowerCase() === selectedRaw);
+  const alreadyHasFamily = selectedFamily
+    ? baseSlice.some((m) => m.id.toLowerCase().startsWith(selectedFamily))
+    : true;
+
+  if (alreadyHasExact && alreadyHasFamily) {
+    return baseSlice;
+  }
+
+  const extraIds = new Set(baseSlice.map((m) => m.id.toLowerCase()));
+  const extras = filtered.filter((m) => {
+    const id = m.id.toLowerCase();
+    if (extraIds.has(id)) return false;
+    return id === selectedRaw || (selectedFamily ? id.startsWith(selectedFamily) : false);
+  });
+
+  if (extras.length === 0) {
+    return baseSlice;
+  }
+
+  const combined = [...baseSlice, ...extras.slice(0, 30)];
+  combined.sort((a, b) => {
+    const rankDiff = getProviderFamilyRank(a.id) - getProviderFamilyRank(b.id);
+    if (rankDiff !== 0) return rankDiff;
+    return a.id.localeCompare(b.id);
+  });
+  return combined;
 }

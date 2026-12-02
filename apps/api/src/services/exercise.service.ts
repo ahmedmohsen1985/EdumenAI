@@ -668,7 +668,7 @@ export async function getPublishedExerciseByCode(
       }
     });
 
-    if (!exercise || exercise.promptVersions.length === 0) {
+    if (!exercise || exercise.isSystemPaperTool || exercise.promptVersions.length === 0) {
       throw new HttpError(404, `Published exercise "${code}" not found.`, 'EXERCISE_NOT_FOUND');
     }
 
@@ -957,6 +957,7 @@ export function buildInstructorScopedCode(instructorId: string, rawCode: string)
 export async function listAllExercisesAdmin(): Promise<AdminExerciseSummary[]> {
   return appCache.getOrSet('exercises:admin:list', async () => {
     const exercises = await prisma.exercise.findMany({
+      where: { isSystemPaperTool: false },
       include: {
         owner: { select: OWNER_SELECT },
         sourceExercise: { select: SOURCE_EXERCISE_SELECT },
@@ -1054,7 +1055,7 @@ export async function getExerciseAdmin(code: string): Promise<AdminExerciseDetai
       }
     });
 
-    if (!exercise) {
+    if (!exercise || exercise.isSystemPaperTool) {
       throw new HttpError(404, `Exercise "${code}" not found.`, 'EXERCISE_NOT_FOUND');
     }
 
@@ -1085,7 +1086,7 @@ async function saveExerciseDraftCore(
       }
     });
 
-    if (!exercise) {
+    if (!exercise || exercise.isSystemPaperTool) {
       throw new HttpError(404, `Exercise "${code}" not found.`, 'EXERCISE_NOT_FOUND');
     }
 
@@ -1245,7 +1246,7 @@ async function publishExerciseCore(
       }
     });
 
-    if (!exercise) {
+    if (!exercise || exercise.isSystemPaperTool) {
       throw new HttpError(404, `Exercise "${code}" not found.`, 'EXERCISE_NOT_FOUND');
     }
 
@@ -1343,10 +1344,10 @@ async function deleteExerciseCore(
   await prisma.$transaction(async (tx) => {
     const exercise = await tx.exercise.findUnique({
       where: { code },
-      select: { id: true, ownerId: true }
+      select: { id: true, ownerId: true, isSystemPaperTool: true }
     });
 
-    if (!exercise) {
+    if (!exercise || exercise.isSystemPaperTool) {
       throw new HttpError(404, `Exercise "${code}" not found.`, 'EXERCISE_NOT_FOUND');
     }
 
@@ -1472,7 +1473,7 @@ export async function listExercisesForInstructor(
 ): Promise<InstructorExercisesList> {
   const [ownRows, platformRows] = await Promise.all([
     prisma.exercise.findMany({
-      where: { ownerId: instructorId },
+      where: { ownerId: instructorId, isSystemPaperTool: false },
       include: {
         owner: { select: OWNER_SELECT },
         sourceExercise: { select: SOURCE_EXERCISE_SELECT },
@@ -1493,6 +1494,7 @@ export async function listExercisesForInstructor(
     prisma.exercise.findMany({
       where: {
         ownerId: null,
+        isSystemPaperTool: false,
         promptVersions: {
           some: {
             status: 'PUBLISHED',

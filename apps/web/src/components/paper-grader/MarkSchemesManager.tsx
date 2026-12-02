@@ -399,10 +399,12 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
           <button
             type="button"
             onClick={() => void loadSchemes()}
+            disabled={isLoading}
             title="Refresh mark schemes"
-            className="glass-btn-secondary inline-flex h-8 w-8 items-center justify-center rounded-full"
+            className="glass-btn-secondary !rounded-full !px-3.5 !py-2 text-xs"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`h-3.5 w-3.5 shrink-0 ${isLoading ? 'animate-spin' : ''}`} />
+            <span>Refresh</span>
           </button>
         </div>
       </div>

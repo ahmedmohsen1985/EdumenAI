@@ -580,6 +580,7 @@ export async function listPublishedExercises(options?: {
     const exercises = await prisma.exercise.findMany({
       where: {
         ...ownerWhere,
+        isSystemPaperTool: false,
         promptVersions: {
           some: {
             status: 'PUBLISHED',

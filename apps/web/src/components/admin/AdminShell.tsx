@@ -17,6 +17,7 @@ import {
   Lock,
   LogIn,
   LogOut,
+  ScrollText,
   ShieldAlert,
   ShieldCheck,
   Unlock,
@@ -42,6 +43,7 @@ const ADMIN_NAV_ITEMS = [
   { href: '/admin', label: 'Overview', icon: LayoutDashboard, exact: true },
   { href: '/admin/users', label: 'Users & Approvals', icon: Users, exact: false },
   { href: '/admin/exercises', label: 'Exercises & Builder', icon: Layers, exact: false },
+  { href: '/admin/universal-prompts', label: 'Universal Prompts', icon: ScrollText, exact: false },
   { href: '/admin/finance', label: 'Finance & Metrics', icon: BarChart3, exact: false },
   { href: '/admin/settings/ai', label: 'AI Providers', icon: Cpu, exact: false },
   { href: '/admin/integrations/telegram', label: 'Telegram', icon: Bot, exact: false }

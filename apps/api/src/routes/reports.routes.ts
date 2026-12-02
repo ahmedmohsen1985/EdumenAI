@@ -5,14 +5,17 @@ import multer from 'multer';
 import {
   generateReportPdfBytes,
   type MarkingReport,
+  type PdfAudienceRole,
   type PersistedReport
 } from '@edumenai/shared';
 import { prisma } from '../lib/prisma.js';
 import {
   deleteReportById,
+  getPaperAssetForReport,
   getReportAccessContext,
   listReports
 } from '../services/submission.service.js';
+import { generateMarkedPaperPdfBuffer } from '../services/paper-pdf-annotator.service.js';
 import { runAiContentScreeningForReport } from '../services/ai-detector.service.js';
 import {
   dispatchGuardianAndInstructorTelegramReports,
@@ -226,6 +229,65 @@ async function waitForAiScreeningSettlement(
   return refreshed.report;
 }
 
+async function buildPdfForAudience(params: {
+  report: PersistedReport;
+  sourcePdfBytes: Buffer | null;
+  audience: PdfAudienceRole;
+  includeIntegrity: boolean;
+}): Promise<{ buffer: Buffer; fileName: string }> {
+  const { report, sourcePdfBytes, audience, includeIntegrity } = params;
+  if (report.paperGradingResult && sourcePdfBytes) {
+    return generateMarkedPaperPdfBuffer({
+      report,
+      grading: report.paperGradingResult,
+      sourcePdfBytes,
+      includeIntegrity,
+      audience
+    });
+  }
+  const res = generateReportPdfBytes(report, { includeIntegrity, audience });
+  return {
+    buffer: Buffer.from(res.bytes),
+    fileName: res.fileName
+  };
+}
+
+router.get('/:id/marked-pdf', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const reportId = String(req.params.id || '');
+    const authUser = res.locals.authUser as User | undefined;
+    const authorizedAdmin = isExplicitAdminAuthorized(req, res);
+
+    const asset = await getPaperAssetForReport(reportId, authUser ?? null, authorizedAdmin);
+    if (!asset || !asset.report.paperGradingResult) {
+      res.status(404).json({
+        success: false,
+        code: 'MARKED_PDF_UNAVAILABLE',
+        error: 'No marked paper PDF is available for this report.'
+      });
+      return;
+    }
+
+    const isStaff = Boolean(
+      authorizedAdmin || authUser?.role === 'ADMIN' || authUser?.role === 'INSTRUCTOR'
+    );
+    const pdf = await generateMarkedPaperPdfBuffer({
+      report: asset.report,
+      grading: asset.report.paperGradingResult,
+      sourcePdfBytes: asset.sourcePdf,
+      includeIntegrity: isStaff,
+      audience: isStaff ? 'instructor' : 'student'
+    });
+
+    const disposition = req.query.inline === '1' ? 'inline' : 'attachment';
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `${disposition}; filename="${pdf.fileName}"`);
+    res.send(pdf.buffer);
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.post(
   '/:id/send-telegram',
   singleFileUpload('pdf'),
@@ -238,9 +300,13 @@ router.post(
       // Authorize caller access without ever leaking privileged Integrity fields to response
       const ctx = await getReportAccessContext(reportId, authUser ?? null, authorizedAdmin);
 
-      // Load full report server-side so Parent & Instructor PDFs include full Academic Integrity data
-      const privilegedCtx = await getReportAccessContext(reportId, null, true);
+      // Load full report (+ raw source PDF if paper grader report) server-side
+      const [privilegedCtx, privilegedAsset] = await Promise.all([
+        getReportAccessContext(reportId, null, true),
+        getPaperAssetForReport(reportId, null, true)
+      ]);
       const baseReport = privilegedCtx.report;
+      const sourcePdfBytes = privilegedAsset?.sourcePdf ?? null;
       const body = (req.body ?? {}) as Record<string, unknown>;
 
       const studentTelegram = authorizedAdmin
@@ -280,14 +346,16 @@ router.post(
         if (!cleanedStudent || !/^-?\d+$/.test(cleanedStudent)) {
           return null;
         }
-        const stuPdf = generateReportPdfBytes(baseReport, {
-          includeIntegrity: false,
-          audience: 'student'
+        const stuPdf = await buildPdfForAudience({
+          report: baseReport,
+          sourcePdfBytes,
+          audience: 'student',
+          includeIntegrity: false
         });
         return dispatchStudentTelegramReport({
           studentInfo,
           evaluation,
-          pdfBuffer: Buffer.from(stuPdf.bytes),
+          pdfBuffer: stuPdf.buffer,
           fileName: stuPdf.fileName,
           exerciseTitle
         });
@@ -312,32 +380,37 @@ router.post(
 
         const settledReport = await waitForAiScreeningSettlement(reportId, baseReport);
 
-        const parentPdf = hasParentRecipient
-          ? generateReportPdfBytes(settledReport, {
-              includeIntegrity: true,
-              audience: 'parent'
-            })
-          : null;
-
-        const instructorPdf = hasInstructorTargets
-          ? generateReportPdfBytes(settledReport, {
-              includeIntegrity: true,
-              audience: 'instructor'
-            })
-          : null;
+        const [parentPdf, instructorPdf] = await Promise.all([
+          hasParentRecipient
+            ? buildPdfForAudience({
+                report: settledReport,
+                sourcePdfBytes,
+                audience: 'parent',
+                includeIntegrity: true
+              })
+            : Promise.resolve(null),
+          hasInstructorTargets
+            ? buildPdfForAudience({
+                report: settledReport,
+                sourcePdfBytes,
+                audience: 'instructor',
+                includeIntegrity: true
+              })
+            : Promise.resolve(null)
+        ]);
 
         return dispatchGuardianAndInstructorTelegramReports({
           studentInfo,
           evaluation,
           ...(parentPdf
             ? {
-                parentPdfBuffer: Buffer.from(parentPdf.bytes),
+                parentPdfBuffer: parentPdf.buffer,
                 parentFileName: parentPdf.fileName
               }
             : {}),
           ...(instructorPdf
             ? {
-                instructorPdfBuffer: Buffer.from(instructorPdf.bytes),
+                instructorPdfBuffer: instructorPdf.buffer,
                 instructorFileName: instructorPdf.fileName
               }
             : {}),

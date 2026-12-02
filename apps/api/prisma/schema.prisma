@@ -46,6 +46,7 @@ model User {
   telegramTargets         TelegramTarget[]     @relation("TelegramTargetOwner")
   creditTransactions      CreditTransaction[]  @relation("UserCreditTransactions")
   actedCreditTransactions CreditTransaction[]  @relation("ActorCreditTransactions")
+  ownedMarkSchemes        ReadingMarkScheme[]  @relation("MarkSchemeOwner")
 
   @@index([telegramId])
   @@index([role, accountStatus])
@@ -284,6 +285,7 @@ model Exercise {
   description      String?
   totalMarks       Int
   integrityEnabled Boolean         @default(true)
+  isSystemPaperTool Boolean        @default(false)
   createdAt        DateTime        @default(now())
   updatedAt        DateTime        @default(now()) @updatedAt
   promptVersions   PromptVersion[]
@@ -340,6 +342,7 @@ model Submission {
   createdAt         DateTime            @default(now())
   updatedAt         DateTime            @updatedAt
   report            EvaluationReport?
+  paperAsset        PaperSubmissionAsset?
   creditTransactions CreditTransaction[]
 
   @@index([exerciseId, createdAt])
@@ -435,6 +438,7 @@ model EvaluationReport {
   errors               Json
   contentFeedback      Json
   correctedVersion     String             @db.Text
+  paperGradingResult   Json?
   provider             String
   model                String
   promptTokens         Int?
@@ -462,4 +466,53 @@ model EvaluationReport {
   createdAt            DateTime           @default(now())
 
   @@index([aiDetectionFlagged, createdAt])
+}
+
+model UniversalPromptExercise {
+  id                   String        @id @default(cuid())
+  skill                ExerciseSkill
+  code                 String
+  title                String
+  subtitle             String?
+  sortOrder            Int           @default(1)
+  isActive             Boolean       @default(true)
+  totalMarks           Int
+  contentMax           Int?
+  languageMax          Int?
+  questionRange        String?
+  attachPdfToEvaluator Boolean       @default(false)
+  prompts              Json
+  createdAt            DateTime      @default(now())
+  updatedAt            DateTime      @updatedAt
+
+  @@unique([skill, code])
+  @@index([skill, isActive, sortOrder])
+}
+
+model ReadingMarkScheme {
+  id          String   @id @default(cuid())
+  ownerId     String?
+  owner       User?    @relation("MarkSchemeOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  title       String
+  paperCode   String
+  examSession String?
+  totalMarks  Int      @default(60)
+  isActive    Boolean  @default(true)
+  sections    Json
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([ownerId, isActive])
+  @@index([paperCode])
+}
+
+model PaperSubmissionAsset {
+  id            String     @id @default(cuid())
+  submissionId  String     @unique
+  submission    Submission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  sourcePdf     Bytes
+  fileName      String
+  pageCount     Int
+  fileSizeBytes Int
+  createdAt     DateTime   @default(now())
 }

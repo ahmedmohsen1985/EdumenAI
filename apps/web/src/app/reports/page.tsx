@@ -263,7 +263,11 @@ export default function ReportsArchivePage(): React.ReactElement {
                         </div>
                       </td>
                       <td className="px-5 py-4">
-                        <span className="glass-pill uppercase">{item.exerciseCode}</span>
+                        <span className="glass-pill uppercase">
+                          {item.paperGradingResult
+                            ? `Full Paper · ${item.paperGradingResult.skill === 'WRITING' ? 'Writing' : 'Reading'}`
+                            : item.exerciseCode}
+                        </span>
                       </td>
                       <td className="whitespace-nowrap px-5 py-4 font-bold tabular-nums text-zinc-900">
                         {item.marks.total} / {item.marks.total_max}

@@ -22,6 +22,7 @@ import {
 } from '../lib/api';
 import { getCached, isCacheFresh } from '../lib/client-cache';
 import { useAuth } from './auth/AuthProvider';
+import { PaperGraderSkillWidget } from './paper-grader/PaperGraderSkillWidget';
 import { PageEntrance, SlidingTabButton, StaggerCard, StaggerGrid } from './ui/MotionPrimitives';
 
 interface SkillTabConfig {
@@ -231,6 +232,9 @@ export function ExercisesHub(): React.ReactElement {
           <p className="mt-0.5 text-sm text-zinc-600">{activeTabMeta.description}</p>
         </div>
       </div>
+
+      {/* Featured Universal Full-Paper Grader Widget (Writing & Reading) */}
+      <PaperGraderSkillWidget skill={activeSkill} />
 
       {/* Error State */}
       {error && (

@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
   AlertTriangle,
+  BookOpen,
   Bot,
   Clock,
   Cpu,
@@ -25,6 +26,7 @@ const INSTRUCTOR_NAV_ITEMS = [
   { href: '/instructor', label: 'Overview', icon: LayoutDashboard, exact: true },
   { href: '/instructor/submissions', label: 'Submissions', icon: FileText, exact: false },
   { href: '/instructor/exercises', label: 'My Exercises', icon: Layers, exact: false },
+  { href: '/instructor/mark-schemes', label: 'Mark Schemes', icon: BookOpen, exact: false },
   { href: '/instructor/students', label: 'My Students', icon: Users, exact: false },
   { href: '/instructor/ai-models', label: 'AI Models', icon: Cpu, exact: false },
   { href: '/instructor/telegram', label: 'Telegram Groups', icon: Bot, exact: false }

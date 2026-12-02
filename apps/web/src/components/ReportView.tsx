@@ -17,6 +17,8 @@ import {
   CheckCircle2,
   ChevronDown,
   Download,
+  Eye,
+  EyeOff,
   FileText,
   Image as ImageIcon,
   Info,
@@ -36,8 +38,10 @@ import {
   type TelegramDispatchResult
 } from '../lib/api';
 import { generateReportPdf } from '../lib/pdf';
+import { fetchMarkedPdfBlob } from '../lib/paper-grader-api';
 import { useAuth } from './auth/AuthProvider';
 import { HighlightedText } from './HighlightedText';
+import { PaperReportBreakdown } from './paper-grader/PaperReportBreakdown';
 import { IntegrityAuditBadge, countTelemetryFlags } from './reports/IntegrityAuditBadge';
 import { PageEntrance, SPRING_GENTLE, SPRING_SNAPPY } from './ui/MotionPrimitives';
 
@@ -137,6 +141,18 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [isRescanningAi, setIsRescanningAi] = useState<boolean>(false);
   const [aiRescanError, setAiRescanError] = useState<string | null>(null);
+  const [isDownloadingPdf, setIsDownloadingPdf] = useState<boolean>(false);
+  const [showMarkedPreview, setShowMarkedPreview] = useState<boolean>(false);
+  const [markedPreviewUrl, setMarkedPreviewUrl] = useState<string | null>(null);
+  const [isLoadingPreview, setIsLoadingPreview] = useState<boolean>(false);
+
+  useEffect(() => {
+    return () => {
+      if (markedPreviewUrl) {
+        URL.revokeObjectURL(markedPreviewUrl);
+      }
+    };
+  }, [markedPreviewUrl]);
 
   const isStaff = user?.role === 'ADMIN' || user?.role === 'INSTRUCTOR';
   const aiStatus = report?.aiDetection?.status;
@@ -244,11 +260,15 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
 
     const runAutoDispatch = async (): Promise<void> => {
       try {
-        const { blob, fileName } = generateReportPdf(report);
-        const result = await sendReportToTelegram(report.id, {
-          pdfBlob: blob,
-          fileName
-        });
+        const result = report.hasMarkedPdf
+          ? await sendReportToTelegram(report.id, {})
+          : await (() => {
+              const { blob, fileName } = generateReportPdf(report);
+              return sendReportToTelegram(report.id, {
+                pdfBlob: blob,
+                fileName
+              });
+            })();
         if (!cancelled) {
           setTelegramStatus(buildDispatchStatus(result, true));
         }
@@ -275,13 +295,56 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
     };
   }, [report]);
 
-  const handleDownloadPdf = (): void => {
-    if (!report) return;
-    const { doc, fileName } = generateReportPdf(report, {
-      includeIntegrity: isStaff,
-      audience: isStaff ? 'instructor' : 'student'
-    });
-    doc.save(fileName);
+  const handleDownloadPdf = async (): Promise<void> => {
+    if (!report || isDownloadingPdf) return;
+    if (!report.hasMarkedPdf) {
+      const { doc, fileName } = generateReportPdf(report, {
+        includeIntegrity: isStaff,
+        audience: isStaff ? 'instructor' : 'student'
+      });
+      doc.save(fileName);
+      return;
+    }
+
+    setIsDownloadingPdf(true);
+    try {
+      const { blob, fileName } = await fetchMarkedPdfBlob(report.id, false);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+    } catch (err: unknown) {
+      setDeleteError(err instanceof Error ? err.message : 'Failed to download Marked PDF.');
+    } finally {
+      setIsDownloadingPdf(false);
+    }
+  };
+
+  const handleToggleMarkedPreview = async (): Promise<void> => {
+    if (!report || !report.hasMarkedPdf || isLoadingPreview) return;
+    if (showMarkedPreview) {
+      setShowMarkedPreview(false);
+      return;
+    }
+    if (markedPreviewUrl) {
+      setShowMarkedPreview(true);
+      return;
+    }
+    setIsLoadingPreview(true);
+    try {
+      const { blob } = await fetchMarkedPdfBlob(report.id, true);
+      const url = URL.createObjectURL(blob);
+      setMarkedPreviewUrl(url);
+      setShowMarkedPreview(true);
+    } catch (err: unknown) {
+      setDeleteError(err instanceof Error ? err.message : 'Failed to preview Marked PDF.');
+    } finally {
+      setIsLoadingPreview(false);
+    }
   };
 
   const handleDeleteReport = async (): Promise<void> => {
@@ -306,11 +369,15 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
     setIsSendingTelegram(true);
     setTelegramStatus(null);
     try {
-      const { blob, fileName } = generateReportPdf(report);
-      const result = await sendReportToTelegram(report.id, {
-        pdfBlob: blob,
-        fileName
-      });
+      const result = report.hasMarkedPdf
+        ? await sendReportToTelegram(report.id, {})
+        : await (() => {
+            const { blob, fileName } = generateReportPdf(report);
+            return sendReportToTelegram(report.id, {
+              pdfBlob: blob,
+              fileName
+            });
+          })();
       setTelegramStatus(buildDispatchStatus(result, false));
     } catch (err: unknown) {
       setTelegramStatus({
@@ -406,10 +473,37 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" onClick={handleDownloadPdf} className="glass-btn-primary">
-            <Download className="h-4 w-4" />
-            Download PDF Report
+          <button
+            type="button"
+            disabled={isDownloadingPdf}
+            onClick={() => void handleDownloadPdf()}
+            className="glass-btn-primary disabled:opacity-60"
+          >
+            {isDownloadingPdf ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Download className="h-4 w-4" />
+            )}
+            {report.hasMarkedPdf ? 'Download Marked PDF' : 'Download PDF Report'}
           </button>
+
+          {report.hasMarkedPdf && (
+            <button
+              type="button"
+              disabled={isLoadingPreview}
+              onClick={() => void handleToggleMarkedPreview()}
+              className="glass-btn-secondary disabled:opacity-60"
+            >
+              {isLoadingPreview ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : showMarkedPreview ? (
+                <EyeOff className="h-4 w-4" />
+              ) : (
+                <Eye className="h-4 w-4" />
+              )}
+              {showMarkedPreview ? 'Hide Marked PDF' : 'Preview Marked PDF'}
+            </button>
+          )}
 
           <button type="button" onClick={handlePrint} className="glass-btn-secondary">
             <Printer className="h-4 w-4" />
@@ -509,8 +603,17 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full bg-zinc-900 px-2.5 py-0.5 text-xs font-bold uppercase tracking-wide text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]">
-                {report.exerciseCode}
+                {report.paperGradingResult
+                  ? `Full Paper · ${report.paperGradingResult.skill === 'WRITING' ? 'Writing' : 'Reading'}`
+                  : report.exerciseCode}
               </span>
+              {report.paperGradingResult && (
+                <span className="glass-pill text-[11px] font-semibold">
+                  {report.paperGradingResult.selectedExerciseCodes
+                    .map((c) => c.toUpperCase())
+                    .join(', ')}
+                </span>
+              )}
               <span className="text-xs font-medium text-zinc-500">
                 Version {report.promptVersion} · {formattedDate}
               </span>
@@ -530,8 +633,34 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
         </div>
       </div>
 
-      {/* Marks Overview (3 Cards) */}
-      <div className="grid gap-4 sm:grid-cols-3">
+      {report.hasMarkedPdf && showMarkedPreview && markedPreviewUrl && (
+        <section className="glass-panel overflow-hidden p-4 print:hidden">
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <h2 className="text-sm font-bold text-zinc-950">
+              Annotated Marked PDF Preview (Clean Student View)
+            </h2>
+            <button
+              type="button"
+              onClick={() => setShowMarkedPreview(false)}
+              className="text-xs font-semibold text-zinc-500 hover:text-zinc-900"
+            >
+              Close Preview
+            </button>
+          </div>
+          <iframe
+            src={markedPreviewUrl}
+            title="Annotated Marked PDF Preview"
+            className="h-[780px] w-full rounded-2xl border border-zinc-900/10 bg-white shadow-sm"
+          />
+        </section>
+      )}
+
+      {report.paperGradingResult ? (
+        <PaperReportBreakdown result={report.paperGradingResult} />
+      ) : (
+        <>
+          {/* Marks Overview (3 Cards) */}
+          <div className="grid gap-4 sm:grid-cols-3">
         <div className="rounded-2xl border border-zinc-700/60 bg-gradient-to-br from-zinc-800/95 to-zinc-950/95 p-5 text-white shadow-glass-lg ring-1 ring-zinc-900/10 backdrop-blur-xl">
           <div className="text-xs font-bold uppercase tracking-wider text-zinc-400">
             Total Mark
@@ -651,9 +780,14 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
           <HighlightedText html={report.correctedVersion} />
         </div>
       </section>
+        </>
+      )}
 
       {/* Modular Academic Integrity Audit Card (ADMIN / INSTRUCTOR ONLY — NEVER shown to Students) */}
-      {isStaff && (() => {
+      {isStaff &&
+        (report.paperGradingResult?.skill !== 'READING' ||
+          Boolean(report.aiDetection) ||
+          Boolean(report.integrityLog)) && (() => {
         const log = report.integrityLog ?? null;
         const ai = report.aiDetection ?? null;
         const aiResult = ai?.result ?? null;

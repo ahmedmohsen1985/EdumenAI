@@ -11,7 +11,9 @@ import {
   type MediaAttachment,
   type PersistedReport,
   type StudentInfo,
-  type TranscriptionMeta
+  type TranscriptionMeta,
+  UniversalPaperGradingResultSchema,
+  type UniversalPaperGradingResult
 } from '@edumenai/shared';
 import { appCache } from '../lib/cache.js';
 import { prisma, TX_OPTIONS } from '../lib/prisma.js';
@@ -48,6 +50,13 @@ export interface CreateEvaluatedSubmissionParams {
   estimatedCostUsd?: number | null;
   creditsCharged?: number | null;
   includeInternalAiMeta?: boolean;
+  paperGradingResult?: UniversalPaperGradingResult | null;
+  paperAsset?: {
+    sourcePdf: Buffer;
+    fileName: string;
+    pageCount: number;
+    fileSizeBytes: number;
+  } | null;
   evaluationResult: PipelineEvaluationResult;
 }
 
@@ -111,6 +120,11 @@ const REPORT_INCLUDE = {
           telegramId: true,
           parentTelegramId: true,
           parentPhone: true
+        }
+      },
+      paperAsset: {
+        select: {
+          id: true
         }
       }
     }
@@ -221,6 +235,11 @@ function mapReportToPersisted(
     }
   }
 
+  const parsedPaperResult =
+    record.paperGradingResult != null
+      ? UniversalPaperGradingResultSchema.safeParse(record.paperGradingResult)
+      : null;
+
   return {
     id: record.id,
     submissionId: submission.id,
@@ -257,6 +276,8 @@ function mapReportToPersisted(
       ? (record.contentFeedback as string[])
       : [],
     correctedVersion: record.correctedVersion,
+    paperGradingResult: parsedPaperResult?.success ? parsedPaperResult.data : null,
+    hasMarkedPdf: Boolean(submission.paperAsset?.id),
     provider: includeInternalAiMeta ? record.provider : null,
     model: includeInternalAiMeta ? record.model : null,
     promptTokens: includeInternalAiMeta ? record.promptTokens : null,
@@ -300,6 +321,18 @@ export async function createEvaluatedSubmission(
       }
     });
 
+    if (params.paperAsset) {
+      await tx.paperSubmissionAsset.create({
+        data: {
+          submissionId: submission.id,
+          sourcePdf: new Uint8Array(params.paperAsset.sourcePdf),
+          fileName: params.paperAsset.fileName,
+          pageCount: params.paperAsset.pageCount,
+          fileSizeBytes: params.paperAsset.fileSizeBytes
+        }
+      });
+    }
+
     const evaluationReport = await tx.evaluationReport.create({
       data: {
         submissionId: submission.id,
@@ -313,6 +346,9 @@ export async function createEvaluatedSubmission(
         errors: report.errors as unknown as Prisma.InputJsonValue,
         contentFeedback: report.content_feedback as unknown as Prisma.InputJsonValue,
         correctedVersion: report.corrected_version,
+        ...(params.paperGradingResult !== undefined
+          ? { paperGradingResult: params.paperGradingResult as unknown as Prisma.InputJsonValue }
+          : {}),
         provider,
         model,
         promptTokens: usage.promptTokens ?? null,
@@ -515,6 +551,29 @@ export async function getReportAccessContext(
 export async function getReportById(id: string): Promise<PersistedReport> {
   const ctx = await getReportAccessContext(id, null, true);
   return ctx.report;
+}
+
+export async function getPaperAssetForReport(
+  id: string,
+  viewerUser?: User | null,
+  isAdminOverride = false
+): Promise<{
+  report: PersistedReport;
+  sourcePdf: Buffer;
+  fileName: string;
+  pageCount: number;
+} | null> {
+  const ctx = await getReportAccessContext(id, viewerUser ?? null, isAdminOverride);
+  const asset = await prisma.paperSubmissionAsset.findUnique({
+    where: { submissionId: ctx.report.submissionId }
+  });
+  if (!asset) return null;
+  return {
+    report: ctx.report,
+    sourcePdf: Buffer.from(asset.sourcePdf),
+    fileName: asset.fileName,
+    pageCount: asset.pageCount
+  };
 }
 
 export async function deleteReportById(

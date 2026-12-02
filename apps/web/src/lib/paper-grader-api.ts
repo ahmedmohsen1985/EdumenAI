@@ -1,0 +1,246 @@
+import type {
+  PersistedReport,
+  ReadingMarkSchemeView,
+  UniversalPaperSkill,
+  UniversalPromptExerciseView,
+  UpsertReadingMarkScheme,
+  UpsertUniversalPromptExercise
+} from '@edumenai/shared';
+import { adminFetch, getAdminAuthHeaders } from './admin-auth';
+import { ApiError, apiFetch, getApiUrl } from './api';
+
+interface ApiEnvelope<T> {
+  success?: boolean;
+  data?: T;
+  error?: string;
+  code?: string;
+}
+
+function unwrap<T>(payload: unknown): T {
+  if (
+    payload &&
+    typeof payload === 'object' &&
+    'data' in payload &&
+    (payload as ApiEnvelope<T>).data !== undefined
+  ) {
+    return (payload as ApiEnvelope<T>).data as T;
+  }
+  return payload as T;
+}
+
+export interface PaperGraderConfigPayload {
+  skill: UniversalPaperSkill;
+  exercises: UniversalPromptExerciseView[];
+  markSchemes: ReadingMarkSchemeView[];
+}
+
+export interface PaperGraderSubmitResponse {
+  reportId: string;
+  submissionId: string;
+  report: PersistedReport;
+  credits?: {
+    chargedCredits: number;
+    remainingBalance: number;
+  } | null;
+}
+
+export type MarkSchemeScope = 'admin' | 'instructor';
+
+function scopedFetch<T>(
+  scope: MarkSchemeScope,
+  path: string,
+  options: RequestInit & { timeoutMs?: number } = {}
+): Promise<T> {
+  if (scope === 'admin') {
+    return adminFetch<T>(path, options);
+  }
+  return apiFetch<T>(path, options);
+}
+
+export async function fetchPaperGraderConfig(
+  skill: UniversalPaperSkill,
+  instructorId?: string | null
+): Promise<PaperGraderConfigPayload> {
+  const qs =
+    instructorId && instructorId.trim()
+      ? `?instructorId=${encodeURIComponent(instructorId.trim())}`
+      : '';
+  const res = await apiFetch<unknown>(
+    `/api/paper-grader/config/${encodeURIComponent(skill.toLowerCase())}${qs}`,
+    {
+      headers: getAdminAuthHeaders()
+    }
+  );
+  return unwrap<PaperGraderConfigPayload>(res);
+}
+
+export async function submitUniversalPaper(input: {
+  skill: UniversalPaperSkill;
+  selectedExerciseCodes: string[];
+  pdfFile: File;
+  instructorId?: string | null;
+  markSchemeId?: string | null;
+}): Promise<PaperGraderSubmitResponse> {
+  const form = new FormData();
+  form.append('pdf', input.pdfFile);
+  form.append('skill', input.skill);
+  form.append('selectedExerciseCodes', JSON.stringify(input.selectedExerciseCodes));
+  if (input.instructorId && input.instructorId.trim()) {
+    form.append('instructorId', input.instructorId.trim());
+  }
+  if (input.markSchemeId && input.markSchemeId.trim()) {
+    form.append('markSchemeId', input.markSchemeId.trim());
+  }
+
+  const res = await apiFetch<unknown>('/api/paper-grader/submit', {
+    method: 'POST',
+    headers: getAdminAuthHeaders(),
+    body: form,
+    timeoutMs: 240_000
+  });
+  return unwrap<PaperGraderSubmitResponse>(res);
+}
+
+export async function fetchAdminUniversalPrompts(
+  skill?: UniversalPaperSkill
+): Promise<UniversalPromptExerciseView[]> {
+  const qs = skill ? `?skill=${encodeURIComponent(skill)}` : '';
+  const res = await adminFetch<unknown>(`/api/paper-grader/admin/prompts${qs}`);
+  return unwrap<UniversalPromptExerciseView[]>(res);
+}
+
+export async function createAdminUniversalPrompt(
+  payload: UpsertUniversalPromptExercise
+): Promise<UniversalPromptExerciseView> {
+  const res = await adminFetch<unknown>('/api/paper-grader/admin/prompts', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+  return unwrap<UniversalPromptExerciseView>(res);
+}
+
+export async function updateAdminUniversalPrompt(
+  id: string,
+  payload: UpsertUniversalPromptExercise
+): Promise<UniversalPromptExerciseView> {
+  const res = await adminFetch<unknown>(
+    `/api/paper-grader/admin/prompts/${encodeURIComponent(id)}`,
+    {
+      method: 'PUT',
+      body: JSON.stringify(payload)
+    }
+  );
+  return unwrap<UniversalPromptExerciseView>(res);
+}
+
+export async function deleteAdminUniversalPrompt(
+  id: string
+): Promise<{ deleted: boolean; id: string }> {
+  const res = await adminFetch<unknown>(
+    `/api/paper-grader/admin/prompts/${encodeURIComponent(id)}`,
+    {
+      method: 'DELETE'
+    }
+  );
+  return unwrap<{ deleted: boolean; id: string }>(res);
+}
+
+export async function fetchMarkSchemes(
+  scope: MarkSchemeScope
+): Promise<ReadingMarkSchemeView[]> {
+  const res = await scopedFetch<unknown>(scope, `/api/paper-grader/${scope}/mark-schemes`);
+  return unwrap<ReadingMarkSchemeView[]>(res);
+}
+
+export async function createMarkScheme(
+  scope: MarkSchemeScope,
+  payload: UpsertReadingMarkScheme
+): Promise<ReadingMarkSchemeView> {
+  const res = await scopedFetch<unknown>(scope, `/api/paper-grader/${scope}/mark-schemes`, {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+  return unwrap<ReadingMarkSchemeView>(res);
+}
+
+export async function updateMarkScheme(
+  scope: MarkSchemeScope,
+  id: string,
+  payload: UpsertReadingMarkScheme
+): Promise<ReadingMarkSchemeView> {
+  const res = await scopedFetch<unknown>(
+    scope,
+    `/api/paper-grader/${scope}/mark-schemes/${encodeURIComponent(id)}`,
+    {
+      method: 'PUT',
+      body: JSON.stringify(payload)
+    }
+  );
+  return unwrap<ReadingMarkSchemeView>(res);
+}
+
+export async function deleteMarkScheme(
+  scope: MarkSchemeScope,
+  id: string
+): Promise<{ deleted: boolean; id: string }> {
+  const res = await scopedFetch<unknown>(
+    scope,
+    `/api/paper-grader/${scope}/mark-schemes/${encodeURIComponent(id)}`,
+    {
+      method: 'DELETE'
+    }
+  );
+  return unwrap<{ deleted: boolean; id: string }>(res);
+}
+
+export async function extractMarkSchemeFromPdf(
+  scope: MarkSchemeScope,
+  pdfFile: File
+): Promise<UpsertReadingMarkScheme> {
+  const form = new FormData();
+  form.append('pdf', pdfFile);
+  const res = await scopedFetch<unknown>(
+    scope,
+    `/api/paper-grader/${scope}/mark-schemes/extract`,
+    {
+      method: 'POST',
+      body: form,
+      timeoutMs: 120_000
+    }
+  );
+  return unwrap<UpsertReadingMarkScheme>(res);
+}
+
+export async function fetchMarkedPdfBlob(
+  reportId: string,
+  inline = false
+): Promise<{ blob: Blob; fileName: string }> {
+  const qs = inline ? '?inline=1' : '';
+  const res = await fetch(
+    getApiUrl(`/api/reports/${encodeURIComponent(reportId)}/marked-pdf${qs}`),
+    {
+      method: 'GET',
+      credentials: 'include',
+      headers: getAdminAuthHeaders()
+    }
+  );
+
+  if (!res.ok) {
+    let errMsg = `Failed to load Marked PDF (${res.status})`;
+    let errCode: string | undefined;
+    try {
+      const json = (await res.json()) as { error?: string; code?: string };
+      if (json?.error) errMsg = json.error;
+      if (json?.code) errCode = json.code;
+    } catch {
+      // Ignore non-JSON error body
+    }
+    throw new ApiError(errMsg, res.status, errCode);
+  }
+
+  const blob = await res.blob();
+  const disposition = res.headers.get('content-disposition') || '';
+  const match = /filename="?([^"]+)"?/i.exec(disposition);
+  const fileName = match?.[1] || `Marked_Paper_${reportId.slice(0, 8)}.pdf`;
+  return { blob, fileName };
+}

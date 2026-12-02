@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { IntegrityLogSchema } from './credits.schema.js';
 import { AiDetectionReportViewSchema } from './integrity.schema.js';
 import { MarkingReportSchema } from './marking-report.schema.js';
+import { UniversalPaperGradingResultSchema } from './paper-grader.schema.js';
 import { TranscriptionSchema } from './transcription.schema.js';
 
 /**
@@ -126,6 +127,8 @@ export const PersistedReportSchema = z.object({
   errors: MarkingReportSchema.shape.errors,
   contentFeedback: z.array(z.string()),
   correctedVersion: z.string(),
+  paperGradingResult: UniversalPaperGradingResultSchema.nullable().optional(),
+  hasMarkedPdf: z.boolean().optional(),
   provider: z.string().nullable(),
   model: z.string().nullable(),
   promptTokens: z.number().int().nullable(),

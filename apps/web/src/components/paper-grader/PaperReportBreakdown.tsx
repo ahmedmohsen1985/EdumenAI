@@ -60,6 +60,155 @@ function truncatePreview(text: string | null | undefined, maxLen = 58): string {
   return `${clean.slice(0, maxLen - 1)}…`;
 }
 
+const GENERIC_WRITING_WRAPPERS =
+  /^(?:extended\s+structured\s+writing|structured\s+writing|descriptive\s+writing|transactional\s+writing|functional\s+writing|persuasive\s+writing|discursive\s+writing|argumentative\s+writing|creative\s+writing|writing\s+task\s*\d*)$/i;
+
+function cleanTopicLabel(raw: string | null | undefined): string {
+  const trimmed = (raw || '').replace(/\s+/g, ' ').trim();
+  if (!trimmed) return 'Task';
+
+  const parenMatch = /^([^(]+?)\s*\(([^)]+)\)\s*$/.exec(trimmed);
+  if (parenMatch) {
+    const outer = parenMatch[1]!.trim();
+    const inner = parenMatch[2]!.trim();
+    if (GENERIC_WRITING_WRAPPERS.test(outer) && inner) {
+      const primaryInner = inner
+        .split(/[:–—-]/)[0]!
+        .replace(/\s+(?:to|about|on|for)\s+.+$/i, '')
+        .trim();
+      if (primaryInner) {
+        return primaryInner.length > 34 ? primaryInner.slice(0, 34).trim() : primaryInner;
+      }
+    }
+    if (outer) {
+      return outer.length > 34 ? outer.slice(0, 34).trim() : outer;
+    }
+  }
+
+  const stripped = trimmed.replace(/\s*\([^)]*\)/g, '').replace(/\s+/g, ' ').trim();
+  if (!stripped) return trimmed.slice(0, 34).trim();
+  return stripped.length > 34 ? stripped.slice(0, 34).trim() : stripped;
+}
+
+const ABBREV_SENTINEL = '\uE000';
+
+function splitIntoSentences(text: string): string[] {
+  const cleaned = text.replace(/\s+/g, ' ').trim();
+  if (!cleaned) return [];
+
+  const protectedText = cleaned
+    .replace(/\b(e\.g|i\.e|etc|Mr|Mrs|Ms|Dr|Prof|vs|No|pp|p|Fig|St)\./gi, `$1${ABBREV_SENTINEL}`)
+    .replace(/(\d)\.(\d)/g, `$1${ABBREV_SENTINEL}$2`);
+
+  return protectedText
+    .split(/(?<=[.!?]["']?)\s+(?=[A-Z0-9"'(])/)
+    .map((s) => s.split(ABBREV_SENTINEL).join('.').trim())
+    .filter((s) => s.length > 1);
+}
+
+interface StructuredExaminerNote {
+  contentPoints: string[];
+  languagePoints: string[];
+  nextStepPoints: string[];
+  generalPoints: string[];
+}
+
+const NEXT_STEP_LEAD_RE =
+  /^(?:To move up|To reach the next|To improve|To push|To gain|The (?:two |main |key )?biggest upgrade|Next step|Focus on|Try to)\b/i;
+
+const BARE_LEVEL_ONLY_RE =
+  /^(?:(?:Content|Language)\s*:?\s*)?(?:is\s+)?(?:Level\s*\d+(?:\s*\(\d+\/\d+\))?|\d+\/\d+(?:\s*\(Level\s*\d+\))?)\.?$/i;
+
+function parseStructuredExaminerNote(note: string | null | undefined): StructuredExaminerNote {
+  const result: StructuredExaminerNote = {
+    contentPoints: [],
+    languagePoints: [],
+    nextStepPoints: [],
+    generalPoints: []
+  };
+  const safe = (note || '').replace(/\s+/g, ' ').trim();
+  if (!safe) return result;
+
+  const sectionRe =
+    /(?:^|\s)(Content(?:\s+is\s+Level|\s*\(|\s+\d+\/\d+|\s*:)|Language(?:\s+is\s+Level|\s*\(|\s+\d+\/\d+|\s*:))/gi;
+
+  const matches: Array<{ index: number; kind: 'content' | 'language' }> = [];
+  let m: RegExpExecArray | null;
+  while ((m = sectionRe.exec(safe)) !== null) {
+    const token = m[1]!;
+    const offset = m.index + (m[0].length - token.length);
+    matches.push({
+      index: offset,
+      kind: /^content/i.test(token) ? 'content' : 'language'
+    });
+  }
+
+  const chunks: Array<{ kind: 'content' | 'language' | 'general'; text: string }> = [];
+  if (matches.length === 0) {
+    chunks.push({ kind: 'general', text: safe });
+  } else {
+    const leading = safe.slice(0, matches[0]!.index).trim();
+    if (leading) chunks.push({ kind: 'general', text: leading });
+    for (let i = 0; i < matches.length; i++) {
+      const start = matches[i]!.index;
+      const end = i + 1 < matches.length ? matches[i + 1]!.index : safe.length;
+      const body = safe.slice(start, end).trim();
+      if (body) chunks.push({ kind: matches[i]!.kind, text: body });
+    }
+  }
+
+  for (const chunk of chunks) {
+    const strippedLead =
+      chunk.kind === 'content'
+        ? chunk.text.replace(/^Content(?:\s*\([^)]+\))?(?:\s+\d+\/\d+)?\s*:\s*/i, '').trim()
+        : chunk.kind === 'language'
+          ? chunk.text.replace(/^Language(?:\s*\([^)]+\))?(?:\s+\d+\/\d+)?\s*:\s*/i, '').trim()
+          : chunk.text;
+
+    const rawSentences = splitIntoSentences(strippedLead);
+    const filtered =
+      rawSentences.length > 1
+        ? rawSentences.filter((s, idx) => !(idx === 0 && BARE_LEVEL_ONLY_RE.test(s)))
+        : rawSentences;
+
+    for (const sentence of filtered) {
+      if (NEXT_STEP_LEAD_RE.test(sentence)) {
+        result.nextStepPoints.push(sentence);
+      } else if (chunk.kind === 'content') {
+        result.contentPoints.push(sentence);
+      } else if (chunk.kind === 'language') {
+        result.languagePoints.push(sentence);
+      } else {
+        result.generalPoints.push(sentence);
+      }
+    }
+  }
+
+  return result;
+}
+
+function dedupeNextStepText(
+  revisionTip: string | null | undefined,
+  nextStepPoints: readonly string[]
+): string | null {
+  const tip = (revisionTip || '').replace(/\s+/g, ' ').trim();
+  const extra = nextStepPoints
+    .map((p) => p.replace(/\s+/g, ' ').trim())
+    .filter((p) => {
+      if (!p) return false;
+      if (!tip) return true;
+      const normTip = tip.toLowerCase();
+      const normP = p.toLowerCase();
+      return (
+        !normTip.includes(normP.slice(0, Math.min(36, normP.length))) &&
+        !normP.includes(normTip.slice(0, Math.min(36, normTip.length)))
+      );
+    });
+
+  const combined = [tip, ...extra].filter(Boolean).join(' ');
+  return combined || null;
+}
+
 export function PaperReportBreakdown({
   result
 }: PaperReportBreakdownProps): React.ReactElement {
@@ -309,7 +458,9 @@ export function PaperReportBreakdown({
                       <span className="font-mono text-xs font-bold text-zinc-500">
                         {String(idx + 1).padStart(2, '0')}
                       </span>
-                      <span className="text-sm font-bold text-zinc-950">{focus.topic}</span>
+                      <span className="text-sm font-bold text-zinc-950">
+                        {cleanTopicLabel(focus.topic)}
+                      </span>
                       <span className="rounded-full border border-zinc-200/80 bg-zinc-50 px-2 py-0.5 font-mono text-[11px] font-semibold text-zinc-600">
                         {focus.questionRef}
                       </span>
@@ -464,7 +615,7 @@ export function PaperReportBreakdown({
                           Pg {q.pageNumber}
                         </td>
                         <td className="px-3 py-3.5 text-xs font-semibold text-zinc-900">
-                          {q.topic}
+                          {cleanTopicLabel(q.topic)}
                         </td>
                         <td className="max-w-[200px] px-3 py-3.5 text-xs text-zinc-700">
                           <span className="block truncate" title={q.studentAnswer || ''}>
@@ -586,6 +737,17 @@ export function PaperReportBreakdown({
 
 function WritingTaskEditorialCard({ q }: { q: PaperQuestion }): React.ReactElement {
   const sem = getSemanticStyles(q.awardedMarks, q.maxMarks);
+  const parsedNote = parseStructuredExaminerNote(q.examinerNote);
+  const mergedNextStep = dedupeNextStepText(q.revisionTip, parsedNote.nextStepPoints);
+  const hasVerdictContent =
+    parsedNote.contentPoints.length > 0 ||
+    parsedNote.languagePoints.length > 0 ||
+    parsedNote.generalPoints.length > 0 ||
+    Boolean(mergedNextStep);
+
+  const correctedHtml = q.correctedVersion ?? '';
+  const hasCorrections = /<mark(?:\s+[^>]*)?>/i.test(correctedHtml);
+  const hasEnhancements = /<(?:ins|suggest)(?:\s+[^>]*)?>/i.test(correctedHtml);
 
   return (
     <article className="relative overflow-hidden rounded-2xl border border-zinc-900/[0.08] bg-white/85 shadow-sm">
@@ -601,7 +763,9 @@ function WritingTaskEditorialCard({ q }: { q: PaperQuestion }): React.ReactEleme
           <span className="rounded-lg bg-zinc-900 px-2.5 py-1 font-mono text-xs font-bold uppercase text-white">
             {formatExerciseLabel(q.exerciseCode)} · Q{q.qNum}
           </span>
-          <h3 className="text-base font-bold tracking-tight text-zinc-950">{q.topic}</h3>
+          <h3 className="text-base font-bold tracking-tight text-zinc-950">
+            {cleanTopicLabel(q.topic)}
+          </h3>
           <span className="rounded-full border border-zinc-200/80 bg-white px-2.5 py-0.5 text-[11px] font-medium text-zinc-600">
             Page {q.pageNumber}
           </span>
@@ -609,13 +773,13 @@ function WritingTaskEditorialCard({ q }: { q: PaperQuestion }): React.ReactEleme
 
         <div className="flex flex-wrap items-center gap-2">
           {q.contentMax !== undefined && q.contentMax > 0 && (
-            <span className="rounded-full border border-zinc-200/80 bg-white px-2.5 py-0.5 text-xs font-semibold tabular-nums text-zinc-800">
+            <span className="rounded-full border border-blue-200/90 bg-blue-50/90 px-2.5 py-0.5 text-xs font-semibold tabular-nums text-blue-700">
               Content {q.contentMarks ?? 0}/{q.contentMax}
               {q.levelContent ? ` · ${q.levelContent}` : ''}
             </span>
           )}
           {q.languageMax !== undefined && q.languageMax > 0 && (
-            <span className="rounded-full border border-zinc-200/80 bg-white px-2.5 py-0.5 text-xs font-semibold tabular-nums text-zinc-800">
+            <span className="rounded-full border border-violet-200/90 bg-violet-50/90 px-2.5 py-0.5 text-xs font-semibold tabular-nums text-violet-700">
               Language {q.languageMarks ?? 0}/{q.languageMax}
               {q.levelLanguage ? ` · ${q.levelLanguage}` : ''}
             </span>
@@ -642,22 +806,71 @@ function WritingTaskEditorialCard({ q }: { q: PaperQuestion }): React.ReactEleme
           </div>
         </div>
 
-        {/* 3. Examiner Verdict & Revision Tip */}
-        {(q.examinerNote || q.revisionTip) && (
-          <div className="space-y-3 py-5">
+        {/* 3. Structured Color-Coded Examiner Verdict (Content / Language / Next Step) */}
+        {hasVerdictContent && (
+          <div className="space-y-4 py-5">
             <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">
               Examiner Verdict &amp; Revision Guidance
             </div>
-            {q.examinerNote && (
-              <p className="max-w-4xl text-sm leading-relaxed text-zinc-800">
-                <span className="font-bold text-zinc-950">Examiner Note: </span>
-                {q.examinerNote}
-              </p>
+
+            {parsedNote.contentPoints.length > 0 && (
+              <div className="space-y-2">
+                <span className="inline-flex items-center rounded-md border border-blue-200/90 bg-blue-50/90 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-blue-700">
+                  Content
+                </span>
+                <ul className="max-w-4xl space-y-1.5 text-sm leading-relaxed text-zinc-700">
+                  {parsedNote.contentPoints.map((pt, i) => (
+                    <li key={i} className="flex items-start gap-2.5">
+                      <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-blue-700" />
+                      <span>{pt}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
             )}
-            {q.revisionTip && (
-              <div className="max-w-4xl rounded-xl border border-amber-200/80 bg-amber-50/60 px-4 py-3 text-sm leading-relaxed text-amber-950">
-                <span className="font-bold">Revision Tip: </span>
-                {q.revisionTip}
+
+            {parsedNote.languagePoints.length > 0 && (
+              <div className="space-y-2">
+                <span className="inline-flex items-center rounded-md border border-violet-200/90 bg-violet-50/90 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-violet-700">
+                  Language
+                </span>
+                <ul className="max-w-4xl space-y-1.5 text-sm leading-relaxed text-zinc-700">
+                  {parsedNote.languagePoints.map((pt, i) => (
+                    <li key={i} className="flex items-start gap-2.5">
+                      <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-violet-700" />
+                      <span>{pt}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {parsedNote.generalPoints.length > 0 && (
+              <div className="space-y-2">
+                <span className="inline-flex items-center rounded-md border border-zinc-200 bg-zinc-100/80 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-zinc-700">
+                  Examiner Note
+                </span>
+                <ul className="max-w-4xl space-y-1.5 text-sm leading-relaxed text-zinc-700">
+                  {parsedNote.generalPoints.map((pt, i) => (
+                    <li key={i} className="flex items-start gap-2.5">
+                      <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-zinc-700" />
+                      <span>{pt}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {mergedNextStep && (
+              <div className="relative max-w-4xl overflow-hidden rounded-xl border border-amber-200/80 bg-amber-50/60 py-3 pl-4 pr-4 text-sm leading-relaxed text-amber-950">
+                <span
+                  aria-hidden="true"
+                  className="absolute inset-y-0 left-0 w-1 bg-amber-600"
+                />
+                <div className="mb-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-800">
+                  Next Step / Revision Tip
+                </div>
+                <p>{mergedNextStep}</p>
               </div>
             )}
           </div>
@@ -747,14 +960,26 @@ function WritingTaskEditorialCard({ q }: { q: PaperQuestion }): React.ReactEleme
                 Upgraded Model Response
               </span>
               <div className="flex flex-wrap items-center gap-3 text-[11px] text-zinc-500">
-                <span className="inline-flex items-center gap-1.5">
-                  <mark className="correction px-1.5 py-0.5 font-medium">Sample</mark>
-                  <span>Correction</span>
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <ins className="suggestion px-1.5 py-0.5 font-medium">Sample</ins>
-                  <span>Enhancement</span>
-                </span>
+                {!hasCorrections && !hasEnhancements ? (
+                  <span className="inline-flex items-center rounded-full border border-emerald-200/90 bg-emerald-50/90 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800">
+                    Clean Response · No Edits Required
+                  </span>
+                ) : (
+                  <>
+                    {hasCorrections && (
+                      <span className="inline-flex items-center gap-1.5">
+                        <mark className="correction px-1.5 py-0.5 font-medium">Sample</mark>
+                        <span>Correction</span>
+                      </span>
+                    )}
+                    {hasEnhancements && (
+                      <span className="inline-flex items-center gap-1.5">
+                        <ins className="suggestion px-1.5 py-0.5 font-medium">Sample</ins>
+                        <span>Enhancement</span>
+                      </span>
+                    )}
+                  </>
+                )}
               </div>
             </div>
             <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/50 px-5 py-4">

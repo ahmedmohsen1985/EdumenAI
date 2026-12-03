@@ -206,6 +206,59 @@ function compareQNums(a: string, b: string): number {
   return a.localeCompare(b);
 }
 
+const GENERIC_TOPIC_WRAPPER_RE =
+  /^(?:extended\s+structured\s+writing|structured\s+writing|transactional\s+writing|descriptive\s+writing|functional\s+writing|creative\s+writing|short\s+writing|writing\s+task|writing|reading\s+comprehension|reading\s+task|reading|exercise\s*\d+|ex\s*\d+)$/i;
+
+function normalizeConciseTopic(raw: unknown, fallback: string): string {
+  const cleanCandidate = (text: string): string => {
+    let cleaned = text
+      .trim()
+      .replace(/^(?:writing|reading)?\s*(?:exercise|ex)\s*\d+\s*[:—–-]\s*/i, '')
+      .trim();
+
+    const parenMatch = cleaned.match(/^(.+?)\s*\(([^)]+)\)\s*$/);
+    if (parenMatch) {
+      const outer = (parenMatch[1] ?? '').trim();
+      const innerRaw = (parenMatch[2] ?? '').trim();
+      const innerCore = (innerRaw.split(/[:—–]/)[0] ?? innerRaw)
+        .replace(
+          /\s+(?:to\s+a\s+friend|to\s+the\s+editor|about\s+.+|on\s+.+|regarding\s+.+)$/i,
+          ''
+        )
+        .trim();
+      cleaned = GENERIC_TOPIC_WRAPPER_RE.test(outer) && innerCore ? innerCore : outer;
+    }
+
+    if (cleaned.includes(':')) {
+      const [head, tail] = cleaned.split(':').map((s) => s.trim());
+      if (head && tail && GENERIC_TOPIC_WRAPPER_RE.test(head)) {
+        cleaned = tail;
+      } else if (head) {
+        cleaned = head;
+      }
+    }
+
+    cleaned = cleaned.replace(/\s+/g, ' ').replace(/[.,;:\-]+$/, '').trim();
+    if (cleaned.length > 32) {
+      const words = cleaned.split(' ');
+      let clipped = '';
+      for (const word of words) {
+        const next = clipped ? `${clipped} ${word}` : word;
+        if (next.length > 32) break;
+        clipped = next;
+      }
+      cleaned = clipped || cleaned.slice(0, 32).trim();
+    }
+    return cleaned;
+  };
+
+  const primary = typeof raw === 'string' ? cleanCandidate(raw) : '';
+  if (primary) return primary;
+
+  const secondary = cleanCandidate(fallback);
+  return secondary || 'General';
+}
+
 export interface GradeUniversalPaperParams {
   user: User;
   skill: UniversalPaperSkill;
@@ -577,14 +630,14 @@ export async function gradeUniversalPaperSubmission(
           'Return STRICT JSON:',
           '{',
           `  "qNum": "${qNum}",`,
-          `  "topic": "<concise task type label, e.g. Descriptive Writing (Picture Description)>",`,
+          `  "topic": "<direct 1 to 3 word task type ONLY with NO parentheses or topic subtitles, e.g. Photo Description, Informal Letter, Blog, Diary, Email, Review, Persuasive Article, Discursive Article, Argumentative Article>",`,
           `  "contentMarks": <integer 0..${contentMax}>,`,
           `  "languageMarks": <integer 0..${languageMax}>,`,
           `  "levelContent": "<e.g. Level 3>",`,
           `  "levelLanguage": "<e.g. Level 2>",`,
           '  "earnedPoints": ["<4 to 7 short concise key concepts/details credited in student answer>"],',
           '  "missedPoints": ["<concise missed/weak elements if any>"],',
-          '  "examinerNote": "<concise Oxford AQA examiner paragraph explaining both Content and Language levels, citing actual student words>",',
+          '  "examinerNote": "Content: <2 to 3 crisp direct sentences explaining Content level and citing actual student details.> Language: <2 to 3 crisp direct sentences explaining Language level, grammar/vocabulary accuracy, and student examples.>",',
           '  "revisionTip": "<1 actionable sentence if marks < maxMarks, else empty string>",',
           '  "errors": [',
           '    { "original": "...", "correction": "...", "category": "Grammar|Spelling|Punctuation|Vocabulary|Structure", "explanation": "..." }',
@@ -628,7 +681,7 @@ export async function gradeUniversalPaperSubmission(
           exerciseCode: exercise.code,
           pageNumber,
           yPercent: primaryItem?.yPercent ?? 35,
-          topic: String(parsed.topic || exercise.title),
+          topic: normalizeConciseTopic(parsed.topic, exercise.title),
           awardedMarks,
           maxMarks: exercise.totalMarks,
           contentMarks,
@@ -699,7 +752,7 @@ export async function gradeUniversalPaperSubmission(
         '      "qNum": "01",',
         '      "pageNumber": 2,',
         '      "yPercent": 55,',
-        '      "topic": "<short topic e.g. Reading Comprehension / Vocabulary in Context / Retrieving Information>",',
+        '      "topic": "<direct 1 to 3 word skill label ONLY with NO parentheses, e.g. Detail Retrieval, Vocabulary, Main Idea, Inference, True Statements, Summary>",',
         '      "awardedMarks": 1,',
         '      "maxMarks": 1,',
         '      "studentAnswer": "<what student wrote>",',
@@ -743,7 +796,10 @@ export async function gradeUniversalPaperSubmission(
           exerciseCode: exercise.code,
           pageNumber: clampInt(ocrMatch?.pageNumber ?? r.pageNumber ?? 1, 1, pageCount),
           yPercent: ocrMatch?.yPercent ?? clampInt(r.yPercent ?? 40, 5, 92),
-          topic: String(r.topic || msQ?.topic || 'Reading Comprehension'),
+          topic: normalizeConciseTopic(
+            typeof r.topic === 'string' && r.topic.trim() ? r.topic : msQ?.topic,
+            'Reading Comprehension'
+          ),
           awardedMarks,
           maxMarks,
           studentAnswer: String(ocrMatch?.studentAnswer ?? r.studentAnswer ?? ''),

@@ -86,12 +86,122 @@ function wrapTextLines(
 }
 
 /**
+ * Splits dense Examiner Note text into readable editorial paragraphs:
+ * - Always splits before "Language:" / "Language <digits>" so Content & Language commentary
+ *   appear as two distinct paragraphs.
+ * - Splits any single overly long paragraph (>360 chars) cleanly near its midpoint sentence boundary.
+ */
+function splitExaminerNoteParagraphs(raw: string): string[] {
+  const safe = pdfLibSafe(raw);
+  if (!safe) return [];
+
+  const primaryChunks = safe
+    .split(/(?=\bLanguage(?:\s*[:(]|\s+\d))/i)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const paragraphs: string[] = [];
+  for (const chunk of primaryChunks) {
+    if (chunk.length <= 360) {
+      paragraphs.push(chunk);
+      continue;
+    }
+
+    const mid = Math.floor(chunk.length / 2);
+    const minIdx = Math.floor(chunk.length * 0.25);
+    const maxIdx = Math.floor(chunk.length * 0.78);
+    let bestSplit = -1;
+    let bestDist = Number.POSITIVE_INFINITY;
+
+    const sentenceRe = /[.!?]\s+/g;
+    let match: RegExpExecArray | null;
+    while ((match = sentenceRe.exec(chunk)) !== null) {
+      const splitAt = match.index + match[0].length;
+      if (splitAt >= minIdx && splitAt <= maxIdx) {
+        const dist = Math.abs(splitAt - mid);
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestSplit = splitAt;
+        }
+      }
+    }
+
+    if (bestSplit > 0) {
+      const first = chunk.slice(0, bestSplit).trim();
+      const second = chunk.slice(bestSplit).trim();
+      if (first) paragraphs.push(first);
+      if (second) paragraphs.push(second);
+    } else {
+      paragraphs.push(chunk);
+    }
+  }
+
+  return paragraphs;
+}
+
+function wrapParagraphWithBoldLead(
+  fontRegular: PDFFont,
+  fontBold: PDFFont,
+  text: string,
+  fontSize: number,
+  maxWidth: number
+): { boldPrefix?: string; firstLineRest?: string; restLines: string[] } {
+  const leadMatch =
+    /^((?:Content|Language)(?:\s*\([^)]+\))?(?:\s+\d+\/\d+)?\s*:)\s*(.*)$/i.exec(text);
+  if (!leadMatch) {
+    return { restLines: wrapTextLines(fontRegular, text, fontSize, maxWidth) };
+  }
+
+  const label = `${leadMatch[1]!.trim()} `;
+  const remainder = (leadMatch[2] ?? '').trim();
+  const labelW = fontBold.widthOfTextAtSize(label, fontSize);
+
+  if (!remainder) {
+    return { boldPrefix: label.trim(), firstLineRest: '', restLines: [] };
+  }
+
+  if (labelW >= maxWidth * 0.58) {
+    return {
+      boldPrefix: label.trim(),
+      firstLineRest: '',
+      restLines: wrapTextLines(fontRegular, remainder, fontSize, maxWidth)
+    };
+  }
+
+  const availFirst = maxWidth - labelW;
+  const words = remainder.split(/\s+/).filter(Boolean);
+  let firstLine = '';
+  let idx = 0;
+  while (idx < words.length) {
+    const candidate = firstLine ? `${firstLine} ${words[idx]}` : words[idx]!;
+    if (fontRegular.widthOfTextAtSize(candidate, fontSize) <= availFirst) {
+      firstLine = candidate;
+      idx += 1;
+    } else {
+      break;
+    }
+  }
+
+  const remainingText = words.slice(idx).join(' ');
+  const restLines = remainingText
+    ? wrapTextLines(fontRegular, remainingText, fontSize, maxWidth)
+    : [];
+
+  return {
+    boldPrefix: label,
+    firstLineRest: firstLine,
+    restLines
+  };
+}
+
+/**
  * EdumenAI Monochrome Editorial Palette (zero navy, zero gold, zero cream).
  * Semantic accents are reserved strictly for score pills and thin 2.5pt left accent stripes.
  */
 const COLORS = {
   charcoal: rgb(0.094, 0.094, 0.106), // #18181B
   ink: rgb(0.059, 0.067, 0.082), // #0F1115
+  bodyInk: rgb(0.247, 0.247, 0.275), // #3F3F46
   graphite: rgb(0.322, 0.322, 0.357), // #52525B
   muted: rgb(0.443, 0.443, 0.478), // #71717A
   silverLight: rgb(0.831, 0.831, 0.847), // #D4D4D8
@@ -138,8 +248,8 @@ export interface GenerateMarkedPaperPdfParams {
 /**
  * Generates an EdumenAI Monochrome Editorial multi-page PDF combining:
  * 1) Cover Performance Report, full-width Revision Focus rows & Question Breakdown table
- * 2) Selected original script pages embedded untouched in a 3-zone wide layout with a slim Top Charcoal Strip
- *    (Numbered Score Rail | Original Exam Script | Typographic Examiner Notes)
+ * 2) Selected original script pages embedded untouched in a clean 2-zone editorial layout with a slim Top Charcoal Strip
+ *    (Original Exam Script | Structured Examiner Notes / Cover Marks Summary)
  * 3) Academic Integrity Audit page (exclusively for Parent & Instructor copies when enabled; NEVER Students)
  */
 export async function generateMarkedPaperPdfBuffer(
@@ -790,16 +900,16 @@ export async function generateMarkedPaperPdfBuffer(
     cursorY -= rowH;
   }
 
-  // ==================== PART 2: 3-ZONE ANNOTATED SELECTED SCRIPT PAGES ====================
+  // ==================== PART 2: 2-ZONE EDITORIAL ANNOTATED SELECTED SCRIPT PAGES ====================
   const totalSrcPages = srcDoc.getPageCount();
   const pagesToRender =
     grading.includedPageNumbers.length > 0
       ? grading.includedPageNumbers.filter((n) => n >= 1 && n <= totalSrcPages)
       : Array.from({ length: totalSrcPages }, (_, i) => i + 1);
 
-  const LEFT_W = 64;
-  const RIGHT_W = 224;
-  const TOP_BAR_H = 24;
+  const LEFT_W = 0;
+  const RIGHT_W = 264;
+  const TOP_BAR_H = 26;
   const BOTTOM_PAD = 8;
 
   for (const pageNum of pagesToRender) {
@@ -822,49 +932,32 @@ export async function generateMarkedPaperPdfBuffer(
       color: COLORS.white
     });
 
-    // Left Rail Background (soft Alabaster #F4F5F7)
+    // Right Zone Background (pure white #FFFFFF)
     annotatedPage.drawRectangle({
-      x: 0,
-      y: BOTTOM_PAD,
-      width: LEFT_W,
-      height: origH,
-      color: COLORS.alabaster
-    });
-
-    // Right Rail Background (pure white #FFFFFF)
-    annotatedPage.drawRectangle({
-      x: LEFT_W + origW,
+      x: origW,
       y: BOTTOM_PAD,
       width: RIGHT_W,
       height: origH,
       color: COLORS.white
     });
 
-    // Center Zone: Original student exam script page embedded untouched directly below Top Charcoal Strip
+    // Left Zone (x = 0): Original student exam script page embedded untouched below Top Charcoal Strip
     annotatedPage.drawPage(embedded, {
-      x: LEFT_W,
+      x: 0,
       y: BOTTOM_PAD,
       width: origW,
       height: origH
     });
 
-    // Hairline right rule for Left Rail
+    // Crisp 1pt #E4E4E7 divider between Original Script and Right Editorial Column
     annotatedPage.drawLine({
-      start: { x: LEFT_W, y: BOTTOM_PAD },
-      end: { x: LEFT_W, y: contentTopY },
-      thickness: 0.75,
+      start: { x: origW, y: BOTTOM_PAD },
+      end: { x: origW, y: contentTopY },
+      thickness: 1,
       color: COLORS.border
     });
 
-    // Crisp 1pt divider between Center Zone and Right Rail
-    annotatedPage.drawLine({
-      start: { x: LEFT_W + origW, y: BOTTOM_PAD },
-      end: { x: LEFT_W + origW, y: contentTopY },
-      thickness: 1,
-      color: COLORS.silverLight
-    });
-
-    // Subtle hairline at bottom edge of the 3 zones
+    // Subtle hairline at bottom edge of the 2 zones
     annotatedPage.drawLine({
       start: { x: 0, y: BOTTOM_PAD },
       end: { x: canvasW, y: BOTTOM_PAD },
@@ -872,7 +965,7 @@ export async function generateMarkedPaperPdfBuffer(
       color: COLORS.border
     });
 
-    // Slim Top Charcoal Strip (#18181B, 24pt height) spanning ALL 3 zones across the TOP
+    // Slim Top Charcoal Strip (#18181B, 26pt height) spanning full canvas width (origW + RIGHT_W)
     annotatedPage.drawRectangle({
       x: 0,
       y: contentTopY,
@@ -883,9 +976,9 @@ export async function generateMarkedPaperPdfBuffer(
 
     const topLeftLabel = pdfLibSafe(`EDUMENAI  |  Page ${pageNum} of ${totalSrcPages}`);
     annotatedPage.drawText(topLeftLabel, {
-      x: 12,
-      y: contentTopY + 8.5,
-      size: 8,
+      x: 14,
+      y: contentTopY + 9.2,
+      size: 8.2,
       font: fontBold,
       color: COLORS.white
     });
@@ -895,6 +988,9 @@ export async function generateMarkedPaperPdfBuffer(
       .filter((q) => q.pageNumber === pageNum)
       .sort((a, b) => (a.yPercent ?? 35) - (b.yPercent ?? 35));
 
+    const isCoverPage =
+      grading.coverPageNumber !== undefined && pageNum === grading.coverPageNumber;
+
     const topRightLabel =
       pMarks && pMarks.max > 0
         ? pdfLibSafe(`Page Score: ${pMarks.awarded} / ${pMarks.max}`)
@@ -902,198 +998,345 @@ export async function generateMarkedPaperPdfBuffer(
           ? pdfLibSafe(
               `Page Score: ${pageQuestions.reduce((s, q) => s + q.awardedMarks, 0)} / ${pageQuestions.reduce((s, q) => s + q.maxMarks, 0)}`
             )
-          : 'Reference / Cover Page';
+          : isCoverPage
+            ? pdfLibSafe('Cover Sheet · Marks Summary')
+            : 'Continuation Page';
 
+    const hasNumericPageScore = Boolean((pMarks && pMarks.max > 0) || pageQuestions.length > 0);
     annotatedPage.drawText(topRightLabel, {
-      x: canvasW - 12 - fontBold.widthOfTextAtSize(topRightLabel, 8),
-      y: contentTopY + 8.5,
-      size: 8,
+      x: canvasW - 14 - fontBold.widthOfTextAtSize(topRightLabel, 8.2),
+      y: contentTopY + 9.2,
+      size: 8.2,
       font: fontBold,
-      color: pMarks && pMarks.max > 0 ? COLORS.white : COLORS.silverLight
+      color: hasNumericPageScore ? COLORS.white : COLORS.silverLight
     });
 
-    // Right Sidebar Micro-Header (below Top Charcoal Strip)
-    const sideX = LEFT_W + origW + 12;
-    const sideW = RIGHT_W - 24;
-    const headerBaselineY = contentTopY - 18;
-
-    annotatedPage.drawText('EXAMINER NOTES', {
-      x: sideX,
-      y: headerBaselineY,
-      size: 7.5,
-      font: fontBold,
-      color: COLORS.charcoal
-    });
-    annotatedPage.drawLine({
-      start: { x: sideX, y: headerBaselineY - 6 },
-      end: { x: canvasW - 12, y: headerBaselineY - 6 },
-      thickness: 0.65,
-      color: COLORS.border
-    });
-
-    const notesCeilingY = headerBaselineY - 16;
+    // Right Editorial Column Metrics (264pt wide, ~236pt inner content width)
+    const sideX = origW + 14;
+    const sideW = RIGHT_W - 28;
+    const headerBaselineY = contentTopY - 20;
 
     if (pageQuestions.length > 0) {
-      const noteFontSize =
-        pageQuestions.length >= 5
-          ? 6.3
-          : pageQuestions.length === 4
-            ? 6.7
-            : pageQuestions.length === 3
-              ? 7.1
-              : 7.5;
-      const titleFontSize = noteFontSize + 0.8;
-      const lineStep = noteFontSize + 2.3;
-      const textMaxW = sideW - 12;
+      // Micro-header: EXAMINER NOTES
+      annotatedPage.drawText('EXAMINER NOTES', {
+        x: sideX,
+        y: headerBaselineY,
+        size: 7.5,
+        font: fontBold,
+        color: COLORS.charcoal
+      });
+      annotatedPage.drawLine({
+        start: { x: sideX, y: headerBaselineY - 6 },
+        end: { x: sideX + sideW, y: headerBaselineY - 6 },
+        thickness: 0.65,
+        color: COLORS.border
+      });
 
-      interface TypographicLine {
-        text: string;
-        color: RGB;
-        bold: boolean;
-        size: number;
-      }
+      const notesCeilingY = headerBaselineY - 16;
+      const availableH = Math.max(160, notesCeilingY - (BOTTOM_PAD + 10));
+
+      type NoteElement =
+        | {
+            kind: 'header';
+            qLabel: string;
+            scoreLabel: string;
+            pal: SemanticPalette;
+            height: number;
+          }
+        | { kind: 'subscore'; lines: string[]; height: number }
+        | { kind: 'divider'; topGap: number; bottomGap: number; height: number }
+        | { kind: 'sectionLabel'; label: string; color: RGB; height: number }
+        | { kind: 'bullet'; lines: string[]; color: RGB; height: number }
+        | {
+            kind: 'paragraph';
+            boldPrefix?: string;
+            firstLineRest?: string;
+            restLines: string[];
+            color: RGB;
+            height: number;
+          }
+        | { kind: 'tipCallout'; label: string; lines: string[]; height: number };
 
       interface PreparedNote {
         q: typeof pageQuestions[number];
         desiredTopY: number;
         height: number;
-        lines: TypographicLine[];
+        elements: NoteElement[];
       }
 
-      const notes: PreparedNote[] = pageQuestions.map((q) => {
-        const lines: TypographicLine[] = [];
-        const pal = scoreBandColor(q.awardedMarks, q.maxMarks);
+      const innerIndent = 9;
+      const innerMaxW = sideW - innerIndent;
 
-        // Bold title line: Q01 - 8/9
-        lines.push({
-          text: pdfLibSafe(`Q${q.qNum} - ${q.awardedMarks} / ${q.maxMarks}`),
-          color: pal.ink,
-          bold: true,
-          size: titleFontSize
-        });
+      const buildNotesAtScale = (
+        baseFontSize: number,
+        compact: boolean
+      ): {
+        notes: PreparedNote[];
+        fontSize: number;
+        lineStep: number;
+        bulletGap: number;
+        paraGap: number;
+        noteGap: number;
+      } => {
+        const fontSize = baseFontSize;
+        const lineStep = fontSize + (compact ? 2.2 : 2.8);
+        const labelSize = Math.max(5.8, Math.min(6.8, fontSize - 0.8));
+        const bulletGap = compact ? 1.8 : 2.5;
+        const paraGap = compact ? 3.5 : 5;
+        const secTopGap = compact ? 4 : 6;
+        const secBottomGap = compact ? 4 : 6;
+        const noteGap = compact ? 10 : 14;
+        const bulletIndent = 6;
+        const bulletMaxW = innerMaxW - bulletIndent;
+        const maxEarned = compact ? 3 : 5;
+        const maxMissed = compact ? 3 : 4;
 
-        // Writing C/L sub-score line if applicable
-        if (grading.skill === 'WRITING' && (q.contentMax || q.languageMax)) {
-          const cStr = `C: ${q.contentMarks ?? 0}/${q.contentMax ?? 0}${q.levelContent ? ` (${q.levelContent})` : ''}`;
-          const lStr = `L: ${q.languageMarks ?? 0}/${q.languageMax ?? 0}${q.levelLanguage ? ` (${q.levelLanguage})` : ''}`;
-          for (const clLine of wrapTextLines(fontBold, `${cStr} | ${lStr}`, noteFontSize, textMaxW)) {
-            lines.push({
-              text: clLine,
-              color: COLORS.ink,
-              bold: true,
-              size: noteFontSize
-            });
-          }
-        }
+        const built: PreparedNote[] = pageQuestions.map((q) => {
+          const pal = scoreBandColor(q.awardedMarks, q.maxMarks);
+          const elements: NoteElement[] = [];
 
-        // Earned points
-        if (q.earnedPoints.length > 0) {
-          const earnedJoined = q.earnedPoints.slice(0, 4).join('; ');
-          for (const el of wrapTextLines(
-            fontRegular,
-            `Earned: ${earnedJoined}`,
-            noteFontSize,
-            textMaxW
-          )) {
-            lines.push({
-              text: el,
-              color: COLORS.emerald,
-              bold: false,
-              size: noteFontSize
-            });
-          }
-        }
+          // 1. Question Header Row (Q01 left + semantic score pill right)
+          elements.push({
+            kind: 'header',
+            qLabel: pdfLibSafe(`Q${q.qNum}`),
+            scoreLabel: pdfLibSafe(`${q.awardedMarks} / ${q.maxMarks}`),
+            pal,
+            height: compact ? 16 : 18
+          });
 
-        // Reading expected answer or missed points
-        if (grading.skill === 'READING' && q.awardedMarks < q.maxMarks && q.correctAnswer) {
-          if (q.studentAnswer) {
-            for (const sl of wrapTextLines(
-              fontRegular,
-              `Answered: ${q.studentAnswer}`,
-              noteFontSize,
-              textMaxW
-            )) {
-              lines.push({
-                text: sl,
-                color: COLORS.rose,
-                bold: false,
-                size: noteFontSize
+          // 2. Writing sub-score line (Content | Language)
+          if (grading.skill === 'WRITING' && (q.contentMax || q.languageMax)) {
+            const cStr = `Content ${q.contentMarks ?? 0}/${q.contentMax ?? 0}${q.levelContent ? ` (${q.levelContent})` : ''}`;
+            const lStr = `Language ${q.languageMarks ?? 0}/${q.languageMax ?? 0}${q.levelLanguage ? ` (${q.levelLanguage})` : ''}`;
+            const subLines = wrapTextLines(
+              fontBold,
+              `${cStr}  |  ${lStr}`,
+              Math.max(6, fontSize - 0.4),
+              innerMaxW
+            );
+            if (subLines.length > 0) {
+              elements.push({
+                kind: 'subscore',
+                lines: subLines,
+                height: subLines.length * (fontSize + 1.8) + 2
               });
             }
           }
-          for (const cl of wrapTextLines(
-            fontRegular,
-            `Expected: ${q.correctAnswer}`,
-            noteFontSize,
-            textMaxW
-          )) {
-            lines.push({
-              text: cl,
+
+          // 3. Crisp hairline separator below header + breathing gap
+          elements.push({
+            kind: 'divider',
+            topGap: compact ? 3 : 4,
+            bottomGap: secBottomGap,
+            height: (compact ? 3 : 4) + secBottomGap + 0.5
+          });
+
+          let hasPreviousSection = false;
+
+          // 4. Micro-section EARNED (each earned point on its own bullet line)
+          if (q.earnedPoints.length > 0) {
+            elements.push({
+              kind: 'sectionLabel',
+              label: 'EARNED',
               color: COLORS.emerald,
-              bold: false,
-              size: noteFontSize
+              height: labelSize + 4
             });
+            for (const ep of q.earnedPoints.slice(0, maxEarned)) {
+              const bLines = wrapTextLines(fontRegular, `- ${ep}`, fontSize, bulletMaxW);
+              if (bLines.length === 0) continue;
+              elements.push({
+                kind: 'bullet',
+                lines: bLines,
+                color: COLORS.emerald,
+                height: bLines.length * lineStep + bulletGap
+              });
+            }
+            hasPreviousSection = true;
           }
-        } else if (q.missedPoints.length > 0) {
-          const missedJoined = q.missedPoints.slice(0, 3).join('; ');
-          for (const ml of wrapTextLines(
-            fontRegular,
-            `Missed: ${missedJoined}`,
-            noteFontSize,
-            textMaxW
-          )) {
-            lines.push({
-              text: ml,
+
+          // 5. Micro-section MISSED (or Reading Mark Scheme comparison)
+          if (grading.skill === 'READING' && q.awardedMarks < q.maxMarks && q.correctAnswer) {
+            if (hasPreviousSection) {
+              elements.push({
+                kind: 'divider',
+                topGap: secTopGap,
+                bottomGap: secBottomGap,
+                height: secTopGap + secBottomGap + 0.5
+              });
+            }
+            elements.push({
+              kind: 'sectionLabel',
+              label: 'MISSED',
               color: COLORS.rose,
-              bold: false,
-              size: noteFontSize
+              height: labelSize + 4
             });
-          }
-        }
-
-        // Examiner Note
-        if (q.examinerNote) {
-          for (const nl of wrapTextLines(
-            fontRegular,
-            `Note: ${q.examinerNote}`,
-            noteFontSize,
-            textMaxW
-          )) {
-            lines.push({
-              text: nl,
-              color: COLORS.graphite,
-              bold: false,
-              size: noteFontSize
+            if (q.studentAnswer) {
+              const aLines = wrapTextLines(
+                fontRegular,
+                `- Answered: ${q.studentAnswer}`,
+                fontSize,
+                bulletMaxW
+              );
+              if (aLines.length > 0) {
+                elements.push({
+                  kind: 'bullet',
+                  lines: aLines,
+                  color: COLORS.rose,
+                  height: aLines.length * lineStep + bulletGap
+                });
+              }
+            }
+            const cLines = wrapTextLines(
+              fontRegular,
+              `- Expected: ${q.correctAnswer}`,
+              fontSize,
+              bulletMaxW
+            );
+            if (cLines.length > 0) {
+              elements.push({
+                kind: 'bullet',
+                lines: cLines,
+                color: COLORS.emerald,
+                height: cLines.length * lineStep + bulletGap
+              });
+            }
+            hasPreviousSection = true;
+          } else if (q.missedPoints.length > 0) {
+            if (hasPreviousSection) {
+              elements.push({
+                kind: 'divider',
+                topGap: secTopGap,
+                bottomGap: secBottomGap,
+                height: secTopGap + secBottomGap + 0.5
+              });
+            }
+            elements.push({
+              kind: 'sectionLabel',
+              label: 'MISSED',
+              color: COLORS.rose,
+              height: labelSize + 4
             });
+            for (const mp of q.missedPoints.slice(0, maxMissed)) {
+              const bLines = wrapTextLines(fontRegular, `- ${mp}`, fontSize, bulletMaxW);
+              if (bLines.length === 0) continue;
+              elements.push({
+                kind: 'bullet',
+                lines: bLines,
+                color: COLORS.rose,
+                height: bLines.length * lineStep + bulletGap
+              });
+            }
+            hasPreviousSection = true;
           }
-        }
 
-        // Revision Tip
-        if (q.revisionTip) {
-          for (const tl of wrapTextLines(
-            fontRegular,
-            `Tip: ${q.revisionTip}`,
-            noteFontSize,
-            textMaxW
-          )) {
-            lines.push({
-              text: tl,
-              color: COLORS.amber,
-              bold: false,
-              size: noteFontSize
-            });
+          // 6. Micro-section EXAMINER NOTE (smart paragraph split for Content vs Language)
+          if (q.examinerNote) {
+            const noteParagraphs = splitExaminerNoteParagraphs(q.examinerNote);
+            if (noteParagraphs.length > 0) {
+              if (hasPreviousSection) {
+                elements.push({
+                  kind: 'divider',
+                  topGap: secTopGap,
+                  bottomGap: secBottomGap,
+                  height: secTopGap + secBottomGap + 0.5
+                });
+              }
+              elements.push({
+                kind: 'sectionLabel',
+                label: 'EXAMINER NOTE',
+                color: COLORS.charcoal,
+                height: labelSize + 4
+              });
+
+              noteParagraphs.forEach((paraText, pIdx) => {
+                const wrapped = wrapParagraphWithBoldLead(
+                  fontRegular,
+                  fontBold,
+                  paraText,
+                  fontSize,
+                  innerMaxW
+                );
+                const lineCount =
+                  (wrapped.boldPrefix ? 1 : 0) + wrapped.restLines.length;
+                if (lineCount === 0) return;
+                const extraGap = pIdx < noteParagraphs.length - 1 ? paraGap : 2;
+                elements.push({
+                  kind: 'paragraph',
+                  boldPrefix: wrapped.boldPrefix,
+                  firstLineRest: wrapped.firstLineRest,
+                  restLines: wrapped.restLines,
+                  color: COLORS.bodyInk,
+                  height: lineCount * lineStep + extraGap
+                });
+              });
+              hasPreviousSection = true;
+            }
           }
-        }
 
-        const height = Math.max(28, lines.length * lineStep + 6);
-        const yFrac = Math.min(0.86, Math.max(0.06, (q.yPercent ?? 35) / 100));
-        const desiredTopY = notesCeilingY - yFrac * Math.max(120, origH - 72);
+          // 7. Micro-section NEXT STEP (soft amber tinted callout strip)
+          if (q.revisionTip) {
+            const tipFontSize = Math.max(6, fontSize - 0.2);
+            const tipLines = wrapTextLines(
+              fontRegular,
+              q.revisionTip,
+              tipFontSize,
+              innerMaxW - 14
+            );
+            if (tipLines.length > 0) {
+              const tipLineStep = tipFontSize + (compact ? 2 : 2.5);
+              const tipLabelSize = Math.max(5.8, Math.min(6.5, tipFontSize - 0.5));
+              const padY = compact ? 5 : 6;
+              const boxH = padY * 2 + tipLabelSize + 4 + tipLines.length * tipLineStep;
+              elements.push({
+                kind: 'tipCallout',
+                label: 'NEXT STEP',
+                lines: tipLines,
+                height: (hasPreviousSection ? secTopGap : 2) + boxH
+              });
+            }
+          }
 
-        return { q, desiredTopY, height, lines };
-      });
+          const totalH = Math.max(
+            36,
+            elements.reduce((acc, el) => acc + el.height, 0) + 4
+          );
+          const yFrac = Math.min(0.84, Math.max(0.04, (q.yPercent ?? 35) / 100));
+          const desiredTopY =
+            pageQuestions.length === 1
+              ? notesCeilingY
+              : notesCeilingY - yFrac * Math.max(120, origH - 80);
 
-      // Downward collision avoidance pass for Right Rail typographic notes
-      const noteGap = 11;
+          return { q, desiredTopY, height: totalH, elements };
+        });
+
+        return { notes: built, fontSize, lineStep, bulletGap, paraGap, noteGap };
+      };
+
+      // Adaptive font scaling so dense multi-question pages never clip or overlap
+      const initialFont =
+        pageQuestions.length >= 5
+          ? 6.4
+          : pageQuestions.length === 4
+            ? 6.8
+            : pageQuestions.length === 3
+              ? 7.2
+              : 7.7;
+
+      let layout = buildNotesAtScale(initialFont, pageQuestions.length >= 4);
+      const totalRequiredH = (): number =>
+        layout.notes.reduce((sum, n) => sum + n.height, 0) +
+        Math.max(0, layout.notes.length - 1) * layout.noteGap;
+
+      let attemptFont = initialFont;
+      while (totalRequiredH() > availableH && attemptFont > 5.8) {
+        attemptFont = Math.max(5.8, Number((attemptFont - 0.4).toFixed(1)));
+        layout = buildNotesAtScale(attemptFont, true);
+      }
+
+      const { notes, fontSize, lineStep, noteGap } = layout;
+      const labelSize = Math.max(5.8, Math.min(6.8, fontSize - 0.8));
+
+      // Downward collision avoidance pass
       let prevBottomY = notesCeilingY + noteGap;
       const notePositions: Array<{ note: PreparedNote; topY: number }> = [];
       for (const note of notes) {
@@ -1106,7 +1349,7 @@ export async function generateMarkedPaperPdfBuffer(
         prevBottomY = topY - note.height;
       }
 
-      // Upward compression pass if the last note pushed upward past earlier notes
+      // Upward compression pass
       for (let i = notePositions.length - 2; i >= 0; i--) {
         const curr = notePositions[i]!;
         const next = notePositions[i + 1]!;
@@ -1116,122 +1359,401 @@ export async function generateMarkedPaperPdfBuffer(
         }
       }
 
-      // Render Right Rail Typographic Notes (NO heavy boxed rectangles!) & Left Rail Numbered Score Pills
-      let prevBadgeBottomY = contentTopY - 12;
-
+      // Render Structured Editorial Question Blocks
       for (let idx = 0; idx < notePositions.length; idx++) {
         const { note, topY } = notePositions[idx]!;
         const { q } = note;
         const pal = scoreBandColor(q.awardedMarks, q.maxMarks);
 
-        // Crisp hairline divider above 2nd+ notes in Right Rail
+        // Crisp hairline divider above 2nd+ questions on the same page
         if (idx > 0) {
-          const dividerY = Math.min(notesCeilingY, topY + 5.5);
+          const dividerY = Math.min(notesCeilingY, topY + noteGap / 2);
           annotatedPage.drawLine({
             start: { x: sideX, y: dividerY },
-            end: { x: canvasW - 12, y: dividerY },
-            thickness: 0.55,
+            end: { x: sideX + sideW, y: dividerY },
+            thickness: 0.6,
             color: COLORS.border
           });
         }
 
-        // Thin 2.5pt left semantic accent stripe (Emerald / Amber / Rose)
+        const clampedBottomY = Math.max(BOTTOM_PAD + 8, topY - note.height);
+        const stripeH = Math.max(16, topY - clampedBottomY - 2);
+
+        // Left 2.5pt Semantic Accent Stripe (Emerald / Amber / Rose)
         annotatedPage.drawRectangle({
           x: sideX,
-          y: topY - note.height + 2,
+          y: clampedBottomY + 2,
           width: 2.5,
-          height: Math.max(16, note.height - 4),
+          height: stripeH,
           color: pal.ink
         });
 
-        // Clean typographic lines
-        let textY = topY - noteFontSize - 1;
-        for (const item of note.lines) {
-          if (textY < BOTTOM_PAD + 6) break;
-          annotatedPage.drawText(item.text, {
-            x: sideX + 8,
-            y: textY,
-            size: item.size,
-            font: item.bold ? fontBold : fontRegular,
-            color: item.color
-          });
-          textY -= lineStep;
-        }
+        let curY = topY;
+        const innerX = sideX + innerIndent;
 
-        // Left Rail: Clean Numbered Score Pill ONLY (ZERO ticks, ZERO crosses!)
-        const hasWritingSub =
-          grading.skill === 'WRITING' &&
-          (q.contentMax !== undefined || q.languageMax !== undefined);
-        const badgeH = hasWritingSub ? 38 : 29;
-        let badgeTop = Math.min(note.desiredTopY, prevBadgeBottomY - 10);
-        if (badgeTop - badgeH < BOTTOM_PAD + 8) {
-          badgeTop = BOTTOM_PAD + 8 + badgeH;
-        }
-        prevBadgeBottomY = badgeTop - badgeH;
+        for (const el of note.elements) {
+          if (curY < BOTTOM_PAD + 10) break;
 
-        // Dark charcoal Q# micro-label
-        annotatedPage.drawText(pdfLibSafe(`Q${q.qNum}`), {
-          x: 7,
-          y: badgeTop - 8,
-          size: 7.4,
+          if (el.kind === 'header') {
+            const qSize = Math.max(8, Math.min(9.5, fontSize + 1.8));
+            const pillFontSize = Math.max(7, Math.min(8, fontSize + 0.3));
+            const pillW = Math.max(36, fontBold.widthOfTextAtSize(el.scoreLabel, pillFontSize) + 14);
+            const pillH = Math.max(13, el.height - 3);
+            const pillX = sideX + sideW - pillW;
+            const pillY = curY - pillH;
+
+            annotatedPage.drawText(el.qLabel, {
+              x: innerX,
+              y: curY - qSize - 2,
+              size: qSize,
+              font: fontBold,
+              color: COLORS.charcoal
+            });
+
+            // Right-aligned semantic score pill (zero ticks / zero crosses)
+            annotatedPage.drawRectangle({
+              x: pillX,
+              y: pillY,
+              width: pillW,
+              height: pillH,
+              color: el.pal.bg,
+              borderColor: el.pal.border,
+              borderWidth: 0.75
+            });
+            const scoreW = fontBold.widthOfTextAtSize(el.scoreLabel, pillFontSize);
+            annotatedPage.drawText(el.scoreLabel, {
+              x: pillX + (pillW - scoreW) / 2,
+              y: pillY + (pillH - pillFontSize) / 2 + 1.2,
+              size: pillFontSize,
+              font: fontBold,
+              color: el.pal.ink
+            });
+          } else if (el.kind === 'subscore') {
+            const subSize = Math.max(6, fontSize - 0.4);
+            let sy = curY - subSize - 1;
+            for (const sl of el.lines) {
+              if (sy < BOTTOM_PAD + 8) break;
+              annotatedPage.drawText(sl, {
+                x: innerX,
+                y: sy,
+                size: subSize,
+                font: fontBold,
+                color: COLORS.graphite
+              });
+              sy -= fontSize + 1.8;
+            }
+          } else if (el.kind === 'divider') {
+            const lineY = curY - el.topGap;
+            if (lineY > BOTTOM_PAD + 8) {
+              annotatedPage.drawLine({
+                start: { x: innerX, y: lineY },
+                end: { x: sideX + sideW, y: lineY },
+                thickness: 0.5,
+                color: COLORS.border
+              });
+            }
+          } else if (el.kind === 'sectionLabel') {
+            annotatedPage.drawText(el.label, {
+              x: innerX,
+              y: curY - labelSize - 1,
+              size: labelSize,
+              font: fontBold,
+              color: el.color
+            });
+          } else if (el.kind === 'bullet') {
+            let by = curY - fontSize - 0.5;
+            for (const bl of el.lines) {
+              if (by < BOTTOM_PAD + 8) break;
+              annotatedPage.drawText(bl, {
+                x: innerX + 6,
+                y: by,
+                size: fontSize,
+                font: fontRegular,
+                color: el.color
+              });
+              by -= lineStep;
+            }
+          } else if (el.kind === 'paragraph') {
+            let py = curY - fontSize - 0.5;
+            if (el.boldPrefix) {
+              if (py >= BOTTOM_PAD + 8) {
+                annotatedPage.drawText(el.boldPrefix, {
+                  x: innerX,
+                  y: py,
+                  size: fontSize,
+                  font: fontBold,
+                  color: COLORS.charcoal
+                });
+                if (el.firstLineRest) {
+                  const prefixW = fontBold.widthOfTextAtSize(el.boldPrefix, fontSize);
+                  annotatedPage.drawText(el.firstLineRest, {
+                    x: innerX + prefixW,
+                    y: py,
+                    size: fontSize,
+                    font: fontRegular,
+                    color: el.color
+                  });
+                }
+              }
+              py -= lineStep;
+            }
+            for (const rl of el.restLines) {
+              if (py < BOTTOM_PAD + 8) break;
+              annotatedPage.drawText(rl, {
+                x: innerX,
+                y: py,
+                size: fontSize,
+                font: fontRegular,
+                color: el.color
+              });
+              py -= lineStep;
+            }
+          } else if (el.kind === 'tipCallout') {
+            const tipFontSize = Math.max(6, fontSize - 0.2);
+            const tipLineStep = tipFontSize + (fontSize < 7 ? 2 : 2.5);
+            const tipLabelSize = Math.max(5.8, Math.min(6.5, tipFontSize - 0.5));
+            const padY = fontSize < 7 ? 5 : 6;
+            const boxH = padY * 2 + tipLabelSize + 4 + el.lines.length * tipLineStep;
+            const boxTopY = curY - (el.height - boxH);
+            const boxBottomY = Math.max(BOTTOM_PAD + 8, boxTopY - boxH);
+            const drawH = boxTopY - boxBottomY;
+
+            if (drawH > 14) {
+              annotatedPage.drawRectangle({
+                x: innerX,
+                y: boxBottomY,
+                width: innerMaxW,
+                height: drawH,
+                color: COLORS.amberBg
+              });
+              annotatedPage.drawRectangle({
+                x: innerX,
+                y: boxBottomY,
+                width: 2,
+                height: drawH,
+                color: COLORS.amber
+              });
+
+              let ty = boxTopY - padY - tipLabelSize;
+              annotatedPage.drawText(el.label, {
+                x: innerX + 8,
+                y: ty,
+                size: tipLabelSize,
+                font: fontBold,
+                color: COLORS.amber
+              });
+              ty -= tipLineStep + 1;
+
+              for (const tl of el.lines) {
+                if (ty < boxBottomY + 3) break;
+                annotatedPage.drawText(tl, {
+                  x: innerX + 8,
+                  y: ty,
+                  size: tipFontSize,
+                  font: fontRegular,
+                  color: COLORS.bodyInk
+                });
+                ty -= tipLineStep;
+              }
+            }
+          }
+
+          curY -= el.height;
+        }
+      }
+    } else if (isCoverPage) {
+      // Elegant MARKS SUMMARY card in the Right Rail mirroring Oxford AQA's "For Examiner's Use" table
+      annotatedPage.drawText('MARKS SUMMARY', {
+        x: sideX,
+        y: headerBaselineY,
+        size: 7.8,
+        font: fontBold,
+        color: COLORS.charcoal
+      });
+      annotatedPage.drawText("For Examiner's Use", {
+        x: sideX + sideW - fontRegular.widthOfTextAtSize("For Examiner's Use", 7),
+        y: headerBaselineY,
+        size: 7,
+        font: fontRegular,
+        color: COLORS.muted
+      });
+      annotatedPage.drawLine({
+        start: { x: sideX, y: headerBaselineY - 6 },
+        end: { x: sideX + sideW, y: headerBaselineY - 6 },
+        thickness: 0.75,
+        color: COLORS.charcoal
+      });
+
+      let sy = headerBaselineY - 20;
+      const rowH = grading.questions.length > 14 ? 20 : 25;
+
+      for (const q of grading.questions) {
+        if (sy - rowH < BOTTOM_PAD + 74) break;
+        const qPal = scoreBandColor(q.awardedMarks, q.maxMarks);
+        const qCode = pdfLibSafe(`Q${q.qNum}`);
+        const exTag = pdfLibSafe(q.exerciseCode.toUpperCase());
+        const scoreStr = pdfLibSafe(`${q.awardedMarks} / ${q.maxMarks}`);
+
+        annotatedPage.drawText(qCode, {
+          x: sideX + 2,
+          y: sy - 11,
+          size: 8.5,
           font: fontBold,
-          color: COLORS.charcoal
+          color: COLORS.ink
+        });
+        annotatedPage.drawText(exTag, {
+          x: sideX + 34,
+          y: sy - 11,
+          size: 7.4,
+          font: fontRegular,
+          color: COLORS.muted
         });
 
-        // Semantic tinted score pill (e.g. "8 / 9")
-        const pillX = 7;
-        const pillY = badgeTop - 25;
-        const pillW = LEFT_W - 16;
+        const pillW = Math.max(40, fontBold.widthOfTextAtSize(scoreStr, 7.8) + 14);
         const pillH = 14.5;
+        const pillX = sideX + sideW - pillW;
+        const pillY = sy - 15.5;
+
         annotatedPage.drawRectangle({
           x: pillX,
           y: pillY,
           width: pillW,
           height: pillH,
-          color: pal.bg,
-          borderColor: pal.border,
-          borderWidth: 0.75
+          color: qPal.bg,
+          borderColor: qPal.border,
+          borderWidth: 0.7
         });
-
-        const scoreLabel = pdfLibSafe(`${q.awardedMarks} / ${q.maxMarks}`);
-        const scoreLabelW = fontBold.widthOfTextAtSize(scoreLabel, 7.8);
-        annotatedPage.drawText(scoreLabel, {
-          x: pillX + Math.max(3, (pillW - scoreLabelW) / 2),
-          y: pillY + 4.3,
+        const sW = fontBold.widthOfTextAtSize(scoreStr, 7.8);
+        annotatedPage.drawText(scoreStr, {
+          x: pillX + (pillW - sW) / 2,
+          y: pillY + 4,
           size: 7.8,
           font: fontBold,
-          color: pal.ink
+          color: qPal.ink
         });
 
-        // Compact Writing C / L sub-caption underneath pill
-        if (hasWritingSub) {
-          const clCaption = pdfLibSafe(`C:${q.contentMarks ?? 0} L:${q.languageMarks ?? 0}`);
-          annotatedPage.drawText(clCaption, {
-            x: 7,
-            y: badgeTop - 34.5,
-            size: 6.2,
-            font: fontRegular,
-            color: COLORS.graphite
-          });
-        }
-
-        // Subtle connector hairline from pill to center exam script border
         annotatedPage.drawLine({
-          start: { x: pillX + pillW, y: pillY + pillH / 2 },
-          end: { x: LEFT_W, y: pillY + pillH / 2 },
-          thickness: 0.75,
-          color: pal.ink
+          start: { x: sideX, y: sy - rowH },
+          end: { x: sideX + sideW, y: sy - rowH },
+          thickness: 0.5,
+          color: COLORS.border
         });
+        sy -= rowH;
       }
-    } else {
-      // Quiet editorial micro-note on cover / reference pages with no graded questions
-      annotatedPage.drawText('No graded questions on this page.', {
-        x: sideX,
-        y: notesCeilingY - 8,
-        size: 7.4,
-        font: fontRegular,
-        color: COLORS.muted
+
+      // Bold Total Row + Performance Band Pill
+      sy -= 8;
+      annotatedPage.drawLine({
+        start: { x: sideX, y: sy + 8 },
+        end: { x: sideX + sideW, y: sy + 8 },
+        thickness: 1,
+        color: COLORS.charcoal
       });
+
+      const totalSummaryLabel = pdfLibSafe(
+        `TOTAL: ${grading.totalAwarded} / ${grading.totalMax} (${Math.round(grading.percentage)}%)`
+      );
+      annotatedPage.drawRectangle({
+        x: sideX,
+        y: sy - 24,
+        width: sideW,
+        height: 26,
+        color: COLORS.alabaster,
+        borderColor: COLORS.border,
+        borderWidth: 0.7
+      });
+      annotatedPage.drawText(totalSummaryLabel, {
+        x: sideX + 10,
+        y: sy - 14.5,
+        size: 9.5,
+        font: fontBold,
+        color: COLORS.ink
+      });
+
+      const coverBandPal = scoreBandColor(grading.totalAwarded, grading.totalMax);
+      const coverBandLabel = pdfLibSafe(grading.performanceBand);
+      const coverBandW = Math.min(
+        sideW,
+        fontBold.widthOfTextAtSize(coverBandLabel, 8.2) + 16
+      );
+      const bandBoxY = sy - 48;
+      annotatedPage.drawRectangle({
+        x: sideX,
+        y: bandBoxY,
+        width: coverBandW,
+        height: 18,
+        color: coverBandPal.bg,
+        borderColor: coverBandPal.border,
+        borderWidth: 0.75
+      });
+      annotatedPage.drawText(coverBandLabel, {
+        x: sideX + 8,
+        y: bandBoxY + 5.5,
+        size: 8.2,
+        font: fontBold,
+        color: coverBandPal.ink
+      });
+    } else {
+      // Clean Continuation Page editorial notice
+      annotatedPage.drawText('EXAMINER NOTES', {
+        x: sideX,
+        y: headerBaselineY,
+        size: 7.5,
+        font: fontBold,
+        color: COLORS.charcoal
+      });
+      annotatedPage.drawLine({
+        start: { x: sideX, y: headerBaselineY - 6 },
+        end: { x: sideX + sideW, y: headerBaselineY - 6 },
+        thickness: 0.65,
+        color: COLORS.border
+      });
+
+      const noticeLines = wrapTextLines(
+        fontRegular,
+        "Handwritten continuation of an exam response. Full examiner notes and marks appear on the question's main page.",
+        8,
+        sideW - 22
+      );
+      const noticeH = 26 + noticeLines.length * 11.5;
+      const noticeTopY = headerBaselineY - 20;
+
+      annotatedPage.drawRectangle({
+        x: sideX,
+        y: noticeTopY - noticeH,
+        width: sideW,
+        height: noticeH,
+        color: COLORS.alabaster,
+        borderColor: COLORS.border,
+        borderWidth: 0.65
+      });
+      annotatedPage.drawRectangle({
+        x: sideX,
+        y: noticeTopY - noticeH,
+        width: 2.5,
+        height: noticeH,
+        color: COLORS.charcoal
+      });
+
+      annotatedPage.drawText('CONTINUATION PAGE', {
+        x: sideX + 10,
+        y: noticeTopY - 14,
+        size: 7.2,
+        font: fontBold,
+        color: COLORS.charcoal
+      });
+
+      let ny = noticeTopY - 27;
+      for (const nl of noticeLines) {
+        annotatedPage.drawText(nl, {
+          x: sideX + 10,
+          y: ny,
+          size: 8,
+          font: fontRegular,
+          color: COLORS.graphite
+        });
+        ny -= 11.5;
+      }
     }
   }
 

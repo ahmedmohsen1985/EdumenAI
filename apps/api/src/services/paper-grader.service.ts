@@ -40,6 +40,7 @@ interface OcrExtractedQuestion {
   exerciseCode: string;
   qNum: string;
   pageNumber: number;
+  pageNumbers: number[];
   yPercent: number;
   printedPrompt: string;
   printedPassage: string;
@@ -372,7 +373,8 @@ export async function gradeUniversalPaperSubmission(
       '1. For each question/task found in this slice that belongs to a SELECTED exercise:',
       '   - Set "exerciseCode" to the exact selected code (e.g. "ex1").',
       '   - Set "qNum" to the question number printed in the small boxes (e.g. "01", "02", ..., "35").',
-      `   - Set "pageInSlice" to the 1-based page index INSIDE THIS PDF SLICE (1 to ${pageList.length}) where this question/answer box is located.`,
+      `   - Set "pageInSlice" to the starting 1-based page index INSIDE THIS PDF SLICE (1 to ${pageList.length}) where this question/answer box begins.`,
+      `   - If a student answer continues onto additional page(s) inside this slice (e.g. an essay continuation page or Additional Answer Page), ALSO set "pagesInSlice": [1, 2] listing ALL 1-based pages inside this slice (1 to ${pageList.length}) that contain handwriting for that question.`,
       '   - Set "yPercent" to the approximate vertical position of the answer/question on that page (0 = very top, 50 = middle, 95 = bottom).',
       '   - Set "printedPrompt" to the question wording (+ bullet points if any).',
       skill === 'READING'
@@ -390,6 +392,7 @@ export async function gradeUniversalPaperSubmission(
       '      "exerciseCode": "ex1",',
       '      "qNum": "01",',
       '      "pageInSlice": 1,',
+      '      "pagesInSlice": [1],',
       '      "yPercent": 35,',
       '      "printedPrompt": "...",',
       '      "printedPassage": "...",',
@@ -437,14 +440,35 @@ export async function gradeUniversalPaperSubmission(
       const exCode = String(r.exerciseCode ?? '').trim().toLowerCase();
       if (!requestedCodes.includes(exCode)) continue;
 
-      const relIdx = Math.trunc(Number(r.pageInSlice ?? 1)) - 1;
-      const resolvedPage =
-        relIdx >= 0 && relIdx < pageList.length ? pageList[relIdx]! : pageList[0]!;
+      const rawPageNum = Number(r.pageInSlice);
+      const relIdx = Number.isFinite(rawPageNum) ? Math.trunc(rawPageNum) - 1 : -1;
+      const hasValidPrimary = relIdx >= 0 && relIdx < pageList.length;
+      const resolvedPage = hasValidPrimary ? pageList[relIdx]! : pageList[0]!;
+
+      const collectedPages: number[] = [];
+      if (hasValidPrimary) {
+        collectedPages.push(resolvedPage);
+      }
+      if (Array.isArray(r.pagesInSlice)) {
+        for (const candidate of r.pagesInSlice) {
+          const num = Number(candidate);
+          if (!Number.isFinite(num)) continue;
+          const idx = Math.trunc(num) - 1;
+          if (idx >= 0 && idx < pageList.length) {
+            collectedPages.push(pageList[idx]!);
+          }
+        }
+      }
+      if (collectedPages.length === 0) {
+        collectedPages.push(resolvedPage);
+      }
+      const pageNumbers = Array.from(new Set(collectedPages)).sort((a, b) => a - b);
 
       mapped.push({
         exerciseCode: exCode,
         qNum: normalizeQNum(r.qNum, exCode),
-        pageNumber: resolvedPage,
+        pageNumber: pageNumbers[0] ?? resolvedPage,
+        pageNumbers,
         yPercent: clampInt(r.yPercent ?? 35, 5, 92),
         printedPrompt: String(r.printedPrompt ?? '').trim(),
         printedPassage: String(r.printedPassage ?? '').trim(),
@@ -463,8 +487,13 @@ export async function gradeUniversalPaperSubmission(
       if (!existing) {
         ocrItemMap.set(key, item);
       } else {
+        const mergedPageNumbers = Array.from(
+          new Set([...existing.pageNumbers, ...item.pageNumbers])
+        ).sort((a, b) => a - b);
         ocrItemMap.set(key, {
           ...existing,
+          pageNumber: mergedPageNumbers[0] ?? existing.pageNumber,
+          pageNumbers: mergedPageNumbers,
           printedPrompt: existing.printedPrompt || item.printedPrompt,
           printedPassage: [existing.printedPassage, item.printedPassage]
             .filter(Boolean)
@@ -501,7 +530,9 @@ export async function gradeUniversalPaperSubmission(
       const exOcrItems = allOcrItems.filter(
         (it) => it.exerciseCode === exercise.code.toLowerCase()
       );
-      const exPages = [...new Set(exOcrItems.map((it) => it.pageNumber))].sort((a, b) => a - b);
+      const exPages = [...new Set(exOcrItems.flatMap((it) => it.pageNumbers))].sort(
+        (a, b) => a - b
+      );
 
       const promptInstructions = exercise.prompts
         .filter((p) => p.role !== 'ocr')
@@ -773,8 +804,10 @@ export async function gradeUniversalPaperSubmission(
   }
   // Ensure every OCR page of selected exercises is also included (e.g. Q03/Q04 multi-page essays)
   for (const item of allOcrItems) {
-    if (item.pageNumber >= 1 && item.pageNumber <= pageCount) {
-      questionPageSet.add(item.pageNumber);
+    for (const pageNum of item.pageNumbers) {
+      if (pageNum >= 1 && pageNum <= pageCount) {
+        questionPageSet.add(pageNum);
+      }
     }
   }
   const includedPageNumbers = Array.from(questionPageSet).sort((a, b) => a - b);

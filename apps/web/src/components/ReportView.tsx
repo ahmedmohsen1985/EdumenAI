@@ -423,17 +423,17 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
   return (
     <PageEntrance className="mx-auto max-w-5xl space-y-6 px-4 py-8 sm:px-6">
       {/* Print-Only Header */}
-      <div className="hidden print:block border-b-2 border-brand-gold pb-4 mb-4">
+      <div className="hidden print:block border-b-2 border-zinc-900 pb-4 mb-4">
         <div className="flex items-center justify-between">
           <div>
-            <h1 className="text-xl font-bold text-brand-navy">
+            <h1 className="text-xl font-bold text-zinc-950">
               EdumenAI — Official AI Examiner Report
             </h1>
-            <p className="text-xs text-slate-600">
+            <p className="text-xs text-zinc-600">
               Exercise: {report.exerciseCode.toUpperCase()} (v{report.promptVersion})
             </p>
           </div>
-          <div className="text-right text-xs text-slate-700">
+          <div className="text-right text-xs text-zinc-700">
             <div>
               <strong>Student:</strong> {report.studentName}
             </div>
@@ -637,7 +637,7 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
         <section className="glass-panel overflow-hidden p-4 print:hidden">
           <div className="mb-3 flex items-center justify-between gap-2">
             <h2 className="text-sm font-bold text-zinc-950">
-              Annotated Marked PDF Preview (Clean Student View)
+              Annotated Marked PDF Preview
             </h2>
             <button
               type="button"

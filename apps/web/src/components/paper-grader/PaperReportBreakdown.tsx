@@ -1,43 +1,145 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import type { UniversalPaperGradingResult } from '@edumenai/shared';
 import {
   AlertTriangle,
   Award,
   BookOpen,
-  CheckCircle2,
   ChevronDown,
-  ChevronUp,
   FileCheck2,
-  Flame,
   PenTool,
-  Target,
-  XCircle
+  Target
 } from 'lucide-react';
 import { HighlightedText } from '../HighlightedText';
+import { SlidingTabButton } from '../ui/MotionPrimitives';
 
 interface PaperReportBreakdownProps {
   result: UniversalPaperGradingResult;
 }
 
+type PaperQuestion = UniversalPaperGradingResult['questions'][number];
+
+function getSemanticStyles(awarded: number, max: number): {
+  pill: string;
+  accentBar: string;
+  text: string;
+} {
+  const ratio = max > 0 ? awarded / max : 0;
+  if (ratio >= 0.75) {
+    return {
+      pill: 'border-emerald-200/90 bg-emerald-50/90 text-emerald-800',
+      accentBar: 'bg-emerald-700',
+      text: 'text-emerald-800'
+    };
+  }
+  if (ratio >= 0.45) {
+    return {
+      pill: 'border-amber-200/90 bg-amber-50/90 text-amber-800',
+      accentBar: 'bg-amber-600',
+      text: 'text-amber-800'
+    };
+  }
+  return {
+    pill: 'border-rose-200/90 bg-rose-50/90 text-rose-800',
+    accentBar: 'bg-rose-700',
+    text: 'text-rose-800'
+  };
+}
+
+function formatExerciseLabel(code: string): string {
+  const trimmed = code.trim().toUpperCase();
+  const match = /^EX\s*(\d+)$/i.exec(trimmed);
+  return match ? `EX ${match[1]}` : trimmed;
+}
+
+function truncatePreview(text: string | null | undefined, maxLen = 58): string {
+  const clean = (text || '').replace(/\s+/g, ' ').trim();
+  if (!clean) return '—';
+  if (clean.length <= maxLen) return clean;
+  return `${clean.slice(0, maxLen - 1)}…`;
+}
+
 export function PaperReportBreakdown({
   result
 }: PaperReportBreakdownProps): React.ReactElement {
-  const [expandedQ, setExpandedQ] = useState<Record<string, boolean>>(() => {
+  const isWriting = result.skill === 'WRITING';
+  const [activeExercise, setActiveExercise] = useState<string>('ALL');
+  const [expandedReadingRows, setExpandedReadingRows] = useState<Record<string, boolean>>(() => {
     const init: Record<string, boolean> = {};
-    result.questions.forEach((q, idx) => {
-      if (idx < 4 || q.awardedMarks < q.maxMarks) {
-        init[`${q.exerciseCode}-${q.qNum}-${idx}`] = true;
-      }
-    });
+    // Auto-expand first missed Reading question for quick clarity without crowding
+    const firstMissedIdx = result.questions.findIndex((q) => q.awardedMarks < q.maxMarks);
+    if (firstMissedIdx >= 0) {
+      const q = result.questions[firstMissedIdx]!;
+      init[`${q.exerciseCode}-${q.qNum}-${firstMissedIdx}`] = true;
+    }
     return init;
   });
 
-  const pageEntries = Object.entries(result.pageMarks || {}).sort(
-    ([a], [b]) => Number(a) - Number(b)
+  const exerciseTabs = useMemo(() => {
+    const orderedCodes: string[] = [];
+    for (const c of result.selectedExerciseCodes) {
+      const norm = c.trim().toUpperCase();
+      if (norm && !orderedCodes.includes(norm)) orderedCodes.push(norm);
+    }
+    for (const q of result.questions) {
+      const norm = q.exerciseCode.trim().toUpperCase();
+      if (norm && !orderedCodes.includes(norm)) orderedCodes.push(norm);
+    }
+
+    return orderedCodes.map((code) => {
+      const qs = result.questions.filter((q) => q.exerciseCode.trim().toUpperCase() === code);
+      const awarded = qs.reduce((sum, q) => sum + q.awardedMarks, 0);
+      const max = qs.reduce((sum, q) => sum + q.maxMarks, 0);
+      return {
+        code,
+        label: formatExerciseLabel(code),
+        count: qs.length,
+        awarded,
+        max
+      };
+    });
+  }, [result.selectedExerciseCodes, result.questions]);
+
+  const filteredQuestions = useMemo(() => {
+    return result.questions
+      .map((q, originalIndex) => ({ q, originalIndex }))
+      .filter(({ q }) =>
+        activeExercise === 'ALL'
+          ? true
+          : q.exerciseCode.trim().toUpperCase() === activeExercise
+      );
+  }, [result.questions, activeExercise]);
+
+  const pageEntries = useMemo(
+    () =>
+      Object.entries(result.pageMarks || {}).sort(([a], [b]) => Number(a) - Number(b)),
+    [result.pageMarks]
   );
-  const isWriting = result.skill === 'WRITING';
+
+  const overallSemantic = getSemanticStyles(result.totalAwarded, result.totalMax);
+
+  const toggleReadingRow = (rowKey: string): void => {
+    setExpandedReadingRows((prev) => ({ ...prev, [rowKey]: !prev[rowKey] }));
+  };
+
+  const allFilteredReadingExpanded =
+    !isWriting &&
+    filteredQuestions.length > 0 &&
+    filteredQuestions.every(({ q, originalIndex }) =>
+      Boolean(expandedReadingRows[`${q.exerciseCode}-${q.qNum}-${originalIndex}`])
+    );
+
+  const handleToggleAllReading = (): void => {
+    const nextState = !allFilteredReadingExpanded;
+    setExpandedReadingRows((prev) => {
+      const updated = { ...prev };
+      for (const { q, originalIndex } of filteredQuestions) {
+        updated[`${q.exerciseCode}-${q.qNum}-${originalIndex}`] = nextState;
+      }
+      return updated;
+    });
+  };
 
   return (
     <div className="space-y-6">
@@ -45,7 +147,7 @@ export function PaperReportBreakdown({
       {result.paperMismatchWarning && (
         <div
           role="alert"
-          className="flex items-start gap-3 rounded-2xl border border-amber-300/80 bg-amber-50/90 px-5 py-4 text-sm text-amber-950"
+          className="flex items-start gap-3 rounded-2xl border border-amber-200/90 bg-amber-50/85 px-5 py-4 text-sm text-amber-950 backdrop-blur-md"
         >
           <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" />
           <div>
@@ -57,45 +159,68 @@ export function PaperReportBreakdown({
         </div>
       )}
 
-      {/* Score & Performance Overview */}
+      {/* Compact Monochrome Editorial KPI Bar */}
       <div className="grid gap-4 sm:grid-cols-3">
-        <div className="rounded-2xl border border-zinc-700/60 bg-gradient-to-br from-zinc-800/95 to-zinc-950/95 p-5 text-white shadow-glass-lg">
-          <div className="text-xs font-bold uppercase tracking-wider text-zinc-400">
+        <div className="relative overflow-hidden rounded-2xl border border-zinc-800/80 bg-zinc-900 p-5 text-white shadow-glass-lg">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
             Total Paper Score
           </div>
-          <div className="mt-2 text-4xl font-extrabold tabular-nums">
-            {result.totalAwarded}{' '}
+          <div className="mt-2 flex items-baseline gap-2">
+            <span className="text-4xl font-extrabold tracking-tight tabular-nums">
+              {result.totalAwarded}
+            </span>
             <span className="text-lg font-medium text-zinc-400">/ {result.totalMax}</span>
           </div>
-          <div className="mt-2 text-xs text-zinc-300">
-            Selected: {result.selectedExerciseCodes.map((c) => c.toUpperCase()).join(', ')}
-          </div>
-        </div>
-
-        <div className="glass-panel p-5">
-          <div className="text-xs font-bold uppercase tracking-wider text-zinc-500">
-            Percentage &amp; Band
-          </div>
-          <div className="mt-2 flex items-baseline gap-2.5">
-            <span className="text-4xl font-extrabold tabular-nums text-zinc-950">
-              {Math.round(result.percentage)}%
+          <div className="mt-2.5 text-xs text-zinc-300">
+            Scope:{' '}
+            <span className="font-semibold text-white">
+              {result.selectedExerciseCodes.map(formatExerciseLabel).join(' · ') || 'Full Paper'}
             </span>
           </div>
-          <div className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-emerald-800">
-            <Award className="h-3.5 w-3.5" />
-            {result.performanceBand}
+        </div>
+
+        <div className="glass-panel flex flex-col justify-between p-5">
+          <div>
+            <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">
+              Percentage &amp; Band
+            </div>
+            <div className="mt-2 flex items-baseline gap-2.5">
+              <span className="text-4xl font-extrabold tracking-tight tabular-nums text-zinc-950">
+                {Math.round(result.percentage)}%
+              </span>
+            </div>
+          </div>
+          <div className="mt-3 space-y-2">
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-200/80">
+              <div
+                className={`h-full rounded-full ${overallSemantic.accentBar}`}
+                style={{ width: `${Math.min(100, Math.max(2, Math.round(result.percentage)))}%` }}
+              />
+            </div>
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-bold ${overallSemantic.pill}`}
+            >
+              <Award className="h-3.5 w-3.5" />
+              {result.performanceBand}
+            </span>
           </div>
         </div>
 
-        <div className="glass-panel p-5">
-          <div className="text-xs font-bold uppercase tracking-wider text-zinc-500">
-            Paper &amp; Scheme Scope
+        <div className="glass-panel flex flex-col justify-between p-5">
+          <div>
+            <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">
+              Paper &amp; Scheme Scope
+            </div>
+            <div className="mt-2 flex items-center gap-1.5 text-sm font-bold text-zinc-950">
+              {isWriting ? (
+                <PenTool className="h-4 w-4 text-zinc-700" />
+              ) : (
+                <BookOpen className="h-4 w-4 text-zinc-700" />
+              )}
+              <span>{isWriting ? 'Oxford AQA 9280/W Writing' : 'Oxford AQA 9280/R Reading'}</span>
+            </div>
           </div>
-          <div className="mt-2 flex items-center gap-1.5 text-sm font-bold text-zinc-950">
-            {isWriting ? <PenTool className="h-4 w-4" /> : <BookOpen className="h-4 w-4" />}
-            {isWriting ? 'Oxford AQA 9280/W' : 'Oxford AQA 9280/R'}
-          </div>
-          <div className="mt-1.5 space-y-0.5 text-xs text-zinc-600">
+          <div className="mt-2 space-y-1 text-xs text-zinc-600">
             <div>
               Paper Code:{' '}
               <span className="font-mono font-semibold text-zinc-900">
@@ -103,277 +228,541 @@ export function PaperReportBreakdown({
               </span>
             </div>
             {result.markSchemeTitle && (
-              <div className="truncate">
-                Scheme: <span className="font-semibold text-zinc-900">{result.markSchemeTitle}</span>
+              <div className="truncate" title={result.markSchemeTitle}>
+                Scheme:{' '}
+                <span className="font-semibold text-zinc-900">{result.markSchemeTitle}</span>
               </div>
             )}
           </div>
         </div>
       </div>
 
-      {/* Overall Summary */}
-      {result.overallSummary.length > 0 && (
-        <section className="glass-panel p-6">
-          <h2 className="flex items-center gap-2 border-b border-zinc-900/[0.06] pb-3 text-base font-bold text-zinc-950">
-            <FileCheck2 className="h-4 w-4 text-emerald-700" />
-            Overall Examiner Summary
-          </h2>
-          <ul className="mt-4 space-y-2 text-sm leading-relaxed text-zinc-700">
-            {result.overallSummary.map((line, idx) => (
-              <li key={idx} className="flex items-start gap-2.5">
-                <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-zinc-950" />
-                <span>{line}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-
-      {/* Time to Focus Your Revision */}
-      {result.revisionFocus.length > 0 && (
-        <section className="glass-panel p-6">
-          <h2 className="flex items-center gap-2 border-b border-zinc-900/[0.06] pb-3 text-base font-bold text-zinc-950">
-            <Target className="h-4 w-4 text-amber-600" />
-            Time to Focus Your Revision
-          </h2>
-          <div className="mt-4 grid gap-3 sm:grid-cols-2">
-            {result.revisionFocus.map((focus, idx) => (
-              <div
-                key={`${focus.questionRef}-${idx}`}
-                className="rounded-2xl border border-amber-200/80 bg-amber-50/60 p-4"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-sm font-bold text-zinc-950">{focus.topic}</span>
-                  <span className="rounded-full bg-rose-100 px-2.5 py-0.5 text-[11px] font-bold text-rose-800">
-                    -{focus.marksLost} marks ({focus.questionRef})
-                  </span>
-                </div>
-                <p className="mt-2 text-xs leading-relaxed text-zinc-700">{focus.advice}</p>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* Page Marks Summary Strip */}
+      {/* Subtle Page Marks Strip */}
       {pageEntries.length > 0 && (
-        <section className="glass-panel p-5">
-          <div className="mb-3 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-zinc-600">
-            <Flame className="h-4 w-4 text-zinc-700" />
-            Page-by-Page Mark Distribution
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {pageEntries.map(([pageNum, stat]) => (
-              <div
-                key={pageNum}
-                className="rounded-xl border border-zinc-900/10 bg-white/80 px-3 py-1.5 text-xs"
-              >
-                <span className="font-semibold text-zinc-500">Page {pageNum}: </span>
-                <span className="font-bold text-zinc-950">
-                  {stat.awarded} / {stat.max}
-                </span>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* Question Breakdown */}
-      <section className="glass-panel p-6">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-900/[0.06] pb-3">
-          <h2 className="text-base font-bold text-zinc-950">
-            Question-by-Question Breakdown ({result.questions.length})
-          </h2>
-          <span className="text-xs text-zinc-500">
-            Click any question card to expand detailed notes &amp; annotations
+        <div className="glass-panel flex flex-wrap items-center gap-2 px-4 py-3">
+          <span className="mr-1 text-[11px] font-bold uppercase tracking-wider text-zinc-500">
+            Page Marks
           </span>
-        </div>
-
-        <div className="mt-4 space-y-3">
-          {result.questions.map((q, idx) => {
-            const key = `${q.exerciseCode}-${q.qNum}-${idx}`;
-            const isOpen = !!expandedQ[key];
-            const ratio = q.maxMarks > 0 ? q.awardedMarks / q.maxMarks : 0;
-            const badgeStyle =
-              ratio >= 0.99
-                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                : ratio > 0
-                  ? 'border-amber-200 bg-amber-50 text-amber-900'
-                  : 'border-rose-200 bg-rose-50 text-rose-800';
-
+          {pageEntries.map(([pageNum, stat]) => {
+            const pSem = getSemanticStyles(stat.awarded, stat.max);
             return (
-              <div
-                key={key}
-                className="overflow-hidden rounded-2xl border border-zinc-900/[0.08] bg-white/80"
+              <span
+                key={pageNum}
+                className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200/80 bg-white/80 px-2.5 py-1 text-xs"
               >
-                <button
-                  type="button"
-                  onClick={() =>
-                    setExpandedQ((prev) => ({ ...prev, [key]: !prev[key] }))
-                  }
-                  className="flex w-full flex-wrap items-center justify-between gap-3 px-4 py-3.5 text-left transition hover:bg-white"
-                >
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <span className="rounded-lg bg-zinc-950 px-2.5 py-1 font-mono text-xs font-bold uppercase text-white">
-                      {q.exerciseCode} · Q{q.qNum}
-                    </span>
-                    <span className="text-sm font-bold text-zinc-950">{q.topic}</span>
-                    <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[11px] font-medium text-zinc-600">
-                      Page {q.pageNumber}
-                    </span>
-                  </div>
-
-                  <div className="flex items-center gap-2.5">
-                    <span
-                      className={`rounded-full border px-3 py-0.5 text-xs font-bold tabular-nums ${badgeStyle}`}
-                    >
-                      {q.awardedMarks} / {q.maxMarks} marks
-                    </span>
-                    {isOpen ? (
-                      <ChevronUp className="h-4 w-4 text-zinc-500" />
-                    ) : (
-                      <ChevronDown className="h-4 w-4 text-zinc-500" />
-                    )}
-                  </div>
-                </button>
-
-                {isOpen && (
-                  <div className="space-y-4 border-t border-zinc-900/[0.06] bg-zinc-50/60 p-4 text-xs">
-                    {/* Writing C/L Sub-Scores if present */}
-                    {(q.contentMax !== undefined || q.languageMax !== undefined) && (
-                      <div className="flex flex-wrap gap-2">
-                        {q.contentMax !== undefined && q.contentMax > 0 && (
-                          <span className="rounded-full border border-zinc-200 bg-white px-3 py-1 font-semibold text-zinc-800">
-                            Content: {q.contentMarks ?? 0} / {q.contentMax}
-                            {q.levelContent ? ` (${q.levelContent})` : ''}
-                          </span>
-                        )}
-                        {q.languageMax !== undefined && q.languageMax > 0 && (
-                          <span className="rounded-full border border-zinc-200 bg-white px-3 py-1 font-semibold text-zinc-800">
-                            Language: {q.languageMarks ?? 0} / {q.languageMax}
-                            {q.levelLanguage ? ` (${q.levelLanguage})` : ''}
-                          </span>
-                        )}
-                      </div>
-                    )}
-
-                    {/* Student Answer vs Correct Answer */}
-                    <div className="grid gap-3 md:grid-cols-2">
-                      <div className="rounded-xl border border-zinc-200 bg-white p-3">
-                        <div className="mb-1 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
-                          Transcribed Student Response
-                        </div>
-                        <p className="whitespace-pre-wrap leading-relaxed text-zinc-800">
-                          {q.studentAnswer?.trim() || '(No answer detected on script)'}
-                        </p>
-                      </div>
-
-                      {q.correctAnswer && (
-                        <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3">
-                          <div className="mb-1 text-[10px] font-bold uppercase tracking-wider text-emerald-700">
-                            Expected / Mark Scheme Key
-                          </div>
-                          <p className="whitespace-pre-wrap leading-relaxed text-emerald-950">
-                            {q.correctAnswer}
-                          </p>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Earned & Missed Points */}
-                    {(q.earnedPoints.length > 0 || q.missedPoints.length > 0) && (
-                      <div className="grid gap-3 md:grid-cols-2">
-                        {q.earnedPoints.length > 0 && (
-                          <div className="space-y-1.5 rounded-xl border border-emerald-200/80 bg-white p-3">
-                            <div className="flex items-center gap-1.5 font-bold text-emerald-800">
-                              <CheckCircle2 className="h-3.5 w-3.5" /> Earned Marks / Strengths
-                            </div>
-                            <ul className="space-y-1 text-zinc-700">
-                              {q.earnedPoints.map((pt, i) => (
-                                <li key={i}>• {pt}</li>
-                              ))}
-                            </ul>
-                          </div>
-                        )}
-
-                        {q.missedPoints.length > 0 && (
-                          <div className="space-y-1.5 rounded-xl border border-rose-200/80 bg-white p-3">
-                            <div className="flex items-center gap-1.5 font-bold text-rose-800">
-                              <XCircle className="h-3.5 w-3.5" /> Missed Points / Weaknesses
-                            </div>
-                            <ul className="space-y-1 text-zinc-700">
-                              {q.missedPoints.map((pt, i) => (
-                                <li key={i}>• {pt}</li>
-                              ))}
-                            </ul>
-                          </div>
-                        )}
-                      </div>
-                    )}
-
-                    {/* Examiner Note & Revision Tip */}
-                    {(q.examinerNote || q.revisionTip) && (
-                      <div className="rounded-xl border border-zinc-200 bg-white p-3 leading-relaxed text-zinc-800">
-                        {q.examinerNote && (
-                          <div>
-                            <strong className="text-zinc-950">Examiner Note: </strong>
-                            {q.examinerNote}
-                          </div>
-                        )}
-                        {q.revisionTip && (
-                          <div className="mt-1.5 text-amber-900">
-                            <strong>Revision Tip: </strong>
-                            {q.revisionTip}
-                          </div>
-                        )}
-                      </div>
-                    )}
-
-                    {/* Errors Detected for this Writing Task */}
-                    {q.errors && q.errors.length > 0 && (
-                      <div className="space-y-2 rounded-xl border border-zinc-200 bg-white p-3">
-                        <div className="font-bold text-zinc-950">
-                          Language Errors Flagged ({q.errors.length})
-                        </div>
-                        <div className="space-y-1.5">
-                          {q.errors.map((err, eIdx) => (
-                            <div
-                              key={eIdx}
-                              className="rounded-lg border border-zinc-100 bg-zinc-50 px-3 py-2"
-                            >
-                              <span className="mr-2 rounded bg-zinc-200 px-1.5 py-0.5 text-[10px] font-bold uppercase text-zinc-700">
-                                {err.category}
-                              </span>
-                              <span className="text-rose-700 line-through">{err.original}</span>
-                              <span className="mx-1.5 text-zinc-400">→</span>
-                              <span className="font-semibold text-emerald-700">
-                                {err.correction}
-                              </span>
-                              {err.explanation && (
-                                <p className="mt-1 text-[11px] text-zinc-600">{err.explanation}</p>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Corrected Version if provided */}
-                    {q.correctedVersion && (
-                      <div className="rounded-xl border border-zinc-200 bg-white p-3">
-                        <div className="mb-1.5 font-bold text-zinc-950">
-                          Corrected &amp; Upgraded Model Response
-                        </div>
-                        <HighlightedText html={q.correctedVersion} />
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
+                <span className="font-medium text-zinc-500">Pg {pageNum}</span>
+                <span className={`font-bold tabular-nums ${pSem.text}`}>
+                  {stat.awarded}/{stat.max}
+                </span>
+              </span>
             );
           })}
         </div>
+      )}
+
+      {/* Overall Examiner Summary — Full-Width Stacked Editorial Layout */}
+      {result.overallSummary.length > 0 && (
+        <section className="glass-panel p-6">
+          <h2 className="flex items-center gap-2 border-b border-zinc-900/[0.06] pb-3 text-base font-bold tracking-tight text-zinc-950">
+            <FileCheck2 className="h-4 w-4 text-zinc-700" />
+            Overall Examiner Summary
+          </h2>
+          <ol className="mt-4 divide-y divide-zinc-900/[0.05]">
+            {result.overallSummary.map((line, idx) => (
+              <li
+                key={idx}
+                className="flex items-start gap-3.5 py-3 first:pt-0 last:pb-0 text-sm leading-relaxed text-zinc-700"
+              >
+                <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-zinc-900/[0.06] font-mono text-[11px] font-bold text-zinc-700">
+                  {idx + 1}
+                </span>
+                <span className="max-w-4xl">{line}</span>
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
+
+      {/* Time to Focus Your Revision — Full-Width Stacked Editorial Rows */}
+      {result.revisionFocus.length > 0 && (
+        <section className="glass-panel p-6">
+          <h2 className="flex items-center gap-2 border-b border-zinc-900/[0.06] pb-3 text-base font-bold tracking-tight text-zinc-950">
+            <Target className="h-4 w-4 text-zinc-700" />
+            Time to Focus Your Revision
+          </h2>
+          <div className="mt-4 space-y-3">
+            {result.revisionFocus.map((focus, idx) => {
+              const highLoss = focus.marksLost >= 3;
+              return (
+                <div
+                  key={`${focus.questionRef}-${idx}`}
+                  className="relative overflow-hidden rounded-xl border border-zinc-900/[0.07] bg-white/75 py-4 pl-5 pr-4"
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`absolute inset-y-0 left-0 w-1 ${
+                      highLoss ? 'bg-rose-700' : 'bg-amber-600'
+                    }`}
+                  />
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-xs font-bold text-zinc-500">
+                        {String(idx + 1).padStart(2, '0')}
+                      </span>
+                      <span className="text-sm font-bold text-zinc-950">{focus.topic}</span>
+                      <span className="rounded-full border border-zinc-200/80 bg-zinc-50 px-2 py-0.5 font-mono text-[11px] font-semibold text-zinc-600">
+                        {focus.questionRef}
+                      </span>
+                    </div>
+                    <span
+                      className={`shrink-0 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-bold tabular-nums ${
+                        highLoss
+                          ? 'border-rose-200/90 bg-rose-50/90 text-rose-800'
+                          : 'border-amber-200/90 bg-amber-50/90 text-amber-800'
+                      }`}
+                    >
+                      -{focus.marksLost} {focus.marksLost === 1 ? 'mark' : 'marks'}
+                    </span>
+                  </div>
+                  <p className="mt-2 max-w-4xl text-sm leading-relaxed text-zinc-700">
+                    {focus.advice}
+                  </p>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Adaptive Question Breakdown + Exercise Filter Tabs */}
+      <section className="glass-panel p-6">
+        <div className="flex flex-col gap-3 border-b border-zinc-900/[0.06] pb-4 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="text-base font-bold tracking-tight text-zinc-950">
+              {isWriting ? 'Writing Tasks Editorial Breakdown' : 'Reading Questions Breakdown'} (
+              {filteredQuestions.length})
+            </h2>
+            <p className="mt-0.5 text-xs text-zinc-500">
+              {isWriting
+                ? 'Full-width examiner transcription, verdict, error analysis, and upgraded model response.'
+                : 'Click any row to inspect the full student answer, mark scheme key, and examiner guidance.'}
+            </p>
+          </div>
+
+          {!isWriting && filteredQuestions.length > 0 && (
+            <button
+              type="button"
+              onClick={handleToggleAllReading}
+              className="glass-btn-secondary self-start !rounded-full !px-3.5 !py-1.5 !text-xs sm:self-auto"
+            >
+              {allFilteredReadingExpanded ? 'Collapse All Rows' : 'Expand All Rows'}
+            </button>
+          )}
+        </div>
+
+        {/* Exercise Filter Tabs */}
+        {exerciseTabs.length > 1 && (
+          <div
+            role="tablist"
+            aria-label="Filter breakdown by exercise"
+            className="mt-4 flex flex-wrap items-center gap-1.5"
+          >
+            <SlidingTabButton
+              layoutId="paper-report-exercise-tab"
+              isActive={activeExercise === 'ALL'}
+              onClick={() => setActiveExercise('ALL')}
+              asTab
+              className="!rounded-full !px-3.5 !py-1.5 !text-xs"
+            >
+              <span>All ({result.questions.length})</span>
+              <span className="opacity-75 tabular-nums">
+                · {result.totalAwarded}/{result.totalMax}
+              </span>
+            </SlidingTabButton>
+
+            {exerciseTabs.map((tab) => (
+              <SlidingTabButton
+                key={tab.code}
+                layoutId="paper-report-exercise-tab"
+                isActive={activeExercise === tab.code}
+                onClick={() => setActiveExercise(tab.code)}
+                asTab
+                className="!rounded-full !px-3.5 !py-1.5 !text-xs"
+              >
+                <span>{tab.label}</span>
+                <span className="opacity-75 tabular-nums">
+                  · {tab.awarded}/{tab.max}
+                </span>
+              </SlidingTabButton>
+            ))}
+          </div>
+        )}
+
+        {/* Adaptive Body: Writing Full-Width Editorial Flow vs Reading Scannable Table */}
+        {isWriting ? (
+          <div className="mt-5 space-y-6">
+            {filteredQuestions.map(({ q, originalIndex }) => (
+              <WritingTaskEditorialCard
+                key={`${q.exerciseCode}-${q.qNum}-${originalIndex}`}
+                q={q}
+              />
+            ))}
+          </div>
+        ) : (
+          <div className="mt-5 overflow-x-auto rounded-2xl border border-zinc-900/[0.07] bg-white/75">
+            <table className="w-full min-w-[720px] text-left text-sm">
+              <thead>
+                <tr className="border-b border-zinc-900/[0.08] bg-zinc-100/70 text-[11px] font-bold uppercase tracking-wider text-zinc-500">
+                  <th className="w-16 px-4 py-3">Q#</th>
+                  <th className="w-20 px-3 py-3">Ex</th>
+                  <th className="w-16 px-3 py-3">Page</th>
+                  <th className="px-3 py-3">Topic</th>
+                  <th className="px-3 py-3">Your Answer</th>
+                  <th className="px-3 py-3">Expected Key</th>
+                  <th className="w-28 px-4 py-3 text-right">Score</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-900/[0.05]">
+                {filteredQuestions.map(({ q, originalIndex }) => {
+                  const rowKey = `${q.exerciseCode}-${q.qNum}-${originalIndex}`;
+                  const isOpen = Boolean(expandedReadingRows[rowKey]);
+                  const sem = getSemanticStyles(q.awardedMarks, q.maxMarks);
+
+                  return (
+                    <React.Fragment key={rowKey}>
+                      <tr
+                        onClick={() => toggleReadingRow(rowKey)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            toggleReadingRow(rowKey);
+                          }
+                        }}
+                        tabIndex={0}
+                        role="button"
+                        aria-expanded={isOpen}
+                        className={`cursor-pointer align-middle transition-colors ${
+                          isOpen ? 'bg-zinc-50/90' : 'hover:bg-white/95'
+                        }`}
+                      >
+                        <td className="px-4 py-3.5 font-mono text-xs font-bold text-zinc-950">
+                          <div className="flex items-center gap-1.5">
+                            <ChevronDown
+                              className={`h-3.5 w-3.5 shrink-0 text-zinc-400 transition-transform duration-150 ${
+                                isOpen ? 'rotate-180 text-zinc-900' : ''
+                              }`}
+                            />
+                            <span>Q{q.qNum}</span>
+                          </div>
+                        </td>
+                        <td className="px-3 py-3.5">
+                          <span className="rounded-md bg-zinc-900/[0.06] px-2 py-0.5 font-mono text-[11px] font-bold uppercase text-zinc-700">
+                            {formatExerciseLabel(q.exerciseCode)}
+                          </span>
+                        </td>
+                        <td className="px-3 py-3.5 text-xs tabular-nums text-zinc-500">
+                          Pg {q.pageNumber}
+                        </td>
+                        <td className="px-3 py-3.5 text-xs font-semibold text-zinc-900">
+                          {q.topic}
+                        </td>
+                        <td className="max-w-[200px] px-3 py-3.5 text-xs text-zinc-700">
+                          <span className="block truncate" title={q.studentAnswer || ''}>
+                            {truncatePreview(q.studentAnswer, 42)}
+                          </span>
+                        </td>
+                        <td className="max-w-[200px] px-3 py-3.5 text-xs text-zinc-600">
+                          <span className="block truncate" title={q.correctAnswer || ''}>
+                            {truncatePreview(q.correctAnswer, 42)}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3.5 text-right">
+                          <span
+                            className={`inline-flex shrink-0 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-bold tabular-nums ${sem.pill}`}
+                          >
+                            {q.awardedMarks} / {q.maxMarks}
+                          </span>
+                        </td>
+                      </tr>
+
+                      {isOpen && (
+                        <tr className="bg-zinc-50/70">
+                          <td colSpan={7} className="p-0">
+                            <div className="relative space-y-4 border-t border-zinc-900/[0.05] px-6 py-5">
+                              <span
+                                aria-hidden="true"
+                                className={`absolute inset-y-0 left-0 w-1 ${sem.accentBar}`}
+                              />
+
+                              {/* Full-width Student Answer */}
+                              <div className="space-y-1">
+                                <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">
+                                  Student Answer
+                                </div>
+                                <p className="max-w-4xl whitespace-pre-wrap rounded-xl border border-zinc-200/80 bg-white px-4 py-3 text-sm leading-relaxed text-zinc-900">
+                                  {q.studentAnswer?.trim() || '(No answer detected on script)'}
+                                </p>
+                              </div>
+
+                              {/* Full-width Expected Key */}
+                              {q.correctAnswer && (
+                                <div className="space-y-1">
+                                  <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-800">
+                                    Expected Mark Scheme Key
+                                  </div>
+                                  <p className="max-w-4xl whitespace-pre-wrap rounded-xl border border-emerald-200/80 bg-emerald-50/55 px-4 py-3 text-sm leading-relaxed text-emerald-950">
+                                    {q.correctAnswer}
+                                  </p>
+                                </div>
+                              )}
+
+                              {/* Stacked Earned & Missed Points */}
+                              {q.earnedPoints.length > 0 && (
+                                <div className="space-y-1.5">
+                                  <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-800">
+                                    Earned Points
+                                  </div>
+                                  <ul className="max-w-4xl space-y-1 text-sm leading-relaxed text-zinc-700">
+                                    {q.earnedPoints.map((pt, i) => (
+                                      <li key={i} className="flex items-start gap-2.5">
+                                        <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-600" />
+                                        <span>{pt}</span>
+                                      </li>
+                                    ))}
+                                  </ul>
+                                </div>
+                              )}
+
+                              {q.missedPoints.length > 0 && (
+                                <div className="space-y-1.5">
+                                  <div className="text-[11px] font-bold uppercase tracking-wider text-rose-800">
+                                    Missed Points
+                                  </div>
+                                  <ul className="max-w-4xl space-y-1 text-sm leading-relaxed text-zinc-700">
+                                    {q.missedPoints.map((pt, i) => (
+                                      <li key={i} className="flex items-start gap-2.5">
+                                        <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-rose-600" />
+                                        <span>{pt}</span>
+                                      </li>
+                                    ))}
+                                  </ul>
+                                </div>
+                              )}
+
+                              {/* Full-width Examiner Note & Revision Tip */}
+                              {(q.examinerNote || q.revisionTip) && (
+                                <div className="max-w-4xl space-y-2 rounded-xl border border-zinc-200/80 bg-white px-4 py-3 text-sm leading-relaxed text-zinc-800">
+                                  {q.examinerNote && (
+                                    <div>
+                                      <span className="font-bold text-zinc-950">
+                                        Examiner Note:{' '}
+                                      </span>
+                                      {q.examinerNote}
+                                    </div>
+                                  )}
+                                  {q.revisionTip && (
+                                    <div className="border-t border-zinc-100 pt-2 text-amber-900">
+                                      <span className="font-bold">Revision Tip: </span>
+                                      {q.revisionTip}
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </React.Fragment>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
     </div>
+  );
+}
+
+function WritingTaskEditorialCard({ q }: { q: PaperQuestion }): React.ReactElement {
+  const sem = getSemanticStyles(q.awardedMarks, q.maxMarks);
+
+  return (
+    <article className="relative overflow-hidden rounded-2xl border border-zinc-900/[0.08] bg-white/85 shadow-sm">
+      {/* Subtle 2.5pt semantic left accent bar */}
+      <span
+        aria-hidden="true"
+        className={`absolute inset-y-0 left-0 w-1 ${sem.accentBar}`}
+      />
+
+      {/* 1. Clean Editorial Task Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-900/[0.06] bg-zinc-50/80 px-6 py-4">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <span className="rounded-lg bg-zinc-900 px-2.5 py-1 font-mono text-xs font-bold uppercase text-white">
+            {formatExerciseLabel(q.exerciseCode)} · Q{q.qNum}
+          </span>
+          <h3 className="text-base font-bold tracking-tight text-zinc-950">{q.topic}</h3>
+          <span className="rounded-full border border-zinc-200/80 bg-white px-2.5 py-0.5 text-[11px] font-medium text-zinc-600">
+            Page {q.pageNumber}
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {q.contentMax !== undefined && q.contentMax > 0 && (
+            <span className="rounded-full border border-zinc-200/80 bg-white px-2.5 py-0.5 text-xs font-semibold tabular-nums text-zinc-800">
+              Content {q.contentMarks ?? 0}/{q.contentMax}
+              {q.levelContent ? ` · ${q.levelContent}` : ''}
+            </span>
+          )}
+          {q.languageMax !== undefined && q.languageMax > 0 && (
+            <span className="rounded-full border border-zinc-200/80 bg-white px-2.5 py-0.5 text-xs font-semibold tabular-nums text-zinc-800">
+              Language {q.languageMarks ?? 0}/{q.languageMax}
+              {q.levelLanguage ? ` · ${q.levelLanguage}` : ''}
+            </span>
+          )}
+          <span
+            className={`shrink-0 whitespace-nowrap rounded-full border px-3 py-0.5 text-xs font-bold tabular-nums ${sem.pill}`}
+          >
+            {q.awardedMarks} / {q.maxMarks} marks
+          </span>
+        </div>
+      </div>
+
+      {/* Full-Width Stacked Vertical Editorial Flow */}
+      <div className="divide-y divide-zinc-900/[0.06] px-6">
+        {/* 2. Transcribed Student Response */}
+        <div className="py-5">
+          <div className="mb-2 text-[11px] font-bold uppercase tracking-wider text-zinc-500">
+            Transcribed Student Response
+          </div>
+          <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/60 px-5 py-4">
+            <p className="max-w-4xl whitespace-pre-wrap text-sm leading-7 text-zinc-800">
+              {q.studentAnswer?.trim() || '(No handwritten response detected on script)'}
+            </p>
+          </div>
+        </div>
+
+        {/* 3. Examiner Verdict & Revision Tip */}
+        {(q.examinerNote || q.revisionTip) && (
+          <div className="space-y-3 py-5">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">
+              Examiner Verdict &amp; Revision Guidance
+            </div>
+            {q.examinerNote && (
+              <p className="max-w-4xl text-sm leading-relaxed text-zinc-800">
+                <span className="font-bold text-zinc-950">Examiner Note: </span>
+                {q.examinerNote}
+              </p>
+            )}
+            {q.revisionTip && (
+              <div className="max-w-4xl rounded-xl border border-amber-200/80 bg-amber-50/60 px-4 py-3 text-sm leading-relaxed text-amber-950">
+                <span className="font-bold">Revision Tip: </span>
+                {q.revisionTip}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* 4. Clean Stacked Earned & Missed Points */}
+        {(q.earnedPoints.length > 0 || q.missedPoints.length > 0) && (
+          <div className="space-y-4 py-5">
+            {q.earnedPoints.length > 0 && (
+              <div className="space-y-2">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-800">
+                  Earned Marks &amp; Strengths
+                </div>
+                <ul className="max-w-4xl space-y-1.5 text-sm leading-relaxed text-zinc-700">
+                  {q.earnedPoints.map((pt, i) => (
+                    <li key={i} className="flex items-start gap-2.5">
+                      <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-600" />
+                      <span>{pt}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {q.missedPoints.length > 0 && (
+              <div className="space-y-2">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-rose-800">
+                  Missed Points &amp; Areas to Improve
+                </div>
+                <ul className="max-w-4xl space-y-1.5 text-sm leading-relaxed text-zinc-700">
+                  {q.missedPoints.map((pt, i) => (
+                    <li key={i} className="flex items-start gap-2.5">
+                      <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-rose-600" />
+                      <span>{pt}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* 5. Full-Width Language Errors Table */}
+        {q.errors && q.errors.length > 0 && (
+          <div className="py-5">
+            <div className="mb-3 text-[11px] font-bold uppercase tracking-wider text-zinc-500">
+              Language Errors Flagged ({q.errors.length})
+            </div>
+            <div className="overflow-x-auto rounded-xl border border-zinc-200/80 bg-white">
+              <table className="w-full text-left text-sm">
+                <thead>
+                  <tr className="border-b border-zinc-900/[0.07] bg-zinc-50/90 text-[11px] font-bold uppercase tracking-wider text-zinc-500">
+                    <th className="px-4 py-2.5">Original</th>
+                    <th className="px-4 py-2.5">Correction</th>
+                    <th className="w-32 px-4 py-2.5">Category</th>
+                    <th className="px-4 py-2.5">Explanation</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-900/[0.05]">
+                  {q.errors.map((err, eIdx) => (
+                    <tr key={eIdx} className="align-top hover:bg-zinc-50/60">
+                      <td className="px-4 py-3 font-medium text-rose-700 line-through">
+                        {err.original}
+                      </td>
+                      <td className="px-4 py-3 font-semibold text-emerald-700">
+                        {err.correction}
+                      </td>
+                      <td className="px-4 py-3">
+                        <span className="glass-pill !text-[10px] uppercase">{err.category}</span>
+                      </td>
+                      <td className="px-4 py-3 text-xs leading-relaxed text-zinc-600">
+                        {err.explanation || '—'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* 6. Full-Width Upgraded Corrected Version */}
+        {q.correctedVersion && (
+          <div className="py-5">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">
+                Upgraded Model Response
+              </span>
+              <div className="flex flex-wrap items-center gap-3 text-[11px] text-zinc-500">
+                <span className="inline-flex items-center gap-1.5">
+                  <mark className="correction px-1.5 py-0.5 font-medium">Sample</mark>
+                  <span>Correction</span>
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <ins className="suggestion px-1.5 py-0.5 font-medium">Sample</ins>
+                  <span>Enhancement</span>
+                </span>
+              </div>
+            </div>
+            <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/50 px-5 py-4">
+              <HighlightedText html={q.correctedVersion} />
+            </div>
+          </div>
+        )}
+      </div>
+    </article>
   );
 }

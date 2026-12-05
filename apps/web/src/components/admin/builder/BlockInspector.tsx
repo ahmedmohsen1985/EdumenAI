@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { PromptEntry, TelegramTargetView, TemplateBlock } from '@edumenai/shared';
 import { Image as ImageIcon, Loader2, Settings2, Trash2, UploadCloud, Wand2 } from 'lucide-react';
 
@@ -146,6 +146,24 @@ export function BlockInspector({
   const presetFileInputRef = useRef<HTMLInputElement | null>(null);
   const [isCompressingPreset, setIsCompressingPreset] = useState<boolean>(false);
   const [presetError, setPresetError] = useState<string | null>(null);
+
+  const serializedDropdownOptions = useMemo(
+    () =>
+      block?.type === 'dropdown' && Array.isArray(block.props?.options)
+        ? (block.props.options as unknown[]).map(String).join('\n')
+        : '',
+    [block?.type, block?.props?.options]
+  );
+  const [dropdownOptionsText, setDropdownOptionsText] = useState<string>(serializedDropdownOptions);
+  const lastInspectedBlockIdRef = useRef<string | null>(block?.id ?? null);
+
+  useEffect(() => {
+    const currentId = block?.id ?? null;
+    if (lastInspectedBlockIdRef.current !== currentId) {
+      lastInspectedBlockIdRef.current = currentId;
+      setDropdownOptionsText(serializedDropdownOptions);
+    }
+  }, [block?.id, serializedDropdownOptions]);
 
   if (!block) {
     return (
@@ -355,20 +373,20 @@ export function BlockInspector({
             </label>
             <textarea
               rows={5}
-              value={
-                Array.isArray(block.props?.options)
-                  ? (block.props.options as unknown[]).map(String).join('\n')
-                  : ''
-              }
-              onChange={(e) =>
+              value={dropdownOptionsText}
+              onChange={(e) => {
+                const raw = e.target.value;
+                setDropdownOptionsText(raw);
                 updateProp(
                   'options',
-                  e.target.value
-                    .split('\n')
+                  raw
+                    .split(/\r?\n/)
                     .map((line) => line.trim())
                     .filter(Boolean)
-                )
-              }
+                );
+              }}
+              onBlur={() => setDropdownOptionsText(serializedDropdownOptions)}
+              placeholder={'Option 1\nOption 2\nOption 3'}
               className="glass-input w-full !px-3 !py-2 !text-xs"
             />
           </div>

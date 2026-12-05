@@ -11,6 +11,7 @@ import {
   Cpu,
   FileText,
   GraduationCap,
+  KeyRound,
   Layers,
   LayoutDashboard,
   Loader2,
@@ -29,6 +30,7 @@ const INSTRUCTOR_NAV_ITEMS = [
   { href: '/instructor/mark-schemes', label: 'Mark Schemes', icon: BookOpen, exact: false },
   { href: '/instructor/students', label: 'My Students', icon: Users, exact: false },
   { href: '/instructor/ai-models', label: 'AI Models', icon: Cpu, exact: false },
+  { href: '/instructor/api-keys', label: 'API Keys', icon: KeyRound, exact: false },
   { href: '/instructor/telegram', label: 'Telegram Groups', icon: Bot, exact: false }
 ] as const;
 

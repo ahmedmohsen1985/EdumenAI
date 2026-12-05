@@ -46,6 +46,7 @@ const ADMIN_NAV_ITEMS = [
   { href: '/admin/universal-prompts', label: 'Universal Prompts', icon: ScrollText, exact: false },
   { href: '/admin/finance', label: 'Finance & Metrics', icon: BarChart3, exact: false },
   { href: '/admin/settings/ai', label: 'AI Providers', icon: Cpu, exact: false },
+  { href: '/admin/api-keys', label: 'API Keys', icon: KeyRound, exact: false },
   { href: '/admin/integrations/telegram', label: 'Telegram', icon: Bot, exact: false }
 ] as const;
 

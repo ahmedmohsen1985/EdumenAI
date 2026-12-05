@@ -286,6 +286,35 @@ export async function calculateAiCreditCost(params: {
   };
 }
 
+export type CreditDeductionOperation =
+  | 'ocr'
+  | 'evaluation'
+  | 'ai_detection'
+  | 'partner_api:ocr'
+  | 'partner_api:grade_single'
+  | 'partner_api:grade_paper'
+  | 'partner_api:ai_detection';
+
+function getCreditTransactionNote(operation: CreditDeductionOperation): string {
+  switch (operation) {
+    case 'ocr':
+      return 'AI Handwriting OCR';
+    case 'ai_detection':
+      return 'Academic Integrity AI Screening';
+    case 'partner_api:ocr':
+      return 'Partner API OCR';
+    case 'partner_api:grade_single':
+      return 'Partner API Single Evaluation';
+    case 'partner_api:grade_paper':
+      return 'Partner API Full-Paper Grading';
+    case 'partner_api:ai_detection':
+      return 'Partner API Integrity Screening';
+    case 'evaluation':
+    default:
+      return 'AI Assessment Evaluation';
+  }
+}
+
 export async function deductCreditsForAiUsage(params: {
   studentUser: User;
   instructorId?: string | null;
@@ -296,7 +325,7 @@ export async function deductCreditsForAiUsage(params: {
   promptTokens?: number | null;
   completionTokens?: number | null;
   tokensUsed?: number | null;
-  operation: 'ocr' | 'evaluation' | 'ai_detection';
+  operation: CreditDeductionOperation;
 }): Promise<{
   creditsDeducted: number;
   balanceAfter: number;
@@ -325,12 +354,7 @@ export async function deductCreditsForAiUsage(params: {
     config
   });
   const cost = costResult.credits;
-  const txNote =
-    params.operation === 'ocr'
-      ? 'AI Handwriting OCR'
-      : params.operation === 'ai_detection'
-        ? 'Academic Integrity AI Screening'
-        : 'AI Assessment Evaluation';
+  const txNote = getCreditTransactionNote(params.operation);
 
   const result = await prisma.$transaction(async (tx) => {
     const freshUser = await tx.user.findUniqueOrThrow({

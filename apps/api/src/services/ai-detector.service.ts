@@ -740,3 +740,232 @@ export async function triggerBackgroundAiScreening(reportId: string): Promise<vo
     logger.warn({ err, reportId }, 'Background AI content screening execution rejected');
   });
 }
+
+export async function runStatelessAiDetection(params: {
+  studentText: string;
+  taskPrompt?: string;
+  exerciseTitle: string;
+  billableUser: User;
+}): Promise<{
+  aiDetection: AiDetectionReportView;
+  creditsDeducted: number;
+  balanceAfter: number;
+  isLowCredit: boolean;
+}> {
+  const config = await getIntegrityConfig();
+  const billingConfig = await getBillingConfig();
+  const localMetrics = computeLocalStylometrics(params.studentText);
+
+  const freshUser = await prisma.user.findUnique({
+    where: { id: params.billableUser.id },
+    select: { creditBalance: true }
+  });
+  const currentBalance = freshUser?.creditBalance ?? params.billableUser.creditBalance;
+
+  if (localMetrics.wordCount < config.minWordCount) {
+    const skippedResult: AiDetectionResult = {
+      verdict: 'INSUFFICIENT_TEXT',
+      confidence: 'LOW',
+      overallProbability: 0,
+      stylometricScore: 0,
+      burstinessScore: 0,
+      perplexityScore: 0,
+      localMetrics,
+      summary: `Submission contains ${localMetrics.wordCount} words, which is below the ${config.minWordCount}-word threshold required for statistical AI screening.`,
+      flaggedSections: [],
+      disclaimer: SOW_AI_DETECTION_DISCLAIMER
+    };
+
+    return {
+      aiDetection: {
+        status: 'SKIPPED',
+        score: null,
+        flagged: false,
+        threshold: config.sensitivityThreshold,
+        includeInInstructorPdf: config.includeInInstructorPdf,
+        provider: null,
+        model: null,
+        tokens: null,
+        latencyMs: null,
+        detectedAt: new Date().toISOString(),
+        result: skippedResult
+      },
+      creditsDeducted: 0,
+      balanceAfter: currentBalance,
+      isLowCredit: currentBalance <= billingConfig.lowCreditThreshold
+    };
+  }
+
+  const systemPrompt = `You are an ESL-aware academic integrity screening assistant.
+Analyze the student response objectively for statistical signals of AI generation or heavy AI rewriting across three dimensions:
+1. stylometric_score (0-100): formulaic LLM transition density, generic phrasing, uniform register.
+2. burstiness_score (0-100): unnatural sentence-length uniformity vs. natural human structural rhythm.
+3. perplexity_score (0-100): overly predictable token transitions and polished syntactic perfection vs. authentic human variation.
+
+CRITICAL ESL CALIBRATION RULES:
+- ESL learners (A2-B2) often use taught sentence starters ("In conclusion", "Firstly", "Moreover") and short simple sentences. Do NOT flag ordinary ESL student writing as AI without strong multi-signal evidence of sudden native-level polish, unprompted academic clichés, or hyper-uniform syntax.
+- Authentic spelling slips, slightly awkward prepositions, and uneven sentence rhythm are strong human indicators.
+- Return a balanced probabilistic estimate (0-100), not certainty. Output strict JSON matching the schema.`;
+
+  const userPrompt = [
+    `Exercise: ${params.exerciseTitle}`,
+    `Task Prompt: ${String(params.taskPrompt || '').slice(0, 800)}`,
+    '',
+    'Deterministic Local Stylometrics:',
+    `- Word count: ${localMetrics.wordCount}`,
+    `- Sentence count: ${localMetrics.sentenceCount}`,
+    `- Paragraph count: ${localMetrics.paragraphCount}`,
+    `- Avg sentence length: ${localMetrics.avgSentenceLength} words (stdDev: ${localMetrics.sentenceLengthStdDev}, burstiness CV: ${localMetrics.burstinessIndex})`,
+    `- Lexical diversity: ${localMetrics.lexicalDiversity}`,
+    `- Transition phrase hits: ${localMetrics.transitionPhraseHits}`,
+    '',
+    'Student Response:',
+    params.studentText
+  ].join('\n');
+
+  try {
+    const aiRes = await invokeAiModel({
+      taskType: 'ai_detection',
+      operationName: 'StatelessAiContentScreening',
+      systemPrompt,
+      userPrompt,
+      jsonSchema: AI_DETECTION_JSON_SCHEMA as unknown as Record<string, unknown>,
+      schemaName: 'ai_content_screening',
+      temperature: 0.0,
+      maxOutputTokens: 2048
+    });
+
+    const rawJson = extractAndParseJson(aiRes.text, aiRes.provider, aiRes.model);
+    const overallProbability = clampScore(rawJson.overall_probability);
+    const stylometricScore = clampScore(rawJson.stylometric_score);
+    const burstinessScore = clampScore(rawJson.burstiness_score);
+    const perplexityScore = clampScore(rawJson.perplexity_score);
+    const confidence = normalizeConfidence(rawJson.confidence);
+
+    const flagged = overallProbability >= config.sensitivityThreshold;
+    const mixedFloor = Math.max(40, config.sensitivityThreshold - 15);
+    const verdict: AiDetectionVerdict = flagged
+      ? 'FLAGGED_AI_ASSISTED'
+      : overallProbability >= mixedFloor
+        ? 'MIXED_SIGNALS'
+        : 'LIKELY_HUMAN';
+
+    const rawSections = Array.isArray(rawJson.flagged_sections) ? rawJson.flagged_sections : [];
+    const flaggedSections: AiDetectionFlaggedSection[] = [];
+    for (const item of rawSections.slice(0, 5)) {
+      if (!item || typeof item !== 'object') continue;
+      const sec = item as Record<string, unknown>;
+      const excerpt = String(sec.excerpt || '').trim().slice(0, 600);
+      const reason = String(sec.reason || '').trim().slice(0, 400);
+      if (!excerpt || !reason) continue;
+      flaggedSections.push({
+        excerpt,
+        probability: clampScore(sec.probability),
+        signalType: normalizeSignalType(sec.signal_type),
+        reason
+      });
+    }
+
+    const summary =
+      typeof rawJson.summary === 'string' && rawJson.summary.trim()
+        ? rawJson.summary.trim()
+        : `Estimated ${overallProbability}% probabilistic AI-assistance signal.`;
+
+    const result: AiDetectionResult = {
+      verdict,
+      confidence,
+      overallProbability,
+      stylometricScore,
+      burstinessScore,
+      perplexityScore,
+      localMetrics,
+      summary,
+      flaggedSections,
+      disclaimer: SOW_AI_DETECTION_DISCLAIMER
+    };
+
+    const promptTokens = aiRes.usage.promptTokens ?? null;
+    const completionTokens = aiRes.usage.completionTokens ?? null;
+    const totalTokens = aiRes.usage.totalTokens ?? null;
+
+    let creditsDeducted = 0;
+    let balanceAfter = currentBalance;
+    let isLowCredit = currentBalance <= billingConfig.lowCreditThreshold;
+
+    try {
+      const deduction = await deductCreditsForAiUsage({
+        studentUser: params.billableUser,
+        directBilledUserId: params.billableUser.id,
+        submissionId: null,
+        provider: aiRes.provider,
+        model: aiRes.model,
+        promptTokens,
+        completionTokens,
+        tokensUsed: totalTokens ?? 0,
+        operation: 'partner_api:ai_detection'
+      });
+      creditsDeducted = deduction.creditsDeducted;
+      balanceAfter = deduction.balanceAfter;
+      isLowCredit = deduction.isLowCredit;
+    } catch (billingErr: unknown) {
+      logger.warn(
+        { err: billingErr, userId: params.billableUser.id },
+        'Failed deducting credits for stateless Partner AI detection'
+      );
+    }
+
+    return {
+      aiDetection: {
+        status: 'COMPLETED',
+        score: overallProbability,
+        flagged,
+        threshold: config.sensitivityThreshold,
+        includeInInstructorPdf: config.includeInInstructorPdf,
+        provider: aiRes.provider,
+        model: aiRes.model,
+        tokens: totalTokens,
+        latencyMs: aiRes.latencyMs,
+        detectedAt: new Date().toISOString(),
+        result
+      },
+      creditsDeducted,
+      balanceAfter,
+      isLowCredit
+    };
+  } catch (err: unknown) {
+    const errorMessage =
+      err instanceof Error ? err.message.slice(0, 300) : 'Stateless AI screening failed.';
+    logger.warn({ err, userId: params.billableUser.id }, 'Stateless AI content screening failed');
+
+    return {
+      aiDetection: {
+        status: 'FAILED',
+        score: null,
+        flagged: false,
+        threshold: config.sensitivityThreshold,
+        includeInInstructorPdf: config.includeInInstructorPdf,
+        provider: null,
+        model: null,
+        tokens: null,
+        latencyMs: null,
+        detectedAt: new Date().toISOString(),
+        result: {
+          verdict: 'LIKELY_HUMAN',
+          confidence: 'LOW',
+          overallProbability: 0,
+          stylometricScore: 0,
+          burstinessScore: 0,
+          perplexityScore: 0,
+          localMetrics,
+          summary: 'Automated AI content screening encountered a temporary error.',
+          flaggedSections: [],
+          disclaimer: SOW_AI_DETECTION_DISCLAIMER,
+          errorMessage
+        }
+      },
+      creditsDeducted: 0,
+      balanceAfter: currentBalance,
+      isLowCredit: currentBalance <= billingConfig.lowCreditThreshold
+    };
+  }
+}

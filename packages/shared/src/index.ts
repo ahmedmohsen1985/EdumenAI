@@ -8,5 +8,6 @@ export * from './schemas/auth.schema.js';
 export * from './schemas/credits.schema.js';
 export * from './schemas/integrity.schema.js';
 export * from './schemas/paper-grader.schema.js';
+export * from './schemas/partner-api.schema.js';
 export * from './schemas/validation.js';
 export * from './pdf/report-pdf.js';

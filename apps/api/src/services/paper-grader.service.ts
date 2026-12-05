@@ -1,10 +1,12 @@
 import { type User } from '@prisma/client';
 import { PDFDocument } from 'pdf-lib';
 import {
+  type AiDetectionReportView,
   type ErrorItem,
   type MarkingReport,
   type PaperQuestionResult,
   type PaperRevisionFocusItem,
+  type PartnerUsageSummary,
   type PersistedReport,
   type ReadingMarkSchemeSection,
   type ReadingMarkSchemeView,
@@ -16,7 +18,10 @@ import { extractAndParseJson } from '../ai-gateway/evaluation.pipeline.js';
 import { invokeAiModel } from '../ai-gateway/index.js';
 import { logger } from '../lib/logger.js';
 import { prisma } from '../lib/prisma.js';
-import { triggerBackgroundAiScreening } from './ai-detector.service.js';
+import {
+  runStatelessAiDetection,
+  triggerBackgroundAiScreening
+} from './ai-detector.service.js';
 import { checkCreditEligibility, deductCreditsForAiUsage } from './credits.service.js';
 import { HttpError } from './exercise.service.js';
 import { resolveInstructorModelOverride } from './instructor-ai.service.js';
@@ -268,6 +273,8 @@ export interface GradeUniversalPaperParams {
   instructorId?: string | null;
   markSchemeId?: string | null;
   isAdminOverride?: boolean;
+  ephemeral?: boolean;
+  includeIntegrity?: boolean;
 }
 
 export interface GradeUniversalPaperOutput {
@@ -281,10 +288,47 @@ export interface GradeUniversalPaperOutput {
   };
 }
 
+export interface GradeUniversalPaperStatelessOutput {
+  paperGradingResult: UniversalPaperGradingResult;
+  evaluationReport: MarkingReport;
+  aiDetection?: AiDetectionReportView | null;
+  credits?: {
+    creditsDeducted: number;
+    balanceAfter: number;
+    isLowCredit: boolean;
+  };
+  usage: PartnerUsageSummary;
+}
+
+type InternalPaperPipelineResult =
+  | { kind: 'persisted'; output: GradeUniversalPaperOutput }
+  | { kind: 'ephemeral'; output: GradeUniversalPaperStatelessOutput };
+
 export async function gradeUniversalPaperSubmission(
   params: GradeUniversalPaperParams
 ): Promise<GradeUniversalPaperOutput> {
+  const result = await runPaperGradingPipeline({ ...params, ephemeral: false });
+  if (result.kind !== 'persisted') {
+    throw new HttpError(500, 'Expected persisted paper grading output.', 'INTERNAL_ERROR');
+  }
+  return result.output;
+}
+
+export async function gradeUniversalPaperStateless(
+  params: Omit<GradeUniversalPaperParams, 'ephemeral'>
+): Promise<GradeUniversalPaperStatelessOutput> {
+  const result = await runPaperGradingPipeline({ ...params, ephemeral: true });
+  if (result.kind !== 'ephemeral') {
+    throw new HttpError(500, 'Expected stateless paper grading output.', 'INTERNAL_ERROR');
+  }
+  return result.output;
+}
+
+async function runPaperGradingPipeline(
+  params: GradeUniversalPaperParams
+): Promise<InternalPaperPipelineResult> {
   const { user, skill, pdfBuffer, fileName } = params;
+  const isEphemeral = Boolean(params.ephemeral);
 
   if (!pdfBuffer || pdfBuffer.byteLength === 0) {
     throw new HttpError(400, 'Please upload a non-empty PDF exam script.', 'EMPTY_PDF');
@@ -333,7 +377,7 @@ export async function gradeUniversalPaperSubmission(
     }
   }
 
-  await checkCreditEligibility(user, resolvedInstructorId);
+  await checkCreditEligibility(user, isEphemeral ? null : resolvedInstructorId);
 
   const seeded = await ensureUniversalPaperSeeded();
   const systemExercise =
@@ -362,26 +406,37 @@ export async function gradeUniversalPaperSubmission(
     if (!ms || !ms.isActive) {
       throw new HttpError(404, 'Selected Reading Mark Scheme was not found or is inactive.', 'MARK_SCHEME_NOT_FOUND');
     }
-    if (ms.ownerId && user.role !== 'ADMIN' && !params.isAdminOverride) {
-      if (user.role === 'INSTRUCTOR' && ms.ownerId !== user.id) {
-        throw new HttpError(403, 'You do not have access to that Mark Scheme.', 'FORBIDDEN');
+    if (ms.ownerId) {
+      if (isEphemeral && user.role === 'ADMIN' && !params.isAdminOverride) {
+        throw new HttpError(
+          403,
+          'Administrator partner keys can only access official Reading Mark Schemes.',
+          'FORBIDDEN'
+        );
       }
-      if (user.role === 'STUDENT') {
-        const approved = await prisma.studentInstructor.findFirst({
-          where: { studentId: user.id, instructorId: ms.ownerId, status: 'APPROVED' },
-          select: { id: true }
-        });
-        if (!approved) {
-          throw new HttpError(403, 'Selected Mark Scheme belongs to another instructor.', 'FORBIDDEN');
+      if (user.role !== 'ADMIN' && !params.isAdminOverride) {
+        if (user.role === 'INSTRUCTOR' && ms.ownerId !== user.id) {
+          throw new HttpError(403, 'You do not have access to that Mark Scheme.', 'FORBIDDEN');
+        }
+        if (user.role === 'STUDENT') {
+          const approved = await prisma.studentInstructor.findFirst({
+            where: { studentId: user.id, instructorId: ms.ownerId, status: 'APPROVED' },
+            select: { id: true }
+          });
+          if (!approved) {
+            throw new HttpError(403, 'Selected Mark Scheme belongs to another instructor.', 'FORBIDDEN');
+          }
         }
       }
     }
     selectedMarkScheme = ms;
   }
 
+  const overrideInstructorId =
+    resolvedInstructorId ?? (user.role === 'INSTRUCTOR' ? user.id : null);
   const [visionOverride, evalOverride] = await Promise.all([
-    resolveInstructorModelOverride(resolvedInstructorId, 'vision'),
-    resolveInstructorModelOverride(resolvedInstructorId, 'evaluation')
+    resolveInstructorModelOverride(overrideInstructorId, 'vision'),
+    resolveInstructorModelOverride(overrideInstructorId, 'evaluation')
   ]);
 
   // --- STAGE 1: Chunked High-Resolution Vision OCR (ONLY Selected Exercises!) ---
@@ -976,6 +1031,97 @@ export async function gradeUniversalPaperSubmission(
     corrected_version: combinedCorrectedVersion || combinedText.slice(0, 4000)
   };
 
+  if (isEphemeral) {
+    let totalCreditsDeducted = 0;
+    let latestBalance = user.creditBalance;
+    let isLowCredit = false;
+    let aiDetection: AiDetectionReportView | null | undefined = undefined;
+
+    try {
+      if (ocrUsageAcc.hasUsage || ocrUsageAcc.totalTokens > 0) {
+        const ocrBill = await deductCreditsForAiUsage({
+          studentUser: user,
+          directBilledUserId: user.id,
+          submissionId: null,
+          provider: ocrUsageAcc.provider,
+          model: ocrUsageAcc.model,
+          promptTokens: ocrUsageAcc.hasUsage ? ocrUsageAcc.promptTokens : null,
+          completionTokens: ocrUsageAcc.hasUsage ? ocrUsageAcc.completionTokens : null,
+          tokensUsed: ocrUsageAcc.totalTokens,
+          operation: 'partner_api:ocr'
+        });
+        totalCreditsDeducted += ocrBill.creditsDeducted;
+        latestBalance = ocrBill.balanceAfter;
+        isLowCredit = isLowCredit || ocrBill.isLowCredit;
+      }
+
+      const evalBill = await deductCreditsForAiUsage({
+        studentUser: user,
+        directBilledUserId: user.id,
+        submissionId: null,
+        provider: evalUsageAcc.provider || ocrUsageAcc.provider,
+        model: evalUsageAcc.model || ocrUsageAcc.model,
+        promptTokens: evalUsageAcc.hasUsage ? evalUsageAcc.promptTokens : null,
+        completionTokens: evalUsageAcc.hasUsage ? evalUsageAcc.completionTokens : null,
+        tokensUsed: evalUsageAcc.totalTokens,
+        operation: 'partner_api:grade_paper'
+      });
+      totalCreditsDeducted += evalBill.creditsDeducted;
+      latestBalance = evalBill.balanceAfter;
+      isLowCredit = isLowCredit || evalBill.isLowCredit;
+    } catch (billingErr: unknown) {
+      logger.warn({ err: billingErr, userId: user.id }, 'Partner stateless paper grader credit deduction failed');
+    }
+
+    if (params.includeIntegrity && skill === 'WRITING' && systemExercise.integrityEnabled !== false) {
+      const statelessAi = await runStatelessAiDetection({
+        studentText: combinedText,
+        taskPrompt: `Full Paper PDF Grader — ${skill} (${selectedExercises.map((e) => e.code.toUpperCase()).join(', ')})`,
+        exerciseTitle: systemExercise.title,
+        billableUser: user
+      });
+      aiDetection = statelessAi.aiDetection;
+      totalCreditsDeducted += statelessAi.creditsDeducted;
+      latestBalance = statelessAi.balanceAfter;
+      isLowCredit = isLowCredit || statelessAi.isLowCredit;
+    }
+
+    const combinedPromptTokens =
+      ocrUsageAcc.hasUsage || evalUsageAcc.hasUsage
+        ? ocrUsageAcc.promptTokens + evalUsageAcc.promptTokens
+        : null;
+    const combinedCompletionTokens =
+      ocrUsageAcc.hasUsage || evalUsageAcc.hasUsage
+        ? ocrUsageAcc.completionTokens + evalUsageAcc.completionTokens
+        : null;
+    const combinedTotalTokens =
+      ocrUsageAcc.hasUsage || evalUsageAcc.hasUsage
+        ? ocrUsageAcc.totalTokens + evalUsageAcc.totalTokens
+        : null;
+
+    return {
+      kind: 'ephemeral',
+      output: {
+        paperGradingResult,
+        evaluationReport,
+        ...(aiDetection !== undefined ? { aiDetection } : {}),
+        credits: {
+          creditsDeducted: totalCreditsDeducted,
+          balanceAfter: latestBalance,
+          isLowCredit
+        },
+        usage: {
+          provider: evalUsageAcc.provider || ocrUsageAcc.provider || 'openrouter',
+          model: evalUsageAcc.model || ocrUsageAcc.model || 'unknown',
+          promptTokens: combinedPromptTokens,
+          completionTokens: combinedCompletionTokens,
+          totalTokens: combinedTotalTokens,
+          latencyMs: evalUsageAcc.latencyMs + ocrUsageAcc.latencyMs
+        }
+      }
+    };
+  }
+
   const persisted = await createEvaluatedSubmission({
     exerciseId: systemExercise.exerciseId,
     promptVersionId: systemExercise.promptVersionId,
@@ -1085,9 +1231,12 @@ export async function gradeUniversalPaperSubmission(
   }
 
   return {
-    reportId: persisted.reportId,
-    submissionId: persisted.submissionId,
-    report: persisted.report,
-    ...(creditsSummary ? { credits: creditsSummary } : {})
+    kind: 'persisted',
+    output: {
+      reportId: persisted.reportId,
+      submissionId: persisted.submissionId,
+      report: persisted.report,
+      ...(creditsSummary ? { credits: creditsSummary } : {})
+    }
   };
 }

@@ -19,6 +19,7 @@ import exercisesRoutes from './routes/exercises.routes.js';
 import reportsRoutes from './routes/reports.routes.js';
 import adminRoutes from './routes/admin.routes.js';
 import paperGraderRoutes from './routes/paper-grader.routes.js';
+import { partnerKeysRouter, partnerV1Router } from './routes/partner-api.routes.js';
 
 function resolveCorsOptions(): cors.CorsOptions {
   if (!env.corsOrigin || env.corsOrigin === '*') {
@@ -53,6 +54,8 @@ export function createApp(): Express {
   app.use('/api/instructor', instructorRoutes);
   app.use('/api/exercises', exercisesRoutes);
   app.use('/api/paper-grader', paperGraderRoutes);
+  app.use('/api/v1/partner', partnerV1Router);
+  app.use('/api/partner-keys', partnerKeysRouter);
   app.use('/api/reports', reportsRoutes);
   app.use('/api/admin', adminRoutes);
 

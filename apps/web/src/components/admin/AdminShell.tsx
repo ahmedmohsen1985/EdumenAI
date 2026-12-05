@@ -2,7 +2,6 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
@@ -17,6 +16,7 @@ import {
   Lock,
   LogIn,
   LogOut,
+  MessageSquare,
   ScrollText,
   ShieldAlert,
   ShieldCheck,
@@ -30,7 +30,11 @@ import {
   setStoredAdminKey
 } from '../../lib/admin-auth';
 import { useAuth } from '../auth/AuthProvider';
-import { PageEntrance, SPRING_GENTLE, SlidingTabButton } from '../ui/MotionPrimitives';
+import {
+  StudioSidebarShell,
+  type StudioNavGroup
+} from '../layout/StudioSidebarShell';
+import { PageEntrance, SPRING_GENTLE } from '../ui/MotionPrimitives';
 
 type AuthState =
   | { status: 'loading' }
@@ -39,19 +43,37 @@ type AuthState =
   | { status: 'unconfigured'; errorMessage: string }
   | { status: 'error'; errorMessage: string };
 
-const ADMIN_NAV_ITEMS = [
-  { href: '/admin', label: 'Overview', icon: LayoutDashboard, exact: true },
-  { href: '/admin/users', label: 'Users & Approvals', icon: Users, exact: false },
-  { href: '/admin/exercises', label: 'Exercises & Builder', icon: Layers, exact: false },
-  { href: '/admin/universal-prompts', label: 'Universal Prompts', icon: ScrollText, exact: false },
-  { href: '/admin/finance', label: 'Finance & Metrics', icon: BarChart3, exact: false },
-  { href: '/admin/settings/ai', label: 'AI Providers', icon: Cpu, exact: false },
-  { href: '/admin/api-keys', label: 'API Keys', icon: KeyRound, exact: false },
-  { href: '/admin/integrations/telegram', label: 'Telegram', icon: Bot, exact: false }
+const ADMIN_NAV_GROUPS: readonly StudioNavGroup[] = [
+  {
+    id: 'core',
+    label: 'Core',
+    items: [
+      { href: '/admin', label: 'Overview', icon: LayoutDashboard, exact: true },
+      { href: '/admin/users', label: 'Users & Approvals', icon: Users }
+    ]
+  },
+  {
+    id: 'content-ai',
+    label: 'Content & AI',
+    items: [
+      { href: '/admin/exercises', label: 'Exercises & Builder', icon: Layers },
+      { href: '/admin/universal-prompts', label: 'Universal Prompts', icon: ScrollText },
+      { href: '/admin/assistant', label: 'Ask EdumenAI', icon: MessageSquare }
+    ]
+  },
+  {
+    id: 'platform',
+    label: 'Platform',
+    items: [
+      { href: '/admin/finance', label: 'Finance & Metrics', icon: BarChart3 },
+      { href: '/admin/settings/ai', label: 'AI Providers', icon: Cpu },
+      { href: '/admin/api-keys', label: 'API Keys', icon: KeyRound },
+      { href: '/admin/integrations/telegram', label: 'Telegram', icon: Bot }
+    ]
+  }
 ] as const;
 
 export function AdminShell({ children }: { children: React.ReactNode }): React.ReactElement {
-  const pathname = usePathname();
   const { user, isLoading: isAuthLoading, logout } = useAuth();
   const isSessionAdmin = user?.role === 'ADMIN' && user.accountStatus === 'ACTIVE';
 
@@ -319,77 +341,82 @@ export function AdminShell({ children }: { children: React.ReactNode }): React.R
   const badgeLabel = isSession ? 'Admin Session' : isOpenDev ? 'Dev Open Mode' : 'Key Active';
 
   return (
-    <div className="min-h-[calc(100vh-8rem)]">
-      {/* Floating Frosted Admin Sub-Navigation */}
-      <div className="mx-auto max-w-7xl px-4 pt-5 sm:px-6">
-        <div className="glass-panel flex flex-wrap items-center justify-between gap-3 px-4 py-2.5">
-          <nav className="flex flex-wrap items-center gap-1" aria-label="Admin navigation">
-            {ADMIN_NAV_ITEMS.map((item) => {
-              const Icon = item.icon;
-              const isActive = item.exact
-                ? pathname === item.href
-                : pathname.startsWith(item.href);
-
-              return (
-                <SlidingTabButton
-                  key={item.href}
-                  layoutId="admin-nav-pill"
-                  href={item.href}
-                  isActive={isActive}
-                  className="inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-sm font-semibold"
-                  activeClassName="text-white"
-                  inactiveClassName="text-zinc-600 hover:text-zinc-900"
-                >
-                  <Icon className="h-4 w-4" />
-                  <span>{item.label}</span>
-                </SlidingTabButton>
-              );
-            })}
-          </nav>
-
-          <div className="flex items-center gap-2">
+    <StudioSidebarShell
+      storageKey="edumenai_admin_sidebar_collapsed"
+      brandTitle="Admin Studio"
+      brandSubtitle={user?.name || 'Platform Control'}
+      brandIcon={ShieldCheck}
+      groups={ADMIN_NAV_GROUPS}
+      navAriaLabel="Admin studio navigation"
+      footer={(collapsed) => (
+        <div className={collapsed ? 'flex flex-col items-center gap-2' : 'space-y-2.5'}>
+          {collapsed ? (
             <span
-              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold whitespace-nowrap ${
+              title={badgeLabel}
+              aria-label={badgeLabel}
+              className={`inline-flex h-8 w-8 items-center justify-center rounded-xl border ${
+                isOpenDev
+                  ? 'border-amber-200/90 bg-amber-50/90 text-amber-800'
+                  : 'border-emerald-200/90 bg-emerald-50/90 text-emerald-800'
+              }`}
+            >
+              <ShieldCheck className="h-4 w-4" />
+            </span>
+          ) : (
+            <div
+              className={`flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold ${
                 isOpenDev
                   ? 'border-amber-200/90 bg-amber-50/85 text-amber-800'
                   : 'border-emerald-200/90 bg-emerald-50/85 text-emerald-800'
               }`}
             >
-              <ShieldCheck className="h-3.5 w-3.5" />
-              {badgeLabel}
-            </span>
+              <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">{badgeLabel}</span>
+            </div>
+          )}
 
-            {isSession ? (
+          {isSession ? (
+            <button
+              type="button"
+              onClick={() => void handleSignOut()}
+              disabled={isSigningOut}
+              title={collapsed ? 'Sign Out' : undefined}
+              aria-label={collapsed ? 'Sign Out' : undefined}
+              className={
+                collapsed
+                  ? 'glass-btn-secondary !inline-flex !h-9 !w-9 !items-center !justify-center !rounded-xl !p-0'
+                  : 'glass-btn-secondary w-full !rounded-xl !px-3 !py-2 !text-xs'
+              }
+            >
+              {isSigningOut ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <LogOut className="h-3.5 w-3.5" />
+              )}
+              {!collapsed && <span>Sign Out</span>}
+            </button>
+          ) : (
+            !isOpenDev && (
               <button
                 type="button"
-                onClick={() => void handleSignOut()}
-                disabled={isSigningOut}
-                className="glass-btn-secondary !rounded-xl !px-3 !py-1.5 !text-xs"
+                onClick={handleLock}
+                title={collapsed ? 'Lock Admin Studio' : undefined}
+                aria-label={collapsed ? 'Lock Admin Studio' : undefined}
+                className={
+                  collapsed
+                    ? 'glass-btn-secondary !inline-flex !h-9 !w-9 !items-center !justify-center !rounded-xl !p-0'
+                    : 'glass-btn-secondary w-full !rounded-xl !px-3 !py-2 !text-xs'
+                }
               >
-                {isSigningOut ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <LogOut className="h-3.5 w-3.5" />
-                )}
-                Sign Out
+                <Lock className="h-3.5 w-3.5" />
+                {!collapsed && <span>Lock</span>}
               </button>
-            ) : (
-              !isOpenDev && (
-                <button
-                  type="button"
-                  onClick={handleLock}
-                  className="glass-btn-secondary !rounded-xl !px-3 !py-1.5 !text-xs"
-                >
-                  <Lock className="h-3.5 w-3.5" />
-                  Lock
-                </button>
-              )
-            )}
-          </div>
+            )
+          )}
         </div>
-      </div>
-
-      <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6">{children}</div>
-    </div>
+      )}
+    >
+      {children}
+    </StudioSidebarShell>
   );
 }

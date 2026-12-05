@@ -271,7 +271,7 @@ export function AssistantSettingsCard(): React.ReactElement {
   };
 
   return (
-    <section className="mx-auto mt-8 max-w-6xl px-4 pb-12 sm:px-6">
+    <section className="w-full pb-8">
       <div className="glass-panel p-6">
         {/* Header & Global Controls */}
         <div className="flex flex-wrap items-start justify-between gap-4 border-b border-zinc-200/70 pb-5">

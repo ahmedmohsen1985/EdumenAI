@@ -360,13 +360,24 @@ export function resolveEnvReasoningConfig(
   };
 }
 
-export async function resolveProviderCredentials(provider: AiProviderId): Promise<{
+export interface ProviderCredentials {
   apiKey: string;
   envVarName: string;
   baseUrl: string;
   extraConfig: Record<string, unknown> | null;
   keySource: 'database' | 'env' | 'none';
-}> {
+}
+
+const SMART_PROVIDER_FALLBACK_ORDER: readonly AiProviderId[] = [
+  'openrouter',
+  'openai',
+  'anthropic',
+  'google'
+] as const;
+
+export async function resolveProviderCredentials(
+  provider: AiProviderId
+): Promise<ProviderCredentials> {
   const { apiKey: envKey, envVarName } = getEnvProviderApiKey(provider);
   const envBaseUrl = getEnvProviderBaseUrl(provider);
 
@@ -424,6 +435,97 @@ export async function resolveProviderCredentials(provider: AiProviderId): Promis
   };
 }
 
+async function resolveActiveDefaultForTask(
+  taskType: AiTaskType,
+  preloaded?: {
+    credMap?: Map<AiProviderId, ProviderCredentials>;
+    dbRows?: Array<{
+      provider: string;
+      model: string | null;
+      isDefault: boolean;
+      isEnabled: boolean;
+    }>;
+  }
+): Promise<{
+  provider: AiProviderId;
+  model: string;
+  creds: ProviderCredentials;
+} | null> {
+  const dbRows =
+    preloaded?.dbRows ??
+    (await prisma.aIProviderConfig
+      .findMany({
+        where: { userId: null },
+        select: { provider: true, model: true, isDefault: true, isEnabled: true },
+        orderBy: [{ isDefault: 'desc' }, { updatedAt: 'desc' }]
+      })
+      .catch(() => []));
+
+  const rowByProvider = new Map<
+    AiProviderId,
+    { provider: string; model: string | null; isDefault: boolean; isEnabled: boolean }
+  >();
+  for (const row of dbRows) {
+    try {
+      const normalized = normalizeProvider(row.provider);
+      if (!rowByProvider.has(normalized)) {
+        rowByProvider.set(normalized, row);
+      }
+    } catch {
+      // Ignore unrecognized provider strings
+    }
+  }
+
+  const orderedCandidates: AiProviderId[] = [];
+  for (const row of dbRows) {
+    if (!row.isEnabled || !row.isDefault) continue;
+    try {
+      const normalized = normalizeProvider(row.provider);
+      if (!orderedCandidates.includes(normalized)) {
+        orderedCandidates.push(normalized);
+      }
+    } catch {
+      // Ignore unrecognized provider strings
+    }
+  }
+  for (const p of SMART_PROVIDER_FALLBACK_ORDER) {
+    const row = rowByProvider.get(p);
+    if (row && row.isEnabled && !orderedCandidates.includes(p)) {
+      orderedCandidates.push(p);
+    }
+  }
+  for (const p of SMART_PROVIDER_FALLBACK_ORDER) {
+    if (!orderedCandidates.includes(p)) {
+      orderedCandidates.push(p);
+    }
+  }
+
+  for (const cand of orderedCandidates) {
+    if (taskType === 'audio' && cand === 'anthropic') {
+      continue;
+    }
+    const row = rowByProvider.get(cand);
+    if (row && !row.isEnabled) {
+      continue;
+    }
+
+    const creds = preloaded?.credMap?.get(cand) ?? (await resolveProviderCredentials(cand));
+    if (creds.keySource !== 'none' && creds.apiKey) {
+      const model =
+        taskType === 'chat'
+          ? row?.model?.trim() || getEnvDefaultModelForProvider(cand, 'chat')
+          : getEnvDefaultModelForProvider(cand, taskType);
+      return {
+        provider: cand,
+        model,
+        creds
+      };
+    }
+  }
+
+  return null;
+}
+
 export async function resolveTaskAiConfig(taskType: AiTaskType): Promise<ResolvedTaskAiConfig> {
   const validTask = AiTaskTypeSchema.parse(taskType);
 
@@ -468,11 +570,21 @@ export async function resolveTaskAiConfig(taskType: AiTaskType): Promise<Resolve
       );
     }
 
+    let creds = await resolveProviderCredentials(provider);
+
+    if (routeSource !== 'database' && creds.keySource === 'none') {
+      const activeDefault = await resolveActiveDefaultForTask(validTask);
+      if (activeDefault) {
+        provider = activeDefault.provider;
+        model = activeDefault.model;
+        creds = activeDefault.creds;
+        routeSource = 'default';
+      }
+    }
+
     if (routeSource !== 'database') {
       reasoningConfig = resolveEnvReasoningConfig(provider, validTask);
     }
-
-    const creds = await resolveProviderCredentials(provider);
 
     let fallback: ResolvedFallbackAiConfig | null = null;
     if (fallbackEnabled && fallbackProvider && fallbackModel) {
@@ -699,61 +811,90 @@ export async function clearAiProviderApiKey(
 
 export async function listAiTaskRoutes(): Promise<AiTaskRouteView[]> {
   return appCache.getOrSet('ai:routes', async () => {
-    const dbRoutes = await prisma.aITaskRoute.findMany();
-    const byTask = new Map(dbRoutes.map((r) => [r.taskType, r]));
     const tasks: readonly AiTaskType[] = ['vision', 'evaluation', 'audio', 'ai_detection', 'chat'];
 
-    const providerCredEntries = await Promise.all(
-      SUPPORTED_PROVIDERS.map(async (p) => [p, await resolveProviderCredentials(p)] as const)
-    );
+    const [dbRoutes, dbProviderRows, ...providerCredEntries] = await Promise.all([
+      prisma.aITaskRoute.findMany(),
+      prisma.aIProviderConfig
+        .findMany({
+          where: { userId: null },
+          select: { provider: true, model: true, isDefault: true, isEnabled: true },
+          orderBy: [{ isDefault: 'desc' }, { updatedAt: 'desc' }]
+        })
+        .catch(() => []),
+      ...SUPPORTED_PROVIDERS.map(
+        async (p) => [p, await resolveProviderCredentials(p)] as const
+      )
+    ]);
+
+    const byTask = new Map(dbRoutes.map((r) => [r.taskType, r]));
+    const credMap = new Map<AiProviderId, ProviderCredentials>(providerCredEntries);
     const hasKeyByProvider = new Map<AiProviderId, boolean>(
       providerCredEntries.map(([p, c]) => [p, Boolean(c.apiKey)])
     );
 
-    return tasks.map((taskType) => {
-      const dbRow = byTask.get(taskType);
-      if (dbRow && dbRow.isActive) {
-        const fbProvider = dbRow.fallbackProvider
-          ? normalizeProvider(dbRow.fallbackProvider)
-          : null;
-        const fbModel = dbRow.fallbackModel?.trim() || null;
-        return {
-          id: dbRow.id,
-          taskType,
-          provider: normalizeProvider(dbRow.provider),
-          model: dbRow.model,
-          fallbackProvider: fbProvider,
-          fallbackModel: fbModel,
-          fallbackEnabled: Boolean(dbRow.fallbackEnabled && fbProvider && fbModel),
-          fallbackHasApiKey: fbProvider ? Boolean(hasKeyByProvider.get(fbProvider)) : false,
-          maxTokens: dbRow.maxTokens,
-          temperature: dbRow.temperature,
-          reasoningConfig: toJsonRecord(dbRow.reasoningConfig),
-          isActive: dbRow.isActive,
-          source: 'database',
-          updatedAt: dbRow.updatedAt.toISOString()
-        };
-      }
+    return Promise.all(
+      tasks.map(async (taskType) => {
+        const dbRow = byTask.get(taskType);
+        if (dbRow && dbRow.isActive) {
+          const fbProvider = dbRow.fallbackProvider
+            ? normalizeProvider(dbRow.fallbackProvider)
+            : null;
+          const fbModel = dbRow.fallbackModel?.trim() || null;
+          return {
+            id: dbRow.id,
+            taskType,
+            provider: normalizeProvider(dbRow.provider),
+            model: dbRow.model,
+            fallbackProvider: fbProvider,
+            fallbackModel: fbModel,
+            fallbackEnabled: Boolean(dbRow.fallbackEnabled && fbProvider && fbModel),
+            fallbackHasApiKey: fbProvider ? Boolean(hasKeyByProvider.get(fbProvider)) : false,
+            maxTokens: dbRow.maxTokens,
+            temperature: dbRow.temperature,
+            reasoningConfig: toJsonRecord(dbRow.reasoningConfig),
+            isActive: dbRow.isActive,
+            source: 'database',
+            updatedAt: dbRow.updatedAt.toISOString()
+          };
+        }
 
-      const envRoute = resolveEnvTaskRoute(taskType);
-      const envFallback = resolveEnvTaskFallback(taskType);
-      return {
-        id: dbRow?.id,
-        taskType,
-        provider: envRoute.provider,
-        model: envRoute.model,
-        fallbackProvider: envFallback?.provider ?? null,
-        fallbackModel: envFallback?.model ?? null,
-        fallbackEnabled: Boolean(envFallback),
-        fallbackHasApiKey: envFallback ? Boolean(hasKeyByProvider.get(envFallback.provider)) : false,
-        maxTokens: dbRow?.maxTokens ?? null,
-        temperature: dbRow?.temperature ?? null,
-        reasoningConfig: resolveEnvReasoningConfig(envRoute.provider, taskType),
-        isActive: true,
-        source: envRoute.routeSource,
-        updatedAt: dbRow ? dbRow.updatedAt.toISOString() : null
-      };
-    });
+        const envRoute = resolveEnvTaskRoute(taskType);
+        const envFallback = resolveEnvTaskFallback(taskType);
+        let provider = envRoute.provider;
+        let model = envRoute.model;
+        let source: 'env' | 'default' = envRoute.routeSource;
+
+        if (!hasKeyByProvider.get(provider)) {
+          const activeDefault = await resolveActiveDefaultForTask(taskType, {
+            credMap,
+            dbRows: dbProviderRows
+          });
+          if (activeDefault) {
+            provider = activeDefault.provider;
+            model = activeDefault.model;
+            source = 'default';
+          }
+        }
+
+        return {
+          id: dbRow?.id,
+          taskType,
+          provider,
+          model,
+          fallbackProvider: envFallback?.provider ?? null,
+          fallbackModel: envFallback?.model ?? null,
+          fallbackEnabled: Boolean(envFallback),
+          fallbackHasApiKey: envFallback ? Boolean(hasKeyByProvider.get(envFallback.provider)) : false,
+          maxTokens: dbRow?.maxTokens ?? null,
+          temperature: dbRow?.temperature ?? null,
+          reasoningConfig: resolveEnvReasoningConfig(provider, taskType),
+          isActive: true,
+          source,
+          updatedAt: dbRow ? dbRow.updatedAt.toISOString() : null
+        };
+      })
+    );
   });
 }
 
@@ -834,26 +975,24 @@ export async function deleteAiTaskRoute(taskType: AiTaskType): Promise<{
 
   appCache.delPrefix('ai:');
 
-  const envRoute = resolveEnvTaskRoute(validTask);
-  const envFallback = resolveEnvTaskFallback(validTask);
-  const fbCreds = envFallback ? await resolveProviderCredentials(envFallback.provider) : null;
+  const resolved = await resolveTaskAiConfig(validTask);
 
   return {
     deleted: Boolean(existing),
     taskType: validTask,
     activeRoute: {
       taskType: validTask,
-      provider: envRoute.provider,
-      model: envRoute.model,
-      fallbackProvider: envFallback?.provider ?? null,
-      fallbackModel: envFallback?.model ?? null,
-      fallbackEnabled: Boolean(envFallback),
-      fallbackHasApiKey: Boolean(fbCreds?.apiKey),
-      maxTokens: null,
-      temperature: null,
-      reasoningConfig: resolveEnvReasoningConfig(envRoute.provider, validTask),
+      provider: resolved.provider,
+      model: resolved.model,
+      fallbackProvider: resolved.fallbackProvider,
+      fallbackModel: resolved.fallbackModel,
+      fallbackEnabled: resolved.fallbackEnabled,
+      fallbackHasApiKey: Boolean(resolved.fallback?.apiKey),
+      maxTokens: resolved.maxTokens,
+      temperature: resolved.temperature,
+      reasoningConfig: resolved.reasoningConfig,
       isActive: true,
-      source: envRoute.routeSource,
+      source: resolved.routeSource,
       updatedAt: null
     }
   };

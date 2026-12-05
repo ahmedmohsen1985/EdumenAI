@@ -1,0 +1,742 @@
+import { type AiDetectionStatus, type PlatformIntegrityConfig, type User } from '@prisma/client';
+import {
+  AI_DETECTION_JSON_SCHEMA,
+  AiDetectionResultSchema,
+  SOW_AI_DETECTION_DISCLAIMER,
+  UpdateIntegrityConfigSchema,
+  type AiDetectionFlaggedSection,
+  type AiDetectionLocalMetrics,
+  type AiDetectionReportView,
+  type AiDetectionResult,
+  type AiDetectionSignalType,
+  type AiDetectionVerdict,
+  type PlatformIntegrityConfigView
+} from '@edumenai/shared';
+import { extractAndParseJson } from '../ai-gateway/evaluation.pipeline.js';
+import { invokeAiModel } from '../ai-gateway/index.js';
+import { appCache } from '../lib/cache.js';
+import { logger } from '../lib/logger.js';
+import { prisma } from '../lib/prisma.js';
+import {
+  calculateAiCreditCost,
+  deductCreditsForAiUsage,
+  getBillingConfig
+} from './credits.service.js';
+import { HttpError } from './exercise.service.js';
+import { sendTeacherAiIntegrityAlert } from './telegram.service.js';
+
+const DEFAULT_INTEGRITY_CONFIG: PlatformIntegrityConfigView = {
+  aiDetectorEnabled: true,
+  sensitivityThreshold: 65,
+  minWordCount: 50,
+  includeInInstructorPdf: true,
+  alertTeacherOnTelegram: false,
+  updatedAt: null
+};
+
+const CLICHE_PHRASES: readonly string[] = [
+  'in conclusion',
+  'furthermore',
+  'moreover',
+  "in today's world",
+  "in today's society",
+  'delve',
+  'tapestry',
+  'testament',
+  'it is worth noting',
+  'plays a vital role',
+  'plays a crucial role',
+  'multifaceted',
+  'undoubtedly',
+  'additionally',
+  'consequently',
+  'on the other hand',
+  'in summary',
+  'to sum up',
+  'needless to say',
+  'pivotal',
+  'foster'
+] as const;
+
+const PROCESSING_STALE_MS = 2 * 60 * 1000;
+
+function toIntegrityConfigView(row: PlatformIntegrityConfig | null): PlatformIntegrityConfigView {
+  if (!row) {
+    return { ...DEFAULT_INTEGRITY_CONFIG };
+  }
+  return {
+    aiDetectorEnabled: row.aiDetectorEnabled,
+    sensitivityThreshold: row.sensitivityThreshold,
+    minWordCount: row.minWordCount,
+    includeInInstructorPdf: row.includeInInstructorPdf,
+    alertTeacherOnTelegram: row.alertTeacherOnTelegram,
+    updatedAt: row.updatedAt.toISOString()
+  };
+}
+
+export async function getIntegrityConfig(): Promise<PlatformIntegrityConfigView> {
+  return appCache.getOrSet('integrity:config', async () => {
+    const row = await prisma.platformIntegrityConfig.findUnique({
+      where: { key: 'default' }
+    });
+    return toIntegrityConfigView(row);
+  });
+}
+
+export async function updateIntegrityConfig(
+  rawInput: unknown
+): Promise<PlatformIntegrityConfigView> {
+  const input = UpdateIntegrityConfigSchema.parse(rawInput);
+
+  const row = await prisma.platformIntegrityConfig.upsert({
+    where: { key: 'default' },
+    create: {
+      key: 'default',
+      aiDetectorEnabled: input.aiDetectorEnabled ?? DEFAULT_INTEGRITY_CONFIG.aiDetectorEnabled,
+      sensitivityThreshold:
+        input.sensitivityThreshold ?? DEFAULT_INTEGRITY_CONFIG.sensitivityThreshold,
+      minWordCount: input.minWordCount ?? DEFAULT_INTEGRITY_CONFIG.minWordCount,
+      includeInInstructorPdf:
+        input.includeInInstructorPdf ?? DEFAULT_INTEGRITY_CONFIG.includeInInstructorPdf,
+      alertTeacherOnTelegram:
+        input.alertTeacherOnTelegram ?? DEFAULT_INTEGRITY_CONFIG.alertTeacherOnTelegram
+    },
+    update: {
+      ...(input.aiDetectorEnabled !== undefined
+        ? { aiDetectorEnabled: input.aiDetectorEnabled }
+        : {}),
+      ...(input.sensitivityThreshold !== undefined
+        ? { sensitivityThreshold: input.sensitivityThreshold }
+        : {}),
+      ...(input.minWordCount !== undefined ? { minWordCount: input.minWordCount } : {}),
+      ...(input.includeInInstructorPdf !== undefined
+        ? { includeInInstructorPdf: input.includeInInstructorPdf }
+        : {}),
+      ...(input.alertTeacherOnTelegram !== undefined
+        ? { alertTeacherOnTelegram: input.alertTeacherOnTelegram }
+        : {})
+    }
+  });
+
+  appCache.del('integrity:config');
+  return toIntegrityConfigView(row);
+}
+
+export function computeLocalStylometrics(text: string): AiDetectionLocalMetrics {
+  const trimmed = String(text || '').trim();
+  if (!trimmed) {
+    return {
+      wordCount: 0,
+      sentenceCount: 0,
+      paragraphCount: 0,
+      avgSentenceLength: 0,
+      sentenceLengthStdDev: 0,
+      burstinessIndex: 0,
+      lexicalDiversity: 0,
+      avgWordLength: 0,
+      transitionPhraseHits: 0
+    };
+  }
+
+  const paragraphs = trimmed
+    .split(/\n\s*\n+/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const paragraphCount = Math.max(1, paragraphs.length);
+
+  const words = trimmed.match(/\b[A-Za-z0-9']+\b/g) ?? [];
+  const wordCount = words.length;
+
+  const rawSentences = trimmed
+    .split(/(?<=[.!?])\s+|\n+/)
+    .map((s) => s.trim())
+    .filter((s) => /\w/.test(s));
+  const sentenceWordCounts =
+    rawSentences.length > 0
+      ? rawSentences.map((s) => (s.match(/\b[A-Za-z0-9']+\b/g) ?? []).length).filter((n) => n > 0)
+      : wordCount > 0
+        ? [wordCount]
+        : [];
+  const sentenceCount = sentenceWordCounts.length;
+
+  const avgSentenceLength =
+    sentenceCount > 0
+      ? Number((sentenceWordCounts.reduce((sum, n) => sum + n, 0) / sentenceCount).toFixed(2))
+      : 0;
+
+  let sentenceLengthStdDev = 0;
+  if (sentenceCount > 1) {
+    const variance =
+      sentenceWordCounts.reduce((acc, n) => acc + (n - avgSentenceLength) ** 2, 0) / sentenceCount;
+    sentenceLengthStdDev = Number(Math.sqrt(variance).toFixed(2));
+  }
+
+  const burstinessIndex =
+    avgSentenceLength > 0 ? Number((sentenceLengthStdDev / avgSentenceLength).toFixed(3)) : 0;
+
+  const uniqueWords = new Set(words.map((w) => w.toLowerCase()));
+  const lexicalDiversity =
+    wordCount > 0 ? Number(Math.min(1, uniqueWords.size / wordCount).toFixed(3)) : 0;
+
+  const totalChars = words.reduce((acc, w) => acc + w.length, 0);
+  const avgWordLength = wordCount > 0 ? Number((totalChars / wordCount).toFixed(2)) : 0;
+
+  const lowerText = trimmed.toLowerCase();
+  let transitionPhraseHits = 0;
+  for (const phrase of CLICHE_PHRASES) {
+    const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const regex = new RegExp(`\\b${escaped}\\b`, 'g');
+    const matches = lowerText.match(regex);
+    if (matches) {
+      transitionPhraseHits += matches.length;
+    }
+  }
+
+  return {
+    wordCount,
+    sentenceCount,
+    paragraphCount,
+    avgSentenceLength,
+    sentenceLengthStdDev,
+    burstinessIndex,
+    lexicalDiversity,
+    avgWordLength,
+    transitionPhraseHits
+  };
+}
+
+function clampScore(raw: unknown): number {
+  const num = Number(raw);
+  if (!Number.isFinite(num)) return 0;
+  return Math.min(100, Math.max(0, Math.round(num)));
+}
+
+function normalizeConfidence(raw: unknown): 'LOW' | 'MEDIUM' | 'HIGH' {
+  const upper = String(raw || '').trim().toUpperCase();
+  if (upper === 'LOW' || upper === 'MEDIUM' || upper === 'HIGH') {
+    return upper;
+  }
+  return 'MEDIUM';
+}
+
+function normalizeSignalType(raw: unknown): AiDetectionSignalType {
+  const lower = String(raw || '').trim().toLowerCase();
+  if (
+    lower === 'stylometric' ||
+    lower === 'burstiness' ||
+    lower === 'perplexity' ||
+    lower === 'mixed'
+  ) {
+    return lower;
+  }
+  return 'mixed';
+}
+
+function toReportView(
+  row: {
+    aiDetectionStatus: AiDetectionStatus | null;
+    aiDetectionScore: number | null;
+    aiDetectionFlagged: boolean;
+    aiDetectionThreshold: number | null;
+    aiDetectionProvider: string | null;
+    aiDetectionModel: string | null;
+    aiDetectionTokens: number | null;
+    aiDetectionLatencyMs: number | null;
+    aiDetectedAt: Date | null;
+    aiDetectionResult: unknown;
+  },
+  includeInInstructorPdf = true
+): AiDetectionReportView {
+  const parsed = row.aiDetectionResult
+    ? AiDetectionResultSchema.safeParse(row.aiDetectionResult)
+    : null;
+  return {
+    status: row.aiDetectionStatus ?? 'PENDING',
+    score: row.aiDetectionScore ?? null,
+    flagged: row.aiDetectionFlagged,
+    threshold: row.aiDetectionThreshold ?? null,
+    includeInInstructorPdf,
+    provider: row.aiDetectionProvider ?? null,
+    model: row.aiDetectionModel ?? null,
+    tokens: row.aiDetectionTokens ?? null,
+    latencyMs: row.aiDetectionLatencyMs ?? null,
+    detectedAt: row.aiDetectedAt ? row.aiDetectedAt.toISOString() : null,
+    result: parsed?.success ? parsed.data : null
+  };
+}
+
+type IntegrityBillingScope = 'INSTRUCTOR' | 'SELF_STUDY_PLATFORM' | 'ADMIN_PLATFORM';
+
+async function resolveIntegrityBillingTarget(params: {
+  manual?: boolean;
+  requestedByUser?: User | null;
+  isAdminOverride?: boolean;
+  submissionInstructorId?: string | null;
+  exerciseOwnerId?: string | null;
+}): Promise<{ scope: IntegrityBillingScope; billedInstructor: User | null }> {
+  if (params.manual && (params.isAdminOverride || params.requestedByUser?.role === 'ADMIN')) {
+    return { scope: 'ADMIN_PLATFORM', billedInstructor: null };
+  }
+
+  if (params.manual && params.requestedByUser?.role === 'INSTRUCTOR') {
+    return { scope: 'INSTRUCTOR', billedInstructor: params.requestedByUser };
+  }
+
+  const candidateInstructorId =
+    params.submissionInstructorId?.trim() || params.exerciseOwnerId?.trim() || null;
+  if (candidateInstructorId) {
+    const ownerUser = await prisma.user.findUnique({
+      where: { id: candidateInstructorId }
+    });
+    if (ownerUser && ownerUser.role === 'INSTRUCTOR') {
+      return { scope: 'INSTRUCTOR', billedInstructor: ownerUser };
+    }
+  }
+
+  return { scope: 'SELF_STUDY_PLATFORM', billedInstructor: null };
+}
+
+export async function runAiContentScreeningForReport(
+  reportId: string,
+  options?: {
+    manual?: boolean;
+    suppressTelegram?: boolean;
+    requestedByUser?: User | null;
+    isAdminOverride?: boolean;
+  }
+): Promise<AiDetectionReportView> {
+  const record = await prisma.evaluationReport.findUnique({
+    where: { id: reportId },
+    include: {
+      submission: {
+        include: {
+          exercise: true
+        }
+      }
+    }
+  });
+
+  if (!record) {
+    throw new HttpError(404, `Evaluation report "${reportId}" not found.`, 'REPORT_NOT_FOUND');
+  }
+
+  const config = await getIntegrityConfig();
+
+  if (
+    record.aiDetectionStatus === 'PROCESSING' &&
+    record.aiDetectedAt &&
+    Date.now() - record.aiDetectedAt.getTime() < PROCESSING_STALE_MS
+  ) {
+    return toReportView(record, config.includeInInstructorPdf);
+  }
+
+  const localMetrics = computeLocalStylometrics(record.submission.finalText);
+
+  if (!options?.manual && record.submission.exercise.integrityEnabled === false) {
+    const disabledResult: AiDetectionResult = {
+      verdict: 'LIKELY_HUMAN',
+      confidence: 'LOW',
+      overallProbability: 0,
+      stylometricScore: 0,
+      burstinessScore: 0,
+      perplexityScore: 0,
+      localMetrics,
+      summary: 'Academic Integrity AI screening is disabled for this exercise.',
+      flaggedSections: [],
+      disclaimer: SOW_AI_DETECTION_DISCLAIMER
+    };
+
+    const saved = await prisma.evaluationReport.update({
+      where: { id: record.id },
+      data: {
+        aiDetectionStatus: 'SKIPPED',
+        aiDetectionScore: null,
+        aiDetectionFlagged: false,
+        aiDetectionThreshold: config.sensitivityThreshold,
+        aiDetectionResult: disabledResult as never,
+        aiDetectionProvider: null,
+        aiDetectionModel: null,
+        aiDetectionTokens: null,
+        aiDetectionPromptTokens: null,
+        aiDetectionCompletionTokens: null,
+        aiDetectionCostUsd: 0,
+        aiDetectionCreditsCharged: 0,
+        aiDetectionBillingScope: null,
+        aiDetectionBilledUserId: null,
+        aiDetectionLatencyMs: null,
+        aiDetectedAt: new Date()
+      }
+    });
+
+    return toReportView(saved, config.includeInInstructorPdf);
+  }
+
+  if (localMetrics.wordCount < config.minWordCount) {
+    const skippedResult: AiDetectionResult = {
+      verdict: 'INSUFFICIENT_TEXT',
+      confidence: 'LOW',
+      overallProbability: 0,
+      stylometricScore: 0,
+      burstinessScore: 0,
+      perplexityScore: 0,
+      localMetrics,
+      summary: `Submission contains ${localMetrics.wordCount} words, which is below the ${config.minWordCount}-word threshold required for statistical AI screening.`,
+      flaggedSections: [],
+      disclaimer: SOW_AI_DETECTION_DISCLAIMER
+    };
+
+    const saved = await prisma.evaluationReport.update({
+      where: { id: record.id },
+      data: {
+        aiDetectionStatus: 'SKIPPED',
+        aiDetectionScore: null,
+        aiDetectionFlagged: false,
+        aiDetectionThreshold: config.sensitivityThreshold,
+        aiDetectionResult: skippedResult as never,
+        aiDetectionProvider: null,
+        aiDetectionModel: null,
+        aiDetectionTokens: null,
+        aiDetectionPromptTokens: null,
+        aiDetectionCompletionTokens: null,
+        aiDetectionCostUsd: 0,
+        aiDetectionCreditsCharged: 0,
+        aiDetectionBillingScope: null,
+        aiDetectionBilledUserId: null,
+        aiDetectionLatencyMs: null,
+        aiDetectedAt: new Date()
+      }
+    });
+
+    return toReportView(saved, config.includeInInstructorPdf);
+  }
+
+  const [{ scope: billingScope, billedInstructor }, billingConfig] = await Promise.all([
+    resolveIntegrityBillingTarget({
+      manual: options?.manual,
+      requestedByUser: options?.requestedByUser ?? null,
+      isAdminOverride: options?.isAdminOverride ?? false,
+      submissionInstructorId: record.submission.instructorId,
+      exerciseOwnerId: record.submission.exercise.ownerId
+    }),
+    getBillingConfig()
+  ]);
+
+  if (billingScope === 'INSTRUCTOR' && billedInstructor) {
+    const freshInstructor = await prisma.user.findUnique({
+      where: { id: billedInstructor.id },
+      select: { creditBalance: true }
+    });
+    const freshBalance = freshInstructor?.creditBalance ?? billedInstructor.creditBalance;
+
+    if (billingConfig.enforceCredits && freshBalance <= 0) {
+      if (options?.manual) {
+        throw new HttpError(
+          402,
+          'Insufficient instructor credits remaining to run Academic Integrity AI screening. Please top up your credit balance.',
+          'INSUFFICIENT_CREDITS'
+        );
+      }
+
+      const insufficientResult: AiDetectionResult = {
+        verdict: 'LIKELY_HUMAN',
+        confidence: 'LOW',
+        overallProbability: 0,
+        stylometricScore: 0,
+        burstinessScore: 0,
+        perplexityScore: 0,
+        localMetrics,
+        summary:
+          'Academic Integrity AI screening was skipped because the instructor credit balance is 0. Top up credits and click Re-Scan to analyze this submission.',
+        flaggedSections: [],
+        disclaimer: SOW_AI_DETECTION_DISCLAIMER
+      };
+
+      const saved = await prisma.evaluationReport.update({
+        where: { id: record.id },
+        data: {
+          aiDetectionStatus: 'SKIPPED',
+          aiDetectionScore: null,
+          aiDetectionFlagged: false,
+          aiDetectionThreshold: config.sensitivityThreshold,
+          aiDetectionResult: insufficientResult as never,
+          aiDetectionProvider: null,
+          aiDetectionModel: null,
+          aiDetectionTokens: null,
+          aiDetectionPromptTokens: null,
+          aiDetectionCompletionTokens: null,
+          aiDetectionCostUsd: 0,
+          aiDetectionCreditsCharged: 0,
+          aiDetectionBillingScope: 'INSTRUCTOR',
+          aiDetectionBilledUserId: billedInstructor.id,
+          aiDetectionLatencyMs: null,
+          aiDetectedAt: new Date()
+        }
+      });
+
+      return toReportView(saved, config.includeInInstructorPdf);
+    }
+  }
+
+  await prisma.evaluationReport.update({
+    where: { id: record.id },
+    data: {
+      aiDetectionStatus: 'PROCESSING',
+      aiDetectedAt: new Date()
+    }
+  });
+
+  const systemPrompt = `You are an ESL-aware academic integrity screening assistant.
+Analyze the student response objectively for statistical signals of AI generation or heavy AI rewriting across three dimensions:
+1. stylometric_score (0-100): formulaic LLM transition density, generic phrasing, uniform register.
+2. burstiness_score (0-100): unnatural sentence-length uniformity vs. natural human structural rhythm.
+3. perplexity_score (0-100): overly predictable token transitions and polished syntactic perfection vs. authentic human variation.
+
+CRITICAL ESL CALIBRATION RULES:
+- ESL learners (A2-B2) often use taught sentence starters ("In conclusion", "Firstly", "Moreover") and short simple sentences. Do NOT flag ordinary ESL student writing as AI without strong multi-signal evidence of sudden native-level polish, unprompted academic clichés, or hyper-uniform syntax.
+- Authentic spelling slips, slightly awkward prepositions, and uneven sentence rhythm are strong human indicators.
+- Return a balanced probabilistic estimate (0-100), not certainty. Output strict JSON matching the schema.`;
+
+  const userPrompt = [
+    `Exercise: ${record.submission.exercise.title}`,
+    `Task Prompt: ${record.submission.taskPrompt.slice(0, 800)}`,
+    '',
+    'Deterministic Local Stylometrics:',
+    `- Word count: ${localMetrics.wordCount}`,
+    `- Sentence count: ${localMetrics.sentenceCount}`,
+    `- Paragraph count: ${localMetrics.paragraphCount}`,
+    `- Avg sentence length: ${localMetrics.avgSentenceLength} words (stdDev: ${localMetrics.sentenceLengthStdDev}, burstiness CV: ${localMetrics.burstinessIndex})`,
+    `- Lexical diversity: ${localMetrics.lexicalDiversity}`,
+    `- Transition phrase hits: ${localMetrics.transitionPhraseHits}`,
+    '',
+    'Student Response:',
+    record.submission.finalText
+  ].join('\n');
+
+  try {
+    const aiRes = await invokeAiModel({
+      taskType: 'ai_detection',
+      operationName: 'AiContentScreening',
+      systemPrompt,
+      userPrompt,
+      jsonSchema: AI_DETECTION_JSON_SCHEMA as unknown as Record<string, unknown>,
+      schemaName: 'ai_content_screening',
+      temperature: 0.0,
+      maxOutputTokens: 2048
+    });
+
+    const rawJson = extractAndParseJson(aiRes.text, aiRes.provider, aiRes.model);
+    const overallProbability = clampScore(rawJson.overall_probability);
+    const stylometricScore = clampScore(rawJson.stylometric_score);
+    const burstinessScore = clampScore(rawJson.burstiness_score);
+    const perplexityScore = clampScore(rawJson.perplexity_score);
+    const confidence = normalizeConfidence(rawJson.confidence);
+
+    const flagged = overallProbability >= config.sensitivityThreshold;
+    const mixedFloor = Math.max(40, config.sensitivityThreshold - 15);
+    const verdict: AiDetectionVerdict = flagged
+      ? 'FLAGGED_AI_ASSISTED'
+      : overallProbability >= mixedFloor
+        ? 'MIXED_SIGNALS'
+        : 'LIKELY_HUMAN';
+
+    const rawSections = Array.isArray(rawJson.flagged_sections) ? rawJson.flagged_sections : [];
+    const flaggedSections: AiDetectionFlaggedSection[] = [];
+    for (const item of rawSections.slice(0, 5)) {
+      if (!item || typeof item !== 'object') continue;
+      const sec = item as Record<string, unknown>;
+      const excerpt = String(sec.excerpt || '').trim().slice(0, 600);
+      const reason = String(sec.reason || '').trim().slice(0, 400);
+      if (!excerpt || !reason) continue;
+      flaggedSections.push({
+        excerpt,
+        probability: clampScore(sec.probability),
+        signalType: normalizeSignalType(sec.signal_type),
+        reason
+      });
+    }
+
+    const summary =
+      typeof rawJson.summary === 'string' && rawJson.summary.trim()
+        ? rawJson.summary.trim()
+        : `Estimated ${overallProbability}% probabilistic AI-assistance signal.`;
+
+    const result: AiDetectionResult = {
+      verdict,
+      confidence,
+      overallProbability,
+      stylometricScore,
+      burstinessScore,
+      perplexityScore,
+      localMetrics,
+      summary,
+      flaggedSections,
+      disclaimer: SOW_AI_DETECTION_DISCLAIMER
+    };
+
+    const promptTokens = aiRes.usage.promptTokens ?? null;
+    const completionTokens = aiRes.usage.completionTokens ?? null;
+    const totalTokens = aiRes.usage.totalTokens ?? null;
+
+    let creditsCharged = 0;
+    let estimatedCostUsd: number | null = null;
+    let billedUserId: string | null = null;
+
+    if (billingScope === 'INSTRUCTOR' && billedInstructor) {
+      billedUserId = billedInstructor.id;
+      try {
+        const deduction = await deductCreditsForAiUsage({
+          studentUser: billedInstructor,
+          directBilledUserId: billedInstructor.id,
+          submissionId: record.submissionId,
+          provider: aiRes.provider,
+          model: aiRes.model,
+          promptTokens,
+          completionTokens,
+          tokensUsed: totalTokens ?? 0,
+          operation: 'ai_detection'
+        });
+        creditsCharged = deduction.creditsDeducted;
+        estimatedCostUsd = deduction.estimatedCostUsd;
+      } catch (billingErr: unknown) {
+        logger.warn(
+          { err: billingErr, reportId: record.id, instructorId: billedInstructor.id },
+          'Failed to deduct Academic Integrity credits from instructor'
+        );
+        const fallbackCost = await calculateAiCreditCost({
+          provider: aiRes.provider,
+          model: aiRes.model,
+          promptTokens,
+          completionTokens,
+          totalTokens,
+          config: billingConfig
+        });
+        estimatedCostUsd = fallbackCost.estimatedCostUsd;
+      }
+    } else {
+      const platformCost = await calculateAiCreditCost({
+        provider: aiRes.provider,
+        model: aiRes.model,
+        promptTokens,
+        completionTokens,
+        totalTokens,
+        config: billingConfig
+      });
+      estimatedCostUsd = platformCost.estimatedCostUsd;
+      creditsCharged = 0;
+    }
+
+    const saved = await prisma.evaluationReport.update({
+      where: { id: record.id },
+      data: {
+        aiDetectionStatus: 'COMPLETED',
+        aiDetectionScore: overallProbability,
+        aiDetectionFlagged: flagged,
+        aiDetectionThreshold: config.sensitivityThreshold,
+        aiDetectionResult: result as never,
+        aiDetectionProvider: aiRes.provider,
+        aiDetectionModel: aiRes.model,
+        aiDetectionTokens: totalTokens,
+        aiDetectionPromptTokens: promptTokens,
+        aiDetectionCompletionTokens: completionTokens,
+        aiDetectionCostUsd: estimatedCostUsd,
+        aiDetectionCreditsCharged: creditsCharged,
+        aiDetectionBillingScope: billingScope,
+        aiDetectionBilledUserId: billedUserId,
+        aiDetectionLatencyMs: aiRes.latencyMs,
+        aiDetectedAt: new Date()
+      }
+    });
+
+    appCache.delPrefix('metrics:');
+
+    if (
+      flagged &&
+      config.alertTeacherOnTelegram &&
+      !record.submission.isPreview &&
+      !options?.suppressTelegram
+    ) {
+      const ownerId = record.submission.instructorId ?? record.submission.exercise.ownerId ?? null;
+      await sendTeacherAiIntegrityAlert({
+        studentName: record.submission.studentName,
+        exerciseTitle: record.submission.exercise.title,
+        score: overallProbability,
+        threshold: config.sensitivityThreshold,
+        summary,
+        reportId: record.id,
+        ownerId
+      }).catch((tgErr: unknown) => {
+        logger.warn({ err: tgErr, reportId: record.id }, 'Failed sending teacher AI integrity alert');
+      });
+    }
+
+    return toReportView(saved, config.includeInInstructorPdf);
+  } catch (err: unknown) {
+    const errorMessage =
+      err instanceof Error ? err.message.slice(0, 300) : 'Background AI screening failed.';
+    logger.warn({ err, reportId: record.id }, 'AI content screening failed');
+
+    const failedResult: AiDetectionResult = {
+      verdict: 'LIKELY_HUMAN',
+      confidence: 'LOW',
+      overallProbability: 0,
+      stylometricScore: 0,
+      burstinessScore: 0,
+      perplexityScore: 0,
+      localMetrics,
+      summary: 'Automated AI content screening encountered a temporary error.',
+      flaggedSections: [],
+      disclaimer: SOW_AI_DETECTION_DISCLAIMER,
+      errorMessage
+    };
+
+    const saved = await prisma.evaluationReport.update({
+      where: { id: record.id },
+      data: {
+        aiDetectionStatus: 'FAILED',
+        aiDetectionScore: null,
+        aiDetectionFlagged: false,
+        aiDetectionThreshold: config.sensitivityThreshold,
+        aiDetectionResult: failedResult as never,
+        aiDetectedAt: new Date()
+      }
+    });
+
+    return toReportView(saved, config.includeInInstructorPdf);
+  }
+}
+
+export async function triggerBackgroundAiScreening(reportId: string): Promise<void> {
+  const [config, report] = await Promise.all([
+    getIntegrityConfig(),
+    prisma.evaluationReport.findUnique({
+      where: { id: reportId },
+      select: {
+        id: true,
+        submission: {
+          select: {
+            exercise: {
+              select: {
+                integrityEnabled: true
+              }
+            }
+          }
+        }
+      }
+    })
+  ]);
+
+  if (!config.aiDetectorEnabled || !report || report.submission.exercise.integrityEnabled === false) {
+    return;
+  }
+
+  await prisma.evaluationReport.update({
+    where: { id: reportId },
+    data: {
+      aiDetectionStatus: 'PENDING'
+    }
+  });
+
+  void runAiContentScreeningForReport(reportId).catch((err: unknown) => {
+    logger.warn({ err, reportId }, 'Background AI content screening execution rejected');
+  });
+}

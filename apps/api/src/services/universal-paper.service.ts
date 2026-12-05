@@ -1,0 +1,995 @@
+import type { Prisma, User } from '@prisma/client';
+import {
+  UpsertReadingMarkSchemeSchema,
+  UpsertUniversalPromptExerciseSchema,
+  type ReadingMarkSchemeSection,
+  type ReadingMarkSchemeView,
+  type UniversalPaperSkill,
+  type UniversalPromptExerciseView,
+  type UniversalPromptSlot,
+  type UpsertReadingMarkScheme,
+  type UpsertUniversalPromptExercise
+} from '@edumenai/shared';
+import { extractAndParseJson } from '../ai-gateway/evaluation.pipeline.js';
+import { invokeAiModel } from '../ai-gateway/index.js';
+import { appCache } from '../lib/cache.js';
+import { logger } from '../lib/logger.js';
+import { prisma } from '../lib/prisma.js';
+import { HttpError } from './exercise.service.js';
+
+export const SYSTEM_PAPER_EXERCISE_CODES: Record<UniversalPaperSkill, string> = {
+  WRITING: 'universal-paper-writing',
+  READING: 'universal-paper-reading'
+};
+
+interface SeedExerciseSpec {
+  skill: UniversalPaperSkill;
+  code: string;
+  title: string;
+  subtitle: string;
+  sortOrder: number;
+  totalMarks: number;
+  contentMax: number | null;
+  languageMax: number | null;
+  questionRange: string;
+  attachPdfToEvaluator: boolean;
+  prompts: UniversalPromptSlot[];
+}
+
+const DEFAULT_WRITING_EXERCISES: readonly SeedExerciseSpec[] = [
+  {
+    skill: 'WRITING',
+    code: 'ex1',
+    title: 'Exercise 1 — Photo Description',
+    subtitle: 'Short descriptive writing (30–50 words · 9 marks)',
+    sortOrder: 1,
+    totalMarks: 9,
+    contentMax: 6,
+    languageMax: 3,
+    questionRange: 'Q01',
+    attachPdfToEvaluator: true,
+    prompts: [
+      {
+        key: 'rubric_and_anchors',
+        label: 'Rubric and Anchors',
+        role: 'rubric',
+        content: [
+          'Oxford AQA International GCSE ESL 9280/W — Question 01 (9 marks total).',
+          'Content & Communication (max 6 marks):',
+          '- Level 3 (5–6): The response is relevant and detailed. Communication is clear.',
+          '- Level 2 (3–4): The response is mostly relevant. There is some delay in communication.',
+          '- Level 1 (1–2): The response contains some relevant words and/or phrases.',
+          '- Below Level 1 (0): Content is below the required standard for Level 1.',
+          'Language (max 3 marks):',
+          '- Level 3 (3): Spelling and punctuation are accurate.',
+          '- Level 2 (2): Some complex words are spelt correctly. Sentence demarcation is usually accurate.',
+          '- Level 1 (1): Simple words are usually spelt correctly. There is some appropriate use of punctuation.',
+          '- Below Level 1 (0): Language is below the required standard for Level 1.',
+          'Notes: Credit widely accepted geographical variations of spelling where appropriate. Approximate target is 30–50 words, and all work produced must be marked and credited.'
+        ].join('\n')
+      },
+      {
+        key: 'marker_protocol',
+        label: 'Marker Protocol',
+        role: 'protocol',
+        content: [
+          '1. Verify relevance directly against the photograph attached for Q01.',
+          '2. Reward concrete visual details (people, clothing, setting, actions, background, colours, atmosphere).',
+          '3. List specific "Earned" visual/content details concisely, identify grammar/spelling/demarcation errors accurately, and keep Content (0–6) and Language (0–3) strictly within limits.'
+        ].join('\n')
+      },
+      {
+        key: 'ocr_handwritten',
+        label: 'OCR Handwritten',
+        role: 'ocr',
+        content: [
+          'Locate Question 01 (Photo Description, ~9 marks).',
+          'Transcribe the handwritten response verbatim (preserving spelling errors, punctuation, crossed-out words skipped). Also extract the question rubric line above the photograph and note the exact page number.'
+        ].join('\n')
+      }
+    ]
+  },
+  {
+    skill: 'WRITING',
+    code: 'ex2',
+    title: 'Exercise 2 — Transactional Writing (Letter / Email)',
+    subtitle: 'Semi-formal/informal letter with 3 compulsory bullet points (50–70 words · 12 marks)',
+    sortOrder: 2,
+    totalMarks: 12,
+    contentMax: 6,
+    languageMax: 6,
+    questionRange: 'Q02',
+    attachPdfToEvaluator: false,
+    prompts: [
+      {
+        key: 'rubric_and_anchors',
+        label: 'Rubric and Anchors',
+        role: 'rubric',
+        content: [
+          'Oxford AQA International GCSE ESL 9280/W — Question 02 (12 marks total).',
+          'Three compulsory bullet points must be addressed for full Content marks.',
+          'Content & Communication (max 6 marks):',
+          '- Level 3 (5–6): Relevant and detailed. Communication is clear. Full coverage of all 3 key points.',
+          '- Level 2 (3–4): Mostly relevant. Some delay in communication. Partial coverage of key points.',
+          '- Level 1 (1–2): Contains some relevant words/phrases. Minimal coverage of key points.',
+          '- Below Level 1 (0): Below required standard.',
+          'Language (max 6 marks):',
+          '- Level 3 (5–6): Spelling and punctuation are accurate. Uses a wide variety of appropriate vocabulary and grammatical structures.',
+          '- Level 2 (3–4): Some complex words spelt correctly. Sentence demarcation usually accurate. Some variety of vocabulary and structures.',
+          '- Level 1 (1–2): Simple words usually spelt correctly. Some punctuation. Vocabulary and structures limited, repetitive, or inappropriate.',
+          'Word count guidance ~50–70 words; mark and credit all work produced.'
+        ].join('\n')
+      },
+      {
+        key: 'marker_protocol',
+        label: 'Marker Protocol',
+        role: 'protocol',
+        content: [
+          '1. Check all 3 compulsory bullet points from the printed prompt.',
+          '2. Reward appropriate letter/email register, clear paragraphing, and lexical range.',
+          '3. Highlight specific comma splices, tense errors, or missing bullet points in the examiner note and revision tip.'
+        ].join('\n')
+      },
+      {
+        key: 'ocr_handwritten',
+        label: 'OCR Handwritten',
+        role: 'ocr',
+        content: [
+          'Locate Question 02 (50–70 word Letter, [12 marks]).',
+          'Extract the full question prompt including its 3 bullet points, and transcribe the student handwritten letter verbatim including salutation and sign-off.'
+        ].join('\n')
+      }
+    ]
+  },
+  {
+    skill: 'WRITING',
+    code: 'ex3',
+    title: 'Exercise 3 — Extended Structured Writing (Article / Blog)',
+    subtitle: 'Four compulsory bullet points (70–90 words · 16 marks)',
+    sortOrder: 3,
+    totalMarks: 16,
+    contentMax: 8,
+    languageMax: 8,
+    questionRange: 'Q03',
+    attachPdfToEvaluator: false,
+    prompts: [
+      {
+        key: 'rubric_and_anchors',
+        label: 'Rubric and Anchors',
+        role: 'rubric',
+        content: [
+          'Oxford AQA International GCSE ESL 9280/W — Question 03 (16 marks total).',
+          'Four compulsory bullet points must be covered.',
+          'Content & Communication (max 8 marks):',
+          '- Level 4 (7–8): Excellent, fully relevant and detailed, conveying a wide range of detail. Clear and coherent.',
+          '- Level 3 (5–6): Good, almost always relevant, conveys a range of detail with occasional ambiguity.',
+          '- Level 2 (3–4): Satisfactory, generally relevant with some variety in detail; occasional breakdowns.',
+          '- Level 1 (1–2): Limited attempt; lacks clarity with frequent breakdowns.',
+          'Language (max 8 marks):',
+          '- Level 4 (7–8): Spelling & punctuation accurate. Wide variety of effective vocabulary & structures.',
+          '- Level 3 (5–6): Spelling & punctuation generally accurate. Variety of appropriate vocabulary & structures.',
+          '- Level 2 (3–4): More accurate than inaccurate. Some success in variation.',
+          '- Level 1 (1–2): Frequent errors; limited/repetitive vocabulary and structures.',
+          'May span two consecutive pages (e.g. pages 4–5); credit all work produced.'
+        ].join('\n')
+      },
+      {
+        key: 'marker_protocol',
+        label: 'Marker Protocol',
+        role: 'protocol',
+        content: [
+          '1. Verify coverage of all 4 compulsory bullet points.',
+          '2. Apply best-fit level judgment across Content (0–8) and Language (0–8).',
+          '3. Cite exact words praised and exact misspellings/punctuation slips (e.g. "alot", comma omissions).'
+        ].join('\n')
+      },
+      {
+        key: 'ocr_handwritten',
+        label: 'OCR Handwritten',
+        role: 'ocr',
+        content: [
+          'Locate Question 03 (70–90 word Article/Blog, [16 marks]). Remember Q03 answers often continue onto the next lined page (or Additional pages at the end). Combine all continuation paragraphs into one complete transcription for Q03 and record the primary page number.'
+        ].join('\n')
+      }
+    ]
+  },
+  {
+    skill: 'WRITING',
+    code: 'ex4',
+    title: 'Exercise 4 — Persuasive / Argumentative Article',
+    subtitle: 'Extended essay with optional guiding bullets (100–150 words · 23 marks)',
+    sortOrder: 4,
+    totalMarks: 23,
+    contentMax: 8,
+    languageMax: 15,
+    questionRange: 'Q04',
+    attachPdfToEvaluator: false,
+    prompts: [
+      {
+        key: 'rubric_and_anchors',
+        label: 'Rubric and Anchors',
+        role: 'rubric',
+        content: [
+          'Oxford AQA International GCSE ESL 9280/W — Question 04 (23 marks total).',
+          'Bullet points ("You could include") are optional prompts to guide students, NOT compulsory.',
+          'Content & Communication (max 8 marks):',
+          '- Level 4 (7–8): Excellent, fully relevant and detailed, wide range of detail, clear and coherent.',
+          '- Level 3 (5–6): Good, almost always relevant, range of detail, generally coherent.',
+          '- Level 2 (3–4): Satisfactory, generally relevant; occasional breakdowns.',
+          '- Level 1 (1–2): Limited attempt; frequent breakdowns.',
+          'Language (max 15 marks):',
+          '- Level 5 (13–15): Sophisticated vocabulary & grammatical structures for effect; complex sentences handled with confidence; fluent & effective; high accuracy with only occasional minor errors.',
+          '- Level 4 (10–12): Varied vocabulary with some success in structures for effect; complex sentences generally secure; good accuracy.',
+          '- Level 3 (7–9): Some success in variety; complex sentences attempted and sometimes successful; general accuracy.',
+          '- Level 2 (4–6): Clear attempt at variety; simple sentences generally secure; more accuracy than inaccuracy.',
+          '- Level 1 (1–3): Little range; short/insecure sentences; frequent errors.'
+        ].join('\n')
+      },
+      {
+        key: 'marker_protocol',
+        label: 'Marker Protocol',
+        role: 'protocol',
+        content: [
+          '1. Distinguish carefully between Level 4 (10–12) and Level 5 (13–15) on Language: comma splices, sentence fragments ("Which is why..."), or run-on sentences cap Language within Level 4 even when vocabulary is strong.',
+          '2. Provide detailed inline correction list, positive content feedback, and an upgraded Level 5 corrected version using <mark> and <ins> tags.'
+        ].join('\n')
+      },
+      {
+        key: 'ocr_handwritten',
+        label: 'OCR Handwritten',
+        role: 'ocr',
+        content: [
+          'Locate Question 04 (100–150 word Article/Essay, [23 marks]). Check continuation pages immediately after Q04 as well as any filled Additional pages at the end labeled Question 04. Transcribe verbatim without auto-correcting student mistakes.'
+        ].join('\n')
+      }
+    ]
+  }
+];
+
+const DEFAULT_READING_EXERCISES: readonly SeedExerciseSpec[] = [
+  {
+    skill: 'READING',
+    code: 'ex1',
+    title: 'Exercise 1 — Text 1 (Short Email / Narrative)',
+    subtitle: 'Questions 01–06 · Objective MCQ (6 marks)',
+    sortOrder: 1,
+    totalMarks: 6,
+    contentMax: null,
+    languageMax: null,
+    questionRange: 'Q01–06',
+    attachPdfToEvaluator: false,
+    prompts: [
+      {
+        key: 'rubric_and_anchors',
+        label: 'Rubric and Anchors',
+        role: 'rubric',
+        content: [
+          'Oxford AQA International GCSE ESL 9280/R — Text 1 (Questions 01 to 06 · 1 mark each · Total 6 marks).',
+          'Accept only the exact correct option letter (A, B, or C) matching the text / official mark scheme.',
+          'Award 1 mark for exact match, 0 marks otherwise.'
+        ].join('\n')
+      },
+      {
+        key: 'marker_protocol',
+        label: 'Marker Protocol',
+        role: 'protocol',
+        content: [
+          '1. Verify each handwritten letter in the box against the mark scheme (or the source passage if grading in Universal mode).',
+          '2. Quote the exact evidence phrase from Text 1 explaining why the chosen letter is right or wrong.'
+        ].join('\n')
+      },
+      {
+        key: 'ocr_handwritten',
+        label: 'OCR Handwritten',
+        role: 'ocr',
+        content: [
+          'Inspect Questions 01–06 carefully. Look directly inside each small square answer box to read the handwritten letter (A, B, or C). Be extra careful distinguishing curved vs straight strokes (e.g. A vs C vs B). Record exact question number, option text, student letter, pageNumber, and vertical yPercent.'
+        ].join('\n')
+      }
+    ]
+  },
+  {
+    skill: 'READING',
+    code: 'ex2',
+    title: 'Exercise 2 — Text 2 (Informative Article)',
+    subtitle: 'Questions 07–14 · Short Answer, Synonym & Multi-MCQ (12 marks)',
+    sortOrder: 2,
+    totalMarks: 12,
+    contentMax: null,
+    languageMax: null,
+    questionRange: 'Q07–14',
+    attachPdfToEvaluator: false,
+    prompts: [
+      {
+        key: 'rubric_and_anchors',
+        label: 'Rubric and Anchors',
+        role: 'rubric',
+        content: [
+          'Oxford AQA International GCSE ESL 9280/R — Text 2 (Questions 07 to 14 · Total 12 marks).',
+          'Open responses: accept reasonable spelling variations where intended meaning is not lost and would be understood if spoken phonetically.',
+          'List questions (e.g. Q09 [2 marks]): credit distinct valid points matching mark scheme; reject overly vague restatements that miss required specificity.',
+          'Own-words vocabulary questions (e.g. Q11 [2 marks]): award 1 mark per explained idea/component.',
+          'Two-box MCQ questions (Q12, Q13 [2 marks each]): accept letters in any order; 1 mark per correct letter.'
+        ].join('\n')
+      },
+      {
+        key: 'marker_protocol',
+        label: 'Marker Protocol',
+        role: 'protocol',
+        content: [
+          'Evaluate each question strictly item-by-item without inflating or deducting unfairly: check exact question phrasing (e.g. "what can you learn" vs location) and credit every valid bullet even if written phonetically.'
+        ].join('\n')
+      },
+      {
+        key: 'ocr_handwritten',
+        label: 'OCR Handwritten',
+        role: 'ocr',
+        content: [
+          'Locate Text 2 and Questions 07–14. Include the printed reading passage text so the evaluator has full context, and transcribe every handwritten line (including numbered list lines 1, 2 and double MCQ boxes) verbatim per question number with exact pageNumber and yPercent.'
+        ].join('\n')
+      }
+    ]
+  },
+  {
+    skill: 'READING',
+    code: 'ex3',
+    title: 'Exercise 3 — Text 3 (Extended Feature Article)',
+    subtitle: 'Questions 15–24 · Retrieval, Synonyms, Grammar-Aware Lists & 4-of-8 MCQ (18 marks)',
+    sortOrder: 3,
+    totalMarks: 18,
+    contentMax: null,
+    languageMax: null,
+    questionRange: 'Q15–24',
+    attachPdfToEvaluator: false,
+    prompts: [
+      {
+        key: 'rubric_and_anchors',
+        label: 'Rubric and Anchors',
+        role: 'rubric',
+        content: [
+          'Oxford AQA International GCSE ESL 9280/R — Text 3 (Questions 15 to 24 · Total 18 marks).',
+          'Enforce grammatical form requirements when specified (e.g. past tense verbs on Q18/Q19 when required by the mark scheme).',
+          'Own-words 2-mark questions require explaining BOTH semantic components of the quoted phrase.',
+          'Four-statement MCQ (Q20 [4 marks]): letters A–H accepted in any order; 1 mark per correct letter.',
+          'Accept reasonable spelling variations on open responses where meaning is unambiguous.'
+        ].join('\n')
+      },
+      {
+        key: 'marker_protocol',
+        label: 'Marker Protocol',
+        role: 'protocol',
+        content: [
+          'Check tense alignment where required, verify each of the 4 boxes on Q20 individually, and break down "Earned" vs "Missed" clearly for multi-mark items.'
+        ].join('\n')
+      },
+      {
+        key: 'ocr_handwritten',
+        label: 'OCR Handwritten',
+        role: 'ocr',
+        content: [
+          'Locate Text 3 and Questions 15–24. Transcribe Text 3 paragraphs concisely and every student handwritten response/box letter for Q15–Q24 verbatim with exact pageNumber and yPercent. Skip any crossed-out words.'
+        ].join('\n')
+      }
+    ]
+  },
+  {
+    skill: 'READING',
+    code: 'ex4',
+    title: 'Exercise 4 — Text 4 (Longest Literary / Analytical Text)',
+    subtitle: 'Questions 25–35 · Nuanced Inference, Own-Words & Text Analysis (24 marks)',
+    sortOrder: 4,
+    totalMarks: 24,
+    contentMax: null,
+    languageMax: null,
+    questionRange: 'Q25–35',
+    attachPdfToEvaluator: false,
+    prompts: [
+      {
+        key: 'rubric_and_anchors',
+        label: 'Rubric and Anchors',
+        role: 'rubric',
+        content: [
+          'Oxford AQA International GCSE ESL 9280/R — Text 4 (Questions 25 to 35 · Total 24 marks).',
+          '3-mark own-words explanation (Q25 [3 marks]): 1 mark per distinct element explained accurately in candidate own words (do not credit direct lifting of the target words).',
+          'List questions (Q26 [4 marks], Q28 [3 marks], Q33 [4 marks], Q34 [2 marks]): check verb form / specificity criteria.',
+          'Accept reasonable spelling variations where phonetic meaning is preserved.'
+        ].join('\n')
+      },
+      {
+        key: 'marker_protocol',
+        label: 'Marker Protocol',
+        role: 'protocol',
+        content: [
+          'Award partial credit (e.g. 2/3 or 1/2) transparently according to component breakdown, clearly stating which phrase element was earned and which missed.'
+        ].join('\n')
+      },
+      {
+        key: 'ocr_handwritten',
+        label: 'OCR Handwritten',
+        role: 'ocr',
+        content: [
+          'Locate Text 4 and Questions 25–35. Include Text 4 paragraphs and transcribe all handwritten answers and MCQ boxes for Q25–Q35 verbatim with exact pageNumber and yPercent.'
+        ].join('\n')
+      }
+    ]
+  }
+];
+
+const OFFICIAL_JUNE_2026_READING_MS: UpsertReadingMarkScheme = {
+  title: 'Oxford AQA 9280/R — June 2026 (Official)',
+  paperCode: 'Jun26/9280/R',
+  examSession: 'June 2026',
+  totalMarks: 60,
+  isActive: true,
+  sections: [
+    {
+      exerciseCode: 'ex1',
+      title: 'Text 1 — Email (Kris to Uncle Marius)',
+      textTitle: 'Text 1 Email',
+      maxMarks: 6,
+      questions: [
+        { qNum: '01', marks: 1, topic: 'Identifying Information', questionType: 'mcq', acceptedAnswers: ['B (Last month)'], markingGuidance: '1 mark for B.' },
+        { qNum: '02', marks: 1, topic: 'Identifying Information', questionType: 'mcq', acceptedAnswers: ['B (Guitar)'], markingGuidance: '1 mark for B.' },
+        { qNum: '03', marks: 1, topic: 'Main Point of Paragraph', questionType: 'mcq', acceptedAnswers: ['A (To tell the reader about band practices)'], markingGuidance: '1 mark for A.' },
+        { qNum: '04', marks: 1, topic: 'Identifying Correct Statement', questionType: 'mcq', acceptedAnswers: ['C (Some teachers went to the show.)'], markingGuidance: '1 mark for C.' },
+        { qNum: '05', marks: 1, topic: 'Identifying Details', questionType: 'mcq', acceptedAnswers: ['C (University)'], markingGuidance: '1 mark for C.' },
+        { qNum: '06', marks: 1, topic: 'Main Purpose', questionType: 'mcq', acceptedAnswers: ['A (To describe his musical activities)'], markingGuidance: '1 mark for A.' }
+      ]
+    },
+    {
+      exerciseCode: 'ex2',
+      title: 'Text 2 — Walking in the countryside',
+      textTitle: 'Text 2 Walking in the countryside',
+      maxMarks: 12,
+      questions: [
+        { qNum: '07', marks: 1, topic: 'Identifying Specific Information', questionType: 'short_answer', acceptedAnswers: ['The positive effect on your health'], markingGuidance: 'Accept any reasonable variation that does not affect overall meaning.' },
+        { qNum: '08', marks: 1, topic: 'Identifying Specific Information', questionType: 'short_answer', acceptedAnswers: ['Check the weather forecast'], markingGuidance: 'Accept any reasonable variation that does not affect overall meaning.' },
+        { qNum: '09', marks: 2, topic: 'Retrieving Information (Any 2)', questionType: 'list', acceptedAnswers: ['The difficulty of the route', 'How accessible the paths are', 'Your own fitness levels', 'Your own experience'], markingGuidance: 'Accept any two; 1 mark each.' },
+        { qNum: '10', marks: 1, topic: 'Main Point of Paragraph', questionType: 'mcq', acceptedAnswers: ['A (To explain what to take with you when you go walking)'], markingGuidance: '1 mark for A.' },
+        { qNum: '11', marks: 2, topic: 'Vocabulary in Context ("lift your spirits")', questionType: 'vocabulary', acceptedAnswers: ['raise/improve/positively alter + well-being/outlook/morale'], markingGuidance: '2 marks: both ideas ("lift" + "spirits"); 1 mark: one idea or partially both.' },
+        { qNum: '12', marks: 2, topic: 'Identifying Correct Statements (Any order)', questionType: 'multi_mcq', acceptedAnswers: ['C (Stay on pathways.)', 'D (Walking with others is often best.)'], markingGuidance: 'Max 2 marks; accept letters in any order.' },
+        { qNum: '13', marks: 2, topic: 'Identifying Correct Statements (Any order)', questionType: 'multi_mcq', acceptedAnswers: ['B (Keeping walking equipment clean is vital.)', 'C (Walking can lead to a good night\'s rest.)'], markingGuidance: 'Max 2 marks; accept letters in any order.' },
+        { qNum: '14', marks: 1, topic: 'Main Purpose of Whole Text', questionType: 'mcq', acceptedAnswers: ['A (To give advice on walking outdoors)'], markingGuidance: '1 mark for A.' }
+      ]
+    },
+    {
+      exerciseCode: 'ex3',
+      title: 'Text 3 — Training to be a teacher',
+      textTitle: 'Text 3 Training to be a teacher',
+      maxMarks: 18,
+      questions: [
+        { qNum: '15', marks: 1, topic: 'Identifying Correct Statement', questionType: 'mcq', acceptedAnswers: ['A (The most common way to train is by taking a university course.)'], markingGuidance: '1 mark for A.' },
+        { qNum: '16', marks: 1, topic: 'Main Point of Paragraph', questionType: 'mcq', acceptedAnswers: ['B (What the training course consisted of.)'], markingGuidance: '1 mark for B.' },
+        { qNum: '17', marks: 1, topic: 'Vocabulary ("grasp")', questionType: 'vocabulary', acceptedAnswers: ['understand / comprehend / appreciate'], markingGuidance: '1 mark for valid synonym/explanation of "grasp".' },
+        { qNum: '18', marks: 3, topic: 'Retrieving Actions (Any 3, Past Tense)', questionType: 'list', acceptedAnswers: ['Took notes', 'Read to (some) children', 'Worked with (small) groups', 'Asked students what they liked (about school)', 'Helped (them) with spellings'], markingGuidance: 'Accept any 3; verb form required: Past tense. Award 1 mark per correct point even on same line.' },
+        { qNum: '19', marks: 2, topic: 'Vocabulary ("whirlwind of emotions")', questionType: 'vocabulary', acceptedAnswers: ['something overwhelming/chaos/confusion + feelings/sensations/reactions'], markingGuidance: '2 marks for both components; 1 mark for one or partial both.' },
+        { qNum: '20', marks: 4, topic: 'Identifying Four Mentioned Things (Any order)', questionType: 'multi_mcq', acceptedAnswers: ['A (He had a form class.)', 'D (He delivered a lesson.)', 'E (He recorded himself teaching.)', 'G (He had a mock interview.)'], markingGuidance: 'Max 4 marks; accept letters in any order.' },
+        { qNum: '21', marks: 1, topic: 'Vocabulary ("considered")', questionType: 'vocabulary', acceptedAnswers: ['thought about / reflected on / reviewed'], markingGuidance: '1 mark for valid synonym.' },
+        { qNum: '22', marks: 2, topic: 'Retrieving Information (Any 2)', questionType: 'list', acceptedAnswers: ['Became more confident', '(Liked) the company of colleagues', '(Found) the lecturers helpful', '(Most of) it was fun', 'Working with young people', 'Young people were thoughtful', 'Young people were keen (to learn)'], markingGuidance: 'Accept any two; 1 mark each.' },
+        { qNum: '23', marks: 2, topic: 'Vocabulary ("climb up the ladder")', questionType: 'vocabulary', acceptedAnswers: ['get on/ascend/make progress + career/promotion/profession'], markingGuidance: '2 marks for both components; 1 mark for one or partial both.' },
+        { qNum: '24', marks: 1, topic: 'Whole Article Summary', questionType: 'mcq', acceptedAnswers: ['B (It describes training to be a teacher.)'], markingGuidance: '1 mark for B.' }
+      ]
+    },
+    {
+      exerciseCode: 'ex4',
+      title: 'Text 4 — Beyond the Village',
+      textTitle: 'Text 4 Beyond the Village',
+      maxMarks: 24,
+      questions: [
+        { qNum: '25', marks: 3, topic: 'Vocabulary ("heeded her sage advice")', questionType: 'vocabulary', acceptedAnswers: ['listened to/followed/took notice of ("heeded") + wise/sensible/thoughtful ("sage") + guidance/recommendation/direction ("advice")'], markingGuidance: '3 marks: all three ideas; 2 marks: two or partially three; 1 mark: one or partially two.' },
+        { qNum: '26', marks: 4, topic: 'Retrieving Routine Actions (Any 4, Verb Form)', questionType: 'list', acceptedAnswers: ['Rise/get up at 6 am', 'Have breakfast', '(Have a) shower', 'Help his father / help with the animals', 'Catch the bus', 'Spend the day in lessons', 'Walk home', 'Complete his homework', 'Play games'], markingGuidance: 'Accept any 4; verb form required.' },
+        { qNum: '27', marks: 2, topic: 'Vocabulary ("permanent contentment")', questionType: 'vocabulary', acceptedAnswers: ['eternal/never-ending/forever + satisfaction/happiness/joy'], markingGuidance: '2 marks for both ideas; 1 mark for one or partial both.' },
+        { qNum: '28', marks: 3, topic: 'Retrieving House Details (Any 3)', questionType: 'list', acceptedAnswers: ['At the other end of the village', 'Large', 'Made from (local) stone', 'Brightly decorated', 'Ornate wood carvings', 'Small kitchen (that smelt pungent)'], markingGuidance: 'Accept any 3.' },
+        { qNum: '29', marks: 1, topic: 'Main Point of Paragraph 4', questionType: 'mcq', acceptedAnswers: ['A (To describe a place that was important to the writer)'], markingGuidance: '1 mark for A.' },
+        { qNum: '30', marks: 1, topic: 'Vocabulary ("collapsed")', questionType: 'vocabulary', acceptedAnswers: ['fell apart / disintegrated / fell to pieces'], markingGuidance: '1 mark.' },
+        { qNum: '31', marks: 2, topic: 'Identifying Correct Statements (Any order)', questionType: 'multi_mcq', acceptedAnswers: ['C (The grandfather had a very old bike.)', 'D (The grandfather was friendly towards his neighbours.)'], markingGuidance: 'Max 2 marks; accept letters in any order.' },
+        { qNum: '32', marks: 1, topic: 'Sentence Meaning', questionType: 'mcq', acceptedAnswers: ['B (The writer knew it was time to explore, even though he loved his home.)'], markingGuidance: '1 mark for B.' },
+        { qNum: '33', marks: 4, topic: 'Retrieving Phrases Showing Worry (Any 4)', questionType: 'list', acceptedAnswers: ['(Leaving home) would be tough', 'I had some sleepless nights', 'I had some odd dreams', 'Wondered if I was making a mistake', 'I would (aimlessly) wander the village', 'Lost in my thoughts', 'Conflicting feelings (about leaving home)', 'I had tears in my eyes'], markingGuidance: 'Accept any 4; credit valid variations.' },
+        { qNum: '34', marks: 2, topic: 'Retrieving Diversity Evidence (Any 2)', questionType: 'list', acceptedAnswers: ['(Like) a miniature version of the world', 'People from all walks of life there', 'Heard ten/lots of different languages (being spoken)'], markingGuidance: 'Accept any 2.' },
+        { qNum: '35', marks: 1, topic: 'Main Idea of Whole Text', questionType: 'mcq', acceptedAnswers: ['A (It\'s about the experience of leaving a well-loved place.)'], markingGuidance: '1 mark for A.' }
+      ]
+    }
+  ]
+};
+
+function toPromptExerciseView(row: {
+  id: string;
+  skill: 'WRITING' | 'READING' | 'LISTENING' | 'SPEAKING';
+  code: string;
+  title: string;
+  subtitle: string | null;
+  sortOrder: number;
+  isActive: boolean;
+  totalMarks: number;
+  contentMax: number | null;
+  languageMax: number | null;
+  questionRange: string | null;
+  attachPdfToEvaluator: boolean;
+  prompts: unknown;
+  createdAt: Date;
+  updatedAt: Date;
+}): UniversalPromptExerciseView {
+  const prompts = Array.isArray(row.prompts)
+    ? (row.prompts as UniversalPromptSlot[])
+    : [];
+  return {
+    id: row.id,
+    skill: row.skill === 'READING' ? 'READING' : 'WRITING',
+    code: row.code,
+    title: row.title,
+    subtitle: row.subtitle,
+    sortOrder: row.sortOrder,
+    isActive: row.isActive,
+    totalMarks: row.totalMarks,
+    contentMax: row.contentMax,
+    languageMax: row.languageMax,
+    questionRange: row.questionRange,
+    attachPdfToEvaluator: row.attachPdfToEvaluator,
+    prompts,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString()
+  };
+}
+
+function toMarkSchemeView(row: {
+  id: string;
+  ownerId: string | null;
+  owner?: { name: string | null } | null;
+  title: string;
+  paperCode: string;
+  examSession: string | null;
+  totalMarks: number;
+  isActive: boolean;
+  sections: unknown;
+  createdAt: Date;
+  updatedAt: Date;
+}): ReadingMarkSchemeView {
+  const sections = Array.isArray(row.sections)
+    ? (row.sections as ReadingMarkSchemeSection[])
+    : [];
+  return {
+    id: row.id,
+    ownerId: row.ownerId,
+    ownerName: row.owner?.name ?? null,
+    title: row.title,
+    paperCode: row.paperCode,
+    examSession: row.examSession,
+    totalMarks: row.totalMarks,
+    isActive: row.isActive,
+    sections,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString()
+  };
+}
+
+async function ensureSystemExercise(skill: UniversalPaperSkill): Promise<{
+  exerciseId: string;
+  promptVersionId: string;
+  integrityEnabled: boolean;
+  title: string;
+  code: string;
+}> {
+  const code = SYSTEM_PAPER_EXERCISE_CODES[skill];
+  const isWriting = skill === 'WRITING';
+  const existing = await prisma.exercise.findUnique({
+    where: { code },
+    include: {
+      promptVersions: {
+        where: { isActive: true, status: 'PUBLISHED' },
+        orderBy: { version: 'desc' },
+        take: 1
+      }
+    }
+  });
+
+  if (existing && existing.promptVersions[0]) {
+    return {
+      exerciseId: existing.id,
+      promptVersionId: existing.promptVersions[0].id,
+      integrityEnabled: existing.integrityEnabled,
+      title: existing.title,
+      code: existing.code
+    };
+  }
+
+  const created = await prisma.$transaction(async (tx) => {
+    const exercise =
+      existing ??
+      (await tx.exercise.create({
+        data: {
+          code,
+          skill,
+          title: isWriting
+            ? 'Full Paper PDF Grader — Writing (9280/W)'
+            : 'Full Paper PDF Grader — Reading (9280/R)',
+          description: isWriting
+            ? 'Oxford AQA 9280/W full handwritten script grading with margin annotations.'
+            : 'Oxford AQA 9280/R full reading paper grading with mark scheme matching.',
+          totalMarks: 60,
+          integrityEnabled: isWriting,
+          isSystemPaperTool: true
+        }
+      }));
+
+    if (existing && !existing.isSystemPaperTool) {
+      await tx.exercise.update({
+        where: { id: existing.id },
+        data: { isSystemPaperTool: true }
+      });
+    }
+
+    const version = await tx.promptVersion.create({
+      data: {
+        exerciseId: exercise.id,
+        version: 1,
+        status: 'PUBLISHED',
+        isActive: true,
+        publishedAt: new Date(),
+        transcriptionPrompt: `System Universal Paper OCR (${skill})`,
+        evaluationPrompt: `System Universal Paper Evaluator (${skill})`,
+        rubricPrompt: 'Managed via Admin -> Universal Prompts Manager.',
+        markingSchema: { type: 'universal_paper_grader', skill },
+        templateSchema: { version: 1, layout: 'paper-grader', blocks: [] }
+      }
+    });
+
+    return {
+      exerciseId: exercise.id,
+      promptVersionId: version.id,
+      integrityEnabled: exercise.integrityEnabled,
+      title: exercise.title,
+      code: exercise.code
+    };
+  });
+
+  return created;
+}
+
+/**
+ * Idempotently ensure both Writing/Reading system exercises, official Universal Prompt slots,
+ * and the official June 2026 Reading Mark Scheme are ready in PostgreSQL.
+ */
+export async function ensureUniversalPaperSeeded(): Promise<{
+  writingExercise: { exerciseId: string; promptVersionId: string; integrityEnabled: boolean; title: string; code: string };
+  readingExercise: { exerciseId: string; promptVersionId: string; integrityEnabled: boolean; title: string; code: string };
+}> {
+  const [writingExercise, readingExercise, writingCount, readingCount, officialMsCount] =
+    await Promise.all([
+      ensureSystemExercise('WRITING'),
+      ensureSystemExercise('READING'),
+      prisma.universalPromptExercise.count({ where: { skill: 'WRITING' } }),
+      prisma.universalPromptExercise.count({ where: { skill: 'READING' } }),
+      prisma.readingMarkScheme.count({ where: { ownerId: null } })
+    ]);
+
+  if (writingCount === 0) {
+    for (const spec of DEFAULT_WRITING_EXERCISES) {
+      await prisma.universalPromptExercise.upsert({
+        where: { skill_code: { skill: 'WRITING', code: spec.code } },
+        create: {
+          skill: 'WRITING',
+          code: spec.code,
+          title: spec.title,
+          subtitle: spec.subtitle,
+          sortOrder: spec.sortOrder,
+          isActive: true,
+          totalMarks: spec.totalMarks,
+          contentMax: spec.contentMax,
+          languageMax: spec.languageMax,
+          questionRange: spec.questionRange,
+          attachPdfToEvaluator: spec.attachPdfToEvaluator,
+          prompts: spec.prompts as unknown as Prisma.InputJsonValue
+        },
+        update: {}
+      });
+    }
+  }
+
+  if (readingCount === 0) {
+    for (const spec of DEFAULT_READING_EXERCISES) {
+      await prisma.universalPromptExercise.upsert({
+        where: { skill_code: { skill: 'READING', code: spec.code } },
+        create: {
+          skill: 'READING',
+          code: spec.code,
+          title: spec.title,
+          subtitle: spec.subtitle,
+          sortOrder: spec.sortOrder,
+          isActive: true,
+          totalMarks: spec.totalMarks,
+          contentMax: spec.contentMax,
+          languageMax: spec.languageMax,
+          questionRange: spec.questionRange,
+          attachPdfToEvaluator: spec.attachPdfToEvaluator,
+          prompts: spec.prompts as unknown as Prisma.InputJsonValue
+        },
+        update: {}
+      });
+    }
+  }
+
+  if (officialMsCount === 0) {
+    await prisma.readingMarkScheme.create({
+      data: {
+        ownerId: null,
+        title: OFFICIAL_JUNE_2026_READING_MS.title,
+        paperCode: OFFICIAL_JUNE_2026_READING_MS.paperCode,
+        examSession: OFFICIAL_JUNE_2026_READING_MS.examSession ?? null,
+        totalMarks: OFFICIAL_JUNE_2026_READING_MS.totalMarks,
+        isActive: true,
+        sections: OFFICIAL_JUNE_2026_READING_MS.sections as unknown as Prisma.InputJsonValue
+      }
+    });
+  }
+
+  return { writingExercise, readingExercise };
+}
+
+export async function listUniversalPromptExercises(
+  skill?: UniversalPaperSkill,
+  options?: { onlyActive?: boolean }
+): Promise<UniversalPromptExerciseView[]> {
+  await ensureUniversalPaperSeeded();
+  const rows = await prisma.universalPromptExercise.findMany({
+    where: {
+      ...(skill ? { skill } : {}),
+      ...(options?.onlyActive ? { isActive: true } : {})
+    },
+    orderBy: [{ skill: 'asc' }, { sortOrder: 'asc' }, { createdAt: 'asc' }]
+  });
+  return rows.map(toPromptExerciseView);
+}
+
+export async function createUniversalPromptExercise(
+  rawInput: unknown
+): Promise<UniversalPromptExerciseView> {
+  await ensureUniversalPaperSeeded();
+  const parsed: UpsertUniversalPromptExercise = UpsertUniversalPromptExerciseSchema.parse(rawInput);
+
+  const created = await prisma.universalPromptExercise.create({
+    data: {
+      skill: parsed.skill,
+      code: parsed.code.toLowerCase(),
+      title: parsed.title,
+      subtitle: parsed.subtitle ?? null,
+      sortOrder: parsed.sortOrder,
+      isActive: parsed.isActive,
+      totalMarks: parsed.totalMarks,
+      contentMax: parsed.contentMax ?? null,
+      languageMax: parsed.languageMax ?? null,
+      questionRange: parsed.questionRange ?? null,
+      attachPdfToEvaluator: parsed.attachPdfToEvaluator,
+      prompts: parsed.prompts as unknown as Prisma.InputJsonValue
+    }
+  });
+  appCache.delPrefix('paper-grader:');
+  return toPromptExerciseView(created);
+}
+
+export async function updateUniversalPromptExercise(
+  id: string,
+  rawInput: unknown
+): Promise<UniversalPromptExerciseView> {
+  const parsed = UpsertUniversalPromptExerciseSchema.parse(rawInput);
+  const updated = await prisma.universalPromptExercise.update({
+    where: { id },
+    data: {
+      skill: parsed.skill,
+      code: parsed.code.toLowerCase(),
+      title: parsed.title,
+      subtitle: parsed.subtitle ?? null,
+      sortOrder: parsed.sortOrder,
+      isActive: parsed.isActive,
+      totalMarks: parsed.totalMarks,
+      contentMax: parsed.contentMax ?? null,
+      languageMax: parsed.languageMax ?? null,
+      questionRange: parsed.questionRange ?? null,
+      attachPdfToEvaluator: parsed.attachPdfToEvaluator,
+      prompts: parsed.prompts as unknown as Prisma.InputJsonValue
+    }
+  });
+  appCache.delPrefix('paper-grader:');
+  return toPromptExerciseView(updated);
+}
+
+export async function deleteUniversalPromptExercise(id: string): Promise<{ deleted: true; id: string }> {
+  await prisma.universalPromptExercise.delete({ where: { id } });
+  appCache.delPrefix('paper-grader:');
+  return { deleted: true, id };
+}
+
+export async function listReadingMarkSchemes(params: {
+  viewerUser?: User | null;
+  isAdmin?: boolean;
+  instructorId?: string | null;
+  onlyActive?: boolean;
+}): Promise<ReadingMarkSchemeView[]> {
+  await ensureUniversalPaperSeeded();
+
+  let where: Prisma.ReadingMarkSchemeWhereInput = {};
+  const activeFilter = params.onlyActive ? { isActive: true } : {};
+
+  if (params.isAdmin || params.viewerUser?.role === 'ADMIN') {
+    where = { ...activeFilter };
+  } else if (params.viewerUser?.role === 'INSTRUCTOR') {
+    where = {
+      ...activeFilter,
+      OR: [{ ownerId: null }, { ownerId: params.viewerUser.id }]
+    };
+  } else if (params.viewerUser?.role === 'STUDENT') {
+    const approved = await prisma.studentInstructor.findMany({
+      where: { studentId: params.viewerUser.id, status: 'APPROVED' },
+      select: { instructorId: true }
+    });
+    const instructorIds = approved.map((a) => a.instructorId);
+    const scopedInstructor =
+      params.instructorId && instructorIds.includes(params.instructorId)
+        ? [params.instructorId]
+        : instructorIds;
+
+    where = {
+      ...activeFilter,
+      OR: [
+        { ownerId: null },
+        ...(scopedInstructor.length > 0 ? [{ ownerId: { in: scopedInstructor } }] : [])
+      ]
+    };
+  } else {
+    where = { ...activeFilter, ownerId: null };
+  }
+
+  const rows = await prisma.readingMarkScheme.findMany({
+    where,
+    include: { owner: { select: { name: true } } },
+    orderBy: [{ ownerId: 'asc' }, { createdAt: 'desc' }]
+  });
+
+  return rows.map(toMarkSchemeView);
+}
+
+export async function getReadingMarkSchemeById(id: string): Promise<ReadingMarkSchemeView | null> {
+  const row = await prisma.readingMarkScheme.findUnique({
+    where: { id },
+    include: { owner: { select: { name: true } } }
+  });
+  return row ? toMarkSchemeView(row) : null;
+}
+
+export async function createReadingMarkScheme(
+  rawInput: unknown,
+  ownerId: string | null
+): Promise<ReadingMarkSchemeView> {
+  const parsed = UpsertReadingMarkSchemeSchema.parse(rawInput);
+  const created = await prisma.readingMarkScheme.create({
+    data: {
+      ownerId,
+      title: parsed.title,
+      paperCode: parsed.paperCode,
+      examSession: parsed.examSession ?? null,
+      totalMarks: parsed.totalMarks,
+      isActive: parsed.isActive,
+      sections: parsed.sections as unknown as Prisma.InputJsonValue
+    },
+    include: { owner: { select: { name: true } } }
+  });
+  return toMarkSchemeView(created);
+}
+
+export async function updateReadingMarkScheme(
+  id: string,
+  rawInput: unknown,
+  viewerUser: User | null,
+  isAdmin: boolean
+): Promise<ReadingMarkSchemeView> {
+  const existing = await prisma.readingMarkScheme.findUnique({ where: { id } });
+  if (!existing) {
+    throw new HttpError(404, 'Reading Mark Scheme not found.', 'NOT_FOUND');
+  }
+  if (!isAdmin && viewerUser?.role !== 'ADMIN') {
+    if (!viewerUser || viewerUser.role !== 'INSTRUCTOR' || existing.ownerId !== viewerUser.id) {
+      throw new HttpError(403, 'You can only edit your own custom Reading Mark Schemes.', 'FORBIDDEN');
+    }
+  }
+
+  const parsed = UpsertReadingMarkSchemeSchema.parse(rawInput);
+  const updated = await prisma.readingMarkScheme.update({
+    where: { id },
+    data: {
+      title: parsed.title,
+      paperCode: parsed.paperCode,
+      examSession: parsed.examSession ?? null,
+      totalMarks: parsed.totalMarks,
+      isActive: parsed.isActive,
+      sections: parsed.sections as unknown as Prisma.InputJsonValue
+    },
+    include: { owner: { select: { name: true } } }
+  });
+  return toMarkSchemeView(updated);
+}
+
+export async function deleteReadingMarkScheme(
+  id: string,
+  viewerUser: User | null,
+  isAdmin: boolean
+): Promise<{ deleted: true; id: string }> {
+  const existing = await prisma.readingMarkScheme.findUnique({ where: { id } });
+  if (!existing) {
+    throw new HttpError(404, 'Reading Mark Scheme not found.', 'NOT_FOUND');
+  }
+  if (!isAdmin && viewerUser?.role !== 'ADMIN') {
+    if (!viewerUser || viewerUser.role !== 'INSTRUCTOR' || existing.ownerId !== viewerUser.id) {
+      throw new HttpError(403, 'You can only delete your own custom Reading Mark Schemes.', 'FORBIDDEN');
+    }
+  }
+  await prisma.readingMarkScheme.delete({ where: { id } });
+  return { deleted: true, id };
+}
+
+/**
+ * Use the Vision AI model to parse an uploaded Oxford AQA 9280/R Mark Scheme PDF
+ * into structured ex1..ex4 sections & questions ready for saving.
+ */
+export async function extractReadingMarkSchemeFromPdf(
+  pdfBuffer: Buffer,
+  fileName: string
+): Promise<UpsertReadingMarkScheme> {
+  const prompt = [
+    'You are an Oxford AQA International GCSE ESL (9280/R) Mark Scheme parser.',
+    'Extract ALL sections (Text 1 -> ex1, Text 2 -> ex2, Text 3 -> ex3, Text 4 -> ex4) and ALL questions (Q01–Q35 or equivalent) from this PDF Mark Scheme.',
+    'Return STRICT JSON matching this exact structure:',
+    '{',
+    '  "title": "Oxford AQA 9280/R — <Session Year>",',
+    '  "paperCode": "<e.g. Jun25/9280/R or Jun26/9280/R or code found in header/footer>",',
+    '  "examSession": "<e.g. June 2025>",',
+    '  "totalMarks": 60,',
+    '  "isActive": true,',
+    '  "sections": [',
+    '    {',
+    '      "exerciseCode": "ex1",',
+    '      "title": "Text 1",',
+    '      "textTitle": "Text 1 title",',
+    '      "maxMarks": 6,',
+    '      "questions": [',
+    '        {',
+    '          "qNum": "01",',
+    '          "marks": 1,',
+    '          "topic": "Reading Comprehension",',
+    '          "questionType": "mcq", // one of mcq | multi_mcq | short_answer | vocabulary | inference | list',
+    '          "acceptedAnswers": ["..."],',
+    '          "markingGuidance": "Exact guidance / verb form / partial mark rules"',
+    '        }',
+    '      ]',
+    '    }',
+    '  ]',
+    '}'
+  ].join('\n');
+
+  const response = await invokeAiModel({
+    taskType: 'vision',
+    operationName: 'Extract Reading Mark Scheme',
+    systemPrompt:
+      'Extract Reading Paper Mark Schemes accurately into clean JSON. Preserve every accepted answer option, synonym, and partial-mark instruction.',
+    userPrompt: prompt,
+    files: [
+      {
+        base64: pdfBuffer.toString('base64'),
+        mimeType: 'application/pdf',
+        filename: fileName || 'mark-scheme.pdf'
+      }
+    ],
+    temperature: 0.1,
+    maxOutputTokens: 8192
+  });
+
+  const parsedJson = extractAndParseJson(response.text, response.provider, response.model);
+  const validated = UpsertReadingMarkSchemeSchema.safeParse(parsedJson);
+  if (!validated.success) {
+    logger.warn({ issues: validated.error.issues }, 'Mark scheme extraction schema mismatch');
+    throw new HttpError(
+      422,
+      'Could not structure this PDF into a Reading Mark Scheme automatically. Please review fields manually.',
+      'INVALID_MARK_SCHEME_FORMAT'
+    );
+  }
+  return validated.data;
+}

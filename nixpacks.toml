@@ -1,0 +1,20 @@
+[variables]
+NPM_CONFIG_PREFIX = "/usr/local"
+
+[phases.setup]
+nixPkgs = ["nodejs_22", "openssl"]
+
+[phases.install]
+cmds = [
+  "NPM_CONFIG_PRODUCTION=false NODE_ENV=development npm install -g --prefix /usr/local pnpm@12.21.0 && test -x /usr/local/bin/pnpm && ln -sf /usr/local/bin/pnpm /usr/bin/pnpm",
+  "which pnpm && pnpm --version",
+  "NPM_CONFIG_PRODUCTION=false NODE_ENV=development pnpm install --frozen-lockfile"
+]
+
+[phases.build]
+cmds = [
+  "if [ \"$APP_TARGET\" = \"web\" ]; then pnpm build:web; elif [ \"$APP_TARGET\" = \"api\" ]; then pnpm build:api; else pnpm build; fi"
+]
+
+[start]
+cmd = "if [ \"$APP_TARGET\" = \"web\" ]; then pnpm start:web; else pnpm db:migrate && pnpm start:api; fi"

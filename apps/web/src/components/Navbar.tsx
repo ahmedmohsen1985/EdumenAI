@@ -23,6 +23,7 @@ import {
   markAllNotificationsRead,
   markNotificationRead
 } from '../lib/api';
+import { getSiteContainerMaxWidth } from '../lib/layout-width';
 import { useAuth } from './auth/AuthProvider';
 import { getFirstName, getInitials, sanitizeNextPath } from './auth/auth-utils';
 import { SPRING_SNAPPY, SlidingTabButton } from './ui/MotionPrimitives';
@@ -226,9 +227,13 @@ export function Navbar(): React.ReactElement {
 
   const unreadBadgeText = unreadNotificationCount > 99 ? '99+' : String(unreadNotificationCount);
 
+  const containerMaxWidth = getSiteContainerMaxWidth(pathname);
+
   return (
-    <header className="sticky top-0 z-40 px-3 pt-3 sm:px-6 print:hidden">
-      <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 rounded-2xl border border-white/80 bg-white/70 px-3 py-2 shadow-glass ring-1 ring-zinc-900/[0.05] backdrop-blur-2xl sm:px-4">
+    <header className="sticky top-0 z-40 px-4 pt-3 sm:px-6 print:hidden">
+      <div
+        className={`mx-auto flex ${containerMaxWidth} items-center justify-between gap-2 rounded-2xl border border-white/80 bg-white/70 px-3 py-2 shadow-glass ring-1 ring-zinc-900/[0.05] backdrop-blur-2xl transition-[max-width] duration-200 sm:px-4`}
+      >
         {/* Brand */}
         <Link href="/" className="group flex shrink-0 items-center gap-2.5">
           <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-zinc-900 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.2),0_6px_14px_-6px_rgba(15,17,21,0.5)] transition-transform duration-300 group-hover:rotate-6 group-hover:scale-105">

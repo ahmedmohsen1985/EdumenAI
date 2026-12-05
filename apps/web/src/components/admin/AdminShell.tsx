@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
@@ -18,7 +19,6 @@ import {
   LogOut,
   MessageSquare,
   ScrollText,
-  ShieldAlert,
   ShieldCheck,
   Unlock,
   Users
@@ -40,7 +40,6 @@ type AuthState =
   | { status: 'loading' }
   | { status: 'authenticated'; mode: string }
   | { status: 'unauthorized'; errorMessage?: string }
-  | { status: 'unconfigured'; errorMessage: string }
   | { status: 'error'; errorMessage: string };
 
 const ADMIN_NAV_GROUPS: readonly StudioNavGroup[] = [
@@ -74,6 +73,7 @@ const ADMIN_NAV_GROUPS: readonly StudioNavGroup[] = [
 ] as const;
 
 export function AdminShell({ children }: { children: React.ReactNode }): React.ReactElement {
+  const router = useRouter();
   const { user, isLoading: isAuthLoading, logout } = useAuth();
   const isSessionAdmin = user?.role === 'ADMIN' && user.accountStatus === 'ACTIVE';
 
@@ -93,22 +93,17 @@ export function AdminShell({ children }: { children: React.ReactNode }): React.R
       }
     } catch (err: unknown) {
       if (err instanceof ApiError) {
-        if (err.status === 401) {
+        if (
+          err.status === 401 ||
+          err.status === 403 ||
+          err.code === 'ADMIN_AUTH_UNCONFIGURED'
+        ) {
           if (overrideKey !== undefined) {
             clearStoredAdminKey();
           }
           setAuthState({
             status: 'unauthorized',
             errorMessage: overrideKey !== undefined ? 'Invalid admin access key.' : undefined
-          });
-          return;
-        }
-        if (err.status === 503 || err.code === 'ADMIN_AUTH_UNCONFIGURED') {
-          setAuthState({
-            status: 'unconfigured',
-            errorMessage:
-              err.message ||
-              'ADMIN_ACCESS_KEY must be configured in production before accessing Admin Studio.'
           });
           return;
         }
@@ -123,6 +118,9 @@ export function AdminShell({ children }: { children: React.ReactNode }): React.R
   }, []);
 
   useEffect(() => {
+    if (isSigningOut) {
+      return;
+    }
     if (isAuthLoading) {
       setAuthState({ status: 'loading' });
       return;
@@ -133,7 +131,7 @@ export function AdminShell({ children }: { children: React.ReactNode }): React.R
     }
     setAuthState({ status: 'loading' });
     void verifyAuth();
-  }, [verifyAuth, isAuthLoading, isSessionAdmin, user?.id]);
+  }, [verifyAuth, isAuthLoading, isSessionAdmin, isSigningOut, user?.id]);
 
   const handleUnlock = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault();
@@ -157,10 +155,9 @@ export function AdminShell({ children }: { children: React.ReactNode }): React.R
     setIsSigningOut(true);
     try {
       await logout();
+      router.replace('/login');
     } catch {
-      // Provider clears the session state regardless; the auth effect re-evaluates access.
-    } finally {
-      setIsSigningOut(false);
+      router.replace('/login');
     }
   };
 
@@ -174,28 +171,6 @@ export function AdminShell({ children }: { children: React.ReactNode }): React.R
           </span>
         </div>
       </div>
-    );
-  }
-
-  if (authState.status === 'unconfigured') {
-    return (
-      <PageEntrance className="mx-auto max-w-xl px-4 py-16 sm:px-6">
-        <div className="glass-panel-strong border-amber-300/80 bg-amber-50/75 p-8">
-          <div className="flex items-center gap-3 text-amber-900">
-            <ShieldAlert className="h-7 w-7 shrink-0 text-amber-700" />
-            <div>
-              <h1 className="text-lg font-bold">Admin Authentication Unconfigured</h1>
-              <p className="text-xs font-medium text-amber-800">HTTP 503 · Production Fail-Closed</p>
-            </div>
-          </div>
-          <p className="mt-4 text-sm leading-relaxed text-amber-900">
-            {authState.errorMessage}
-          </p>
-          <p className="mt-3 rounded-xl border border-amber-200/80 bg-white/75 px-3.5 py-2.5 font-mono text-xs text-amber-950">
-            Set ADMIN_ACCESS_KEY in your API environment and restart the API service.
-          </p>
-        </div>
-      </PageEntrance>
     );
   }
 

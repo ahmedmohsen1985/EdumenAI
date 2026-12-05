@@ -93,10 +93,10 @@ export function adminAuthMiddleware(req: Request, res: Response, next: NextFunct
 
   if (!configuredKey) {
     if (env.nodeEnv === 'production') {
-      res.status(503).json({
+      res.status(401).json({
         success: false,
-        code: 'ADMIN_AUTH_UNCONFIGURED',
-        error: 'Admin access key is not configured in production.'
+        code: 'UNAUTHORIZED',
+        error: 'Please sign in with an administrator account to continue.'
       });
       return;
     }

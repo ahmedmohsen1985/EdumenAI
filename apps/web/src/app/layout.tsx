@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import '@fontsource-variable/plus-jakarta-sans';
 import './globals.css';
 import { Navbar } from '../components/Navbar';
+import { SiteFooter } from '../components/SiteFooter';
 import { AskEdumenAiWidget } from '../components/assistant/AskEdumenAiWidget';
 import { AuthProvider } from '../components/auth/AuthProvider';
 import { MotionProvider } from '../components/ui/MotionPrimitives';
@@ -36,12 +37,7 @@ export default function RootLayout({
             <Navbar />
             <main className="flex-1">{children}</main>
             <AskEdumenAiWidget />
-            <footer className="px-4 pt-2 pb-6 text-xs text-center text-zinc-500 print:hidden">
-              <div className="mx-auto max-w-6xl rounded-full border border-white/70 bg-white/50 px-4 py-2.5 backdrop-blur-xl ring-1 ring-zinc-900/[0.04]">
-                <span className="font-semibold text-zinc-800">EdumenAI</span> powered by EDUMENIA ·
-                Oxford AQA Writing &amp; Assessment Platform
-              </div>
-            </footer>
+            <SiteFooter />
           </AuthProvider>
         </MotionProvider>
       </body>

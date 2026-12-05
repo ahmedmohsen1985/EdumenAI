@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Menu, PanelLeftClose, PanelLeftOpen, X } from 'lucide-react';
+import { getSiteContainerMaxWidth } from '../../lib/layout-width';
 import { SPRING_GENTLE } from '../ui/MotionPrimitives';
 
 export interface StudioNavItem {
@@ -50,6 +51,7 @@ export function StudioSidebarShell({
 }: StudioSidebarShellProps): React.ReactElement {
   const pathname = usePathname() || '/';
   const isFocusMode = pathname.includes('/builder');
+  const containerMaxWidth = getSiteContainerMaxWidth(pathname);
 
   const [collapsed, setCollapsed] = useState<boolean>(false);
   const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
@@ -168,8 +170,8 @@ export function StudioSidebarShell({
       <div
         className={
           isFocusMode
-            ? 'mx-auto max-w-[1600px] px-4 pt-4 sm:px-6'
-            : 'mx-auto max-w-[1440px] px-4 pt-4 sm:px-6 lg:hidden'
+            ? `mx-auto ${containerMaxWidth} px-4 pt-4 sm:px-6`
+            : `mx-auto ${containerMaxWidth} px-4 pt-4 sm:px-6 lg:hidden`
         }
       >
         <div className="glass-panel flex items-center justify-between gap-3 px-3 py-2">
@@ -213,9 +215,9 @@ export function StudioSidebarShell({
 
       {/* Main Shell Body */}
       {isFocusMode ? (
-        <div className="mx-auto max-w-[1600px] px-4 py-4 sm:px-6">{children}</div>
+        <div className={`mx-auto ${containerMaxWidth} px-4 py-4 sm:px-6`}>{children}</div>
       ) : (
-        <div className="mx-auto flex max-w-[1440px] items-start gap-6 px-4 py-5 sm:px-6">
+        <div className={`mx-auto flex ${containerMaxWidth} items-start gap-6 px-4 py-5 sm:px-6`}>
           {/* Desktop Sticky Frosted-Glass Left Sidebar */}
           <aside
             aria-label={brandTitle}
@@ -223,17 +225,28 @@ export function StudioSidebarShell({
               collapsed ? 'w-[68px]' : 'w-60'
             }`}
           >
-            {/* Sidebar Brand Header + Collapse Toggle */}
-            <div
-              className={`flex items-center border-b border-zinc-200/75 py-3 ${
-                collapsed ? 'flex-col gap-2 px-2' : 'justify-between gap-2 px-3.5'
-              }`}
-            >
-              <div className={`flex min-w-0 items-center ${collapsed ? 'justify-center' : 'gap-2.5'}`}>
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-zinc-900 text-white shadow-sm">
-                  <BrandIcon className="h-4 w-4" />
-                </span>
-                {!collapsed && (
+            {/* Sidebar Header: when collapsed, Expand button sits FIRST at the very top */}
+            {collapsed ? (
+              <div className="flex flex-col items-center gap-2 border-b border-zinc-200/75 px-2 py-2.5">
+                <button
+                  type="button"
+                  onClick={toggleCollapsed}
+                  aria-label="Expand sidebar"
+                  title="Expand sidebar"
+                  className="flex w-full flex-col items-center justify-center gap-0.5 rounded-xl border border-zinc-300/90 bg-zinc-900/[0.06] px-1.5 py-2 text-zinc-800 transition-colors hover:border-zinc-900 hover:bg-zinc-900 hover:text-white focus:outline-none focus-visible:ring-4 focus-visible:ring-zinc-900/15"
+                >
+                  <PanelLeftOpen className="h-4 w-4 shrink-0" />
+                  <span className="text-[9px] font-bold uppercase tracking-wider leading-none">
+                    Open
+                  </span>
+                </button>
+              </div>
+            ) : (
+              <div className="flex items-center justify-between gap-2 border-b border-zinc-200/75 px-3.5 py-3">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-zinc-900 text-white shadow-sm">
+                    <BrandIcon className="h-4 w-4" />
+                  </span>
                   <div className="min-w-0 leading-tight">
                     <div className="truncate text-sm font-extrabold tracking-tight text-zinc-950">
                       {brandTitle}
@@ -244,23 +257,19 @@ export function StudioSidebarShell({
                       </div>
                     )}
                   </div>
-                )}
-              </div>
+                </div>
 
-              <button
-                type="button"
-                onClick={toggleCollapsed}
-                aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-                title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-                className="glass-btn-secondary !inline-flex !h-8 !w-8 shrink-0 !items-center !justify-center !rounded-xl !p-0 text-zinc-600 hover:text-zinc-950"
-              >
-                {collapsed ? (
-                  <PanelLeftOpen className="h-4 w-4" />
-                ) : (
+                <button
+                  type="button"
+                  onClick={toggleCollapsed}
+                  aria-label="Collapse sidebar"
+                  title="Collapse sidebar"
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-zinc-200/90 bg-white/80 text-zinc-600 transition-colors hover:border-zinc-300 hover:bg-zinc-100 hover:text-zinc-950 focus:outline-none focus-visible:ring-4 focus-visible:ring-zinc-900/15"
+                >
                   <PanelLeftClose className="h-4 w-4" />
-                )}
-              </button>
-            </div>
+                </button>
+              </div>
+            )}
 
             {/* Grouped Navigation */}
             {renderNavGroups(collapsed)}

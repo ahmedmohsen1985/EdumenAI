@@ -1,0 +1,130 @@
+import { z } from 'zod';
+import { AiProviderIdSchema } from './settings.schema.js';
+import { ExerciseSkillSchema } from './template.schema.js';
+
+export const AssistantChatRoleSchema = z.enum(['user', 'assistant']);
+export type AssistantChatRole = z.infer<typeof AssistantChatRoleSchema>;
+
+export const AssistantChatMessageSchema = z.object({
+  role: AssistantChatRoleSchema,
+  content: z.string().trim().min(1).max(4000)
+});
+export type AssistantChatMessage = z.infer<typeof AssistantChatMessageSchema>;
+
+export const AssistantProfileSlugSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .min(2)
+  .max(64)
+  .regex(/^[a-z0-9][a-z0-9_-]*$/, 'Use lowercase letters, numbers, hyphens, or underscores.');
+
+export const AssistantChatRequestSchema = z
+  .object({
+    profileSlug: AssistantProfileSlugSchema.optional(),
+    messages: z.array(AssistantChatMessageSchema).min(1).max(30)
+  })
+  .superRefine((data, ctx) => {
+    const last = data.messages[data.messages.length - 1];
+    if (!last || last.role !== 'user') {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['messages'],
+        message: 'The latest message must be from the user.'
+      });
+    }
+  });
+export type AssistantChatRequest = z.infer<typeof AssistantChatRequestSchema>;
+
+// Strictly privacy-safe: never exposes provider, model, tokens, or latency to students/instructors
+export const AssistantChatResponseSchema = z.object({
+  reply: z.string()
+});
+export type AssistantChatResponse = z.infer<typeof AssistantChatResponseSchema>;
+
+// Public profile view (never exposes systemPrompt or provider/model overrides)
+export const AssistantProfilePublicSchema = z.object({
+  id: z.string(),
+  slug: z.string(),
+  name: z.string(),
+  skill: ExerciseSkillSchema.nullable(),
+  title: z.string(),
+  subtitle: z.string(),
+  scopeNotice: z.string(),
+  welcomeMessage: z.string(),
+  quickQuestions: z.array(z.string()),
+  highlightTags: z.array(z.string()),
+  isDefault: z.boolean(),
+  sortOrder: z.number().int()
+});
+export type AssistantProfilePublic = z.infer<typeof AssistantProfilePublicSchema>;
+
+// Admin profile view (includes systemPrompt and optional model routing override)
+export const AssistantProfileAdminSchema = AssistantProfilePublicSchema.extend({
+  systemPrompt: z.string(),
+  providerOverride: AiProviderIdSchema.nullable(),
+  modelOverride: z.string().nullable(),
+  isEnabled: z.boolean(),
+  createdAt: z.string(),
+  updatedAt: z.string()
+});
+export type AssistantProfileAdmin = z.infer<typeof AssistantProfileAdminSchema>;
+
+export const CreateAssistantProfileSchema = z.object({
+  slug: AssistantProfileSlugSchema,
+  name: z.string().trim().min(2).max(60),
+  skill: ExerciseSkillSchema.nullable().optional(),
+  title: z.string().trim().min(2).max(120),
+  subtitle: z.string().trim().min(2).max(500),
+  scopeNotice: z.string().trim().max(400).default(''),
+  welcomeMessage: z.string().trim().min(2).max(1500),
+  systemPrompt: z.string().trim().min(20).max(50000),
+  quickQuestions: z.array(z.string().trim().min(2).max(160)).max(8).default([]),
+  highlightTags: z.array(z.string().trim().min(1).max(32)).max(30).default([]),
+  providerOverride: AiProviderIdSchema.nullable().optional(),
+  modelOverride: z.string().trim().max(120).nullable().optional(),
+  isEnabled: z.boolean().default(true),
+  isDefault: z.boolean().default(false),
+  sortOrder: z.number().int().min(0).max(999).default(10)
+});
+export type CreateAssistantProfile = z.infer<typeof CreateAssistantProfileSchema>;
+
+export const UpdateAssistantProfileSchema = CreateAssistantProfileSchema.partial();
+export type UpdateAssistantProfile = z.infer<typeof UpdateAssistantProfileSchema>;
+
+export const AssistantPublicConfigSchema = z.object({
+  isEnabled: z.boolean(),
+  title: z.string(),
+  subtitle: z.string(),
+  scopeNotice: z.string(),
+  welcomeMessage: z.string(),
+  quickQuestions: z.array(z.string()),
+  maxHistoryMessages: z.number().int().min(4).max(30),
+  profiles: z.array(AssistantProfilePublicSchema)
+});
+export type AssistantPublicConfig = z.infer<typeof AssistantPublicConfigSchema>;
+
+export const AssistantAdminConfigSchema = z.object({
+  isEnabled: z.boolean(),
+  title: z.string(),
+  subtitle: z.string(),
+  scopeNotice: z.string(),
+  welcomeMessage: z.string(),
+  systemPrompt: z.string(),
+  quickQuestions: z.array(z.string()),
+  maxHistoryMessages: z.number().int().min(4).max(30),
+  updatedAt: z.string().nullable()
+});
+export type AssistantAdminConfig = z.infer<typeof AssistantAdminConfigSchema>;
+
+export const UpdateAssistantConfigSchema = z.object({
+  isEnabled: z.boolean().optional(),
+  title: z.string().trim().min(2).max(120).optional(),
+  subtitle: z.string().trim().min(2).max(500).optional(),
+  scopeNotice: z.string().trim().max(400).optional(),
+  welcomeMessage: z.string().trim().min(2).max(1500).optional(),
+  systemPrompt: z.string().trim().min(20).max(50000).optional(),
+  quickQuestions: z.array(z.string().trim().min(2).max(160)).max(8).optional(),
+  maxHistoryMessages: z.number().int().min(4).max(30).optional()
+});
+export type UpdateAssistantConfig = z.infer<typeof UpdateAssistantConfigSchema>;

@@ -53,6 +53,8 @@ function formatTaskBadge(taskType: ClonedPromptSlotView['taskType']): string {
       return 'Audio';
     case 'ai_detection':
       return 'Integrity';
+    case 'chat':
+      return 'Chat Assistant';
   }
 }
 

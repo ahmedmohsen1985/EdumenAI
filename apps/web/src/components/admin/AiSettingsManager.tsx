@@ -19,6 +19,7 @@ import {
   Headphones,
   KeyRound,
   Loader2,
+  MessageSquare,
   RefreshCw,
   RotateCcw,
   Save,
@@ -134,6 +135,12 @@ const TASK_META: Record<AiTaskType, TaskMeta> = {
     title: 'AI Content Detector',
     subtitle: 'Background Stylometric, Burstiness & Perplexity Screening',
     icon: ScanSearch
+  },
+  chat: {
+    taskType: 'chat',
+    title: 'Ask EdumenAI Chat',
+    subtitle: 'Interactive Floating Writing Assistant Tutor (Multi-Turn Chat)',
+    icon: MessageSquare
   }
 };
 
@@ -207,7 +214,9 @@ function routeSourceLabel(source: AiTaskRouteView['source']): string {
 
 function taskTypeToCapability(taskType: AiTaskType): ModelSearchCapability {
   if (taskType === 'vision') return 'vision';
-  if (taskType === 'evaluation' || taskType === 'ai_detection') return 'evaluation';
+  if (taskType === 'evaluation' || taskType === 'ai_detection' || taskType === 'chat') {
+    return 'evaluation';
+  }
   return 'all';
 }
 
@@ -278,6 +287,16 @@ export function AiSettingsManager(): React.ReactElement {
         fallbackModel: 'gpt-4o-mini',
         thinkingEffort: '',
         maxTokens: '',
+        isActive: true
+      },
+      chat: {
+        provider: 'openrouter',
+        model: 'google/gemini-2.5-flash',
+        fallbackEnabled: false,
+        fallbackProvider: 'google',
+        fallbackModel: 'gemini-2.5-flash',
+        thinkingEffort: '',
+        maxTokens: '1200',
         isActive: true
       }
     };

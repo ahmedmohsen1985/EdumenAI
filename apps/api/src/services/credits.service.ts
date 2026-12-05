@@ -290,6 +290,7 @@ export type CreditDeductionOperation =
   | 'ocr'
   | 'evaluation'
   | 'ai_detection'
+  | 'assistant_chat'
   | 'partner_api:ocr'
   | 'partner_api:grade_single'
   | 'partner_api:grade_paper'
@@ -301,6 +302,8 @@ function getCreditTransactionNote(operation: CreditDeductionOperation): string {
       return 'AI Handwriting OCR';
     case 'ai_detection':
       return 'Academic Integrity AI Screening';
+    case 'assistant_chat':
+      return 'Ask EdumenAI Writing Assistant';
     case 'partner_api:ocr':
       return 'Partner API OCR';
     case 'partner_api:grade_single':

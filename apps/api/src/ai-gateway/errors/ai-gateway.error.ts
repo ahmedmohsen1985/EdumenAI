@@ -20,6 +20,11 @@ export interface AiUsageMetrics {
   latencyMs: number | null;
 }
 
+export interface AiChatTurn {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
 export interface AiAdapterParams {
   provider: AiProviderId;
   taskType: AiTaskType;
@@ -28,6 +33,7 @@ export interface AiAdapterParams {
   model: string;
   systemPrompt: string;
   userPrompt: string;
+  messages?: AiChatTurn[] | null;
   file: AiFilePayload | null;
   files?: AiFilePayload[] | null;
   jsonSchema: Record<string, unknown> | null;

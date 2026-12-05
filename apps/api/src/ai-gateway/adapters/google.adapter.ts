@@ -62,6 +62,7 @@ export async function callGoogleAdapter({
   model,
   systemPrompt,
   userPrompt,
+  messages: chatMessages,
   file,
   files,
   jsonSchema,
@@ -81,7 +82,12 @@ export async function callGoogleAdapter({
           })),
           { text: userPrompt }
         ]
-      : [{ role: 'user', parts: [{ text: userPrompt }] }];
+      : Array.isArray(chatMessages) && chatMessages.length > 0
+        ? chatMessages.map((turn) => ({
+            role: turn.role === 'assistant' ? 'model' : 'user',
+            parts: [{ text: turn.content }]
+          }))
+        : [{ role: 'user', parts: [{ text: userPrompt }] }];
 
   const reqConfig: GenerateContentConfig = {
     temperature,
@@ -109,7 +115,7 @@ export async function callGoogleAdapter({
     if (thinkingRaw && thinkingRaw !== 'NONE' && THINKING_LEVEL_MAP[thinkingRaw]) {
       reqConfig.thinkingConfig = { thinkingLevel: THINKING_LEVEL_MAP[thinkingRaw] };
     }
-  } else {
+  } else if (taskType !== 'chat') {
     const envThinking =
       taskType === 'vision'
         ? process.env.GEMINI_VISION_THINKING_LEVEL || ''

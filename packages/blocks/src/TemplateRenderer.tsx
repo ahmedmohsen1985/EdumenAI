@@ -7,30 +7,30 @@ import { getBlock } from './registry.js';
 import type { BlockRuntimeContext } from './types.js';
 
 interface SectionGroup {
+  id: string;
   title: string;
   blocks: TemplateBlock[];
 }
 
 function groupBlocksBySection(blocks: readonly TemplateBlock[]): SectionGroup[] {
   const sorted = [...blocks].sort((a, b) => a.order - b.order);
-  const sectionMap = new Map<string, TemplateBlock[]>();
-  const orderedTitles: string[] = [];
+  const groups: SectionGroup[] = [];
 
   for (const block of sorted) {
     const title = block.section?.trim() || 'General';
-    const existing = sectionMap.get(title);
-    if (existing) {
-      existing.push(block);
+    const previous = groups[groups.length - 1];
+    if (previous && previous.title === title) {
+      previous.blocks.push(block);
     } else {
-      sectionMap.set(title, [block]);
-      orderedTitles.push(title);
+      groups.push({
+        id: `${title}-${block.id}`,
+        title,
+        blocks: [block]
+      });
     }
   }
 
-  return orderedTitles.map((title) => ({
-    title,
-    blocks: sectionMap.get(title) ?? []
-  }));
+  return groups;
 }
 
 export function TemplateRenderer({
@@ -46,7 +46,7 @@ export function TemplateRenderer({
     <div className="space-y-6">
       {sections.map((section) => (
         <section
-          key={section.title}
+          key={section.id}
           className="glass-panel p-6 transition-all duration-200 hover:bg-white/85"
         >
           <h2 className="mb-4 border-b border-zinc-900/[0.06] pb-3 text-base font-semibold tracking-tight text-zinc-900">

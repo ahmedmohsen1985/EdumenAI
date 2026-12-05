@@ -1,6 +1,6 @@
 'use client';
 
-import type React from 'react';
+import React, { useMemo, useState } from 'react';
 import { useDraggable } from '@dnd-kit/core';
 import { listBlocks, type BlockDefinition } from '@edumenai/blocks';
 import {
@@ -11,9 +11,11 @@ import {
   Image as ImageIcon,
   Plus,
   ScanText,
+  Search,
   Send,
   Sparkles,
-  Type
+  Type,
+  X
 } from 'lucide-react';
 
 function renderBlockIcon(iconName: string): React.ReactElement {
@@ -112,34 +114,91 @@ export function BlockPalette({
   onAddBlock: (definition: BlockDefinition) => void;
 }): React.ReactElement {
   const definitions = listBlocks();
+  const [searchQuery, setSearchQuery] = useState<string>('');
+
+  const filteredCategories = useMemo(() => {
+    const normalized = searchQuery.trim().toLowerCase();
+    return CATEGORY_ORDER.map((cat) => {
+      const items = definitions.filter((d) => {
+        if (d.category !== cat.id) return false;
+        if (!normalized) return true;
+        return (
+          d.name.toLowerCase().includes(normalized) ||
+          d.description.toLowerCase().includes(normalized) ||
+          d.type.toLowerCase().includes(normalized) ||
+          cat.title.toLowerCase().includes(normalized)
+        );
+      });
+      return { ...cat, items };
+    }).filter((cat) => cat.items.length > 0);
+  }, [definitions, searchQuery]);
 
   return (
     <aside className="glass-panel space-y-4 rounded-2xl p-4">
-      <div className="border-b border-zinc-200/70 pb-3">
-        <h2 className="text-sm font-bold tracking-tight text-zinc-900">Lego Block Palette</h2>
-        <p className="mt-0.5 text-xs text-zinc-500">
-          Drag a block onto the canvas or click Add.
-        </p>
+      <div className="space-y-3 border-b border-zinc-200/70 pb-3">
+        <div>
+          <h2 className="text-sm font-bold tracking-tight text-zinc-900">Lego Block Palette</h2>
+          <p className="mt-0.5 text-xs text-zinc-500">
+            Drag a block onto the canvas or click Add.
+          </p>
+        </div>
+
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape' && searchQuery) {
+                setSearchQuery('');
+              }
+            }}
+            placeholder="Search blocks..."
+            aria-label="Search blocks"
+            className="glass-input w-full !py-1.5 !pl-8 !pr-7 !text-xs"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              aria-label="Clear block search"
+              className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-zinc-400 transition-colors hover:bg-zinc-200/70 hover:text-zinc-700"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="space-y-4">
-        {CATEGORY_ORDER.map((cat) => {
-          const items = definitions.filter((d) => d.category === cat.id);
-          if (items.length === 0) return null;
-
-          return (
+        {filteredCategories.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-zinc-200/90 bg-white/50 px-3 py-6 text-center">
+            <p className="text-xs font-medium text-zinc-500">
+              No blocks match &ldquo;{searchQuery.trim()}&rdquo;
+            </p>
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              className="mt-2 text-[11px] font-semibold text-zinc-800 underline underline-offset-2 hover:text-zinc-950"
+            >
+              Clear search
+            </button>
+          </div>
+        ) : (
+          filteredCategories.map((cat) => (
             <div key={cat.id} className="space-y-2">
               <h3 className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
                 {cat.title}
               </h3>
               <div className="space-y-2">
-                {items.map((def) => (
+                {cat.items.map((def) => (
                   <DraggablePaletteCard key={def.type} definition={def} onAdd={onAddBlock} />
                 ))}
               </div>
             </div>
-          );
-        })}
+          ))
+        )}
       </div>
     </aside>
   );

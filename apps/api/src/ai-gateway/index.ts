@@ -15,6 +15,7 @@ import {
   PROVIDER_DISPLAY_NAMES,
   type AiAdapterParams,
   type AiAdapterResult,
+  type AiChatTurn,
   type AiFilePayload,
   type AiUsageMetrics
 } from './errors/ai-gateway.error.js';
@@ -25,6 +26,7 @@ export {
   PROVIDER_DISPLAY_NAMES,
   type AiAdapterParams,
   type AiAdapterResult,
+  type AiChatTurn,
   type AiFilePayload,
   type AiUsageMetrics
 };
@@ -61,6 +63,9 @@ function resolveMaxOutputTokens(
   if (taskType === 'ai_detection') {
     return 2048;
   }
+  if (taskType === 'chat') {
+    return 1200;
+  }
   return 4096;
 }
 
@@ -86,6 +91,7 @@ export interface InvokeAiModelParams {
   operationName?: string;
   systemPrompt?: string;
   userPrompt?: string;
+  messages?: AiChatTurn[] | null;
   file?: AiFilePayload | null;
   files?: AiFilePayload[] | null;
   jsonSchema?: Record<string, unknown> | null;
@@ -116,6 +122,7 @@ export async function invokeAiModel({
   operationName = 'AiOperation',
   systemPrompt = '',
   userPrompt = '',
+  messages = null,
   file = null,
   files = null,
   jsonSchema = null,
@@ -215,6 +222,7 @@ export async function invokeAiModel({
         model,
         systemPrompt,
         userPrompt,
+        messages,
         file: resolvedFiles[0] ?? null,
         files: resolvedFiles,
         jsonSchema,
@@ -307,6 +315,7 @@ export async function invokeAiModel({
       model: fbModel,
       systemPrompt,
       userPrompt,
+      messages,
       file: resolvedFiles[0] ?? null,
       files: resolvedFiles,
       jsonSchema,

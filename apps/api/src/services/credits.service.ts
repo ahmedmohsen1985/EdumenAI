@@ -296,7 +296,7 @@ export async function deductCreditsForAiUsage(params: {
   promptTokens?: number | null;
   completionTokens?: number | null;
   tokensUsed?: number | null;
-  operation: 'ocr' | 'evaluation' | 'ai_detection';
+  operation: 'ocr' | 'evaluation' | 'ai_detection' | 'assistant_chat';
 }): Promise<{
   creditsDeducted: number;
   balanceAfter: number;
@@ -330,7 +330,9 @@ export async function deductCreditsForAiUsage(params: {
       ? 'AI Handwriting OCR'
       : params.operation === 'ai_detection'
         ? 'Academic Integrity AI Screening'
-        : 'AI Assessment Evaluation';
+        : params.operation === 'assistant_chat'
+          ? 'Ask EdumenAI Writing Assistant'
+          : 'AI Assessment Evaluation';
 
   const result = await prisma.$transaction(async (tx) => {
     const freshUser = await tx.user.findUniqueOrThrow({

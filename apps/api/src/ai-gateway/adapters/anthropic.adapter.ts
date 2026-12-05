@@ -25,6 +25,7 @@ export async function callAnthropicAdapter({
   model,
   systemPrompt,
   userPrompt,
+  messages: chatMessages,
   file,
   files,
   jsonSchema,
@@ -68,11 +69,16 @@ export async function callAnthropicAdapter({
   }
   contentBlocks.push({ type: 'text', text: userPrompt });
 
+  const anthropicMessages =
+    Array.isArray(chatMessages) && chatMessages.length > 0 && resolvedFiles.length === 0
+      ? chatMessages.map((turn) => ({ role: turn.role, content: turn.content }))
+      : [{ role: 'user', content: contentBlocks }];
+
   const body: Record<string, unknown> = {
     model,
     max_tokens: maxOutputTokens || 8192,
     temperature,
-    messages: [{ role: 'user', content: contentBlocks }]
+    messages: anthropicMessages
   };
 
   if (systemPrompt) {

@@ -36,6 +36,13 @@ export const DEFAULT_AI_DETECTION_MODELS: Record<AiProviderId, string> = {
   openrouter: 'google/gemini-2.5-flash'
 };
 
+export const DEFAULT_CHAT_MODELS: Record<AiProviderId, string> = {
+  google: 'gemini-2.5-flash',
+  openai: 'gpt-4o-mini',
+  anthropic: 'claude-3-7-sonnet-latest',
+  openrouter: 'google/gemini-2.5-flash'
+};
+
 export interface ResolvedFallbackAiConfig {
   provider: AiProviderId;
   model: string;
@@ -83,6 +90,7 @@ export interface AiRuntimeSummary {
   evaluation: AiRuntimeTaskSummary;
   audio: AiRuntimeTaskSummary;
   ai_detection: AiRuntimeTaskSummary;
+  chat: AiRuntimeTaskSummary;
 }
 
 const PROVIDER_ALIASES: Record<string, AiProviderId> = {
@@ -127,6 +135,10 @@ const FALLBACK_ENV_VAR_MAP: Record<
   ai_detection: {
     providerEnv: 'AI_DETECTION_FALLBACK_PROVIDER',
     modelEnv: 'AI_DETECTION_FALLBACK_MODEL'
+  },
+  chat: {
+    providerEnv: 'AI_CHAT_FALLBACK_PROVIDER',
+    modelEnv: 'AI_CHAT_FALLBACK_MODEL'
   }
 };
 
@@ -151,6 +163,9 @@ function getEnvDefaultModelForProvider(
 ): string {
   if (taskType === 'ai_detection') {
     return DEFAULT_AI_DETECTION_MODELS[provider];
+  }
+  if (taskType === 'chat') {
+    return DEFAULT_CHAT_MODELS[provider];
   }
   if (taskType === 'audio' && provider === 'openai') {
     return 'whisper-1';
@@ -227,6 +242,24 @@ function resolveEnvTaskRoute(taskType: AiTaskType): {
     };
   }
 
+  if (taskType === 'chat') {
+    const rawChatProvider = (process.env.AI_CHAT_PROVIDER || '').trim();
+    const rawChatModel = (process.env.AI_CHAT_MODEL || '').trim();
+    const globalProviderRaw = (process.env.AI_PROVIDER || '').trim();
+    const provider = normalizeProvider(
+      rawChatProvider || globalProviderRaw || 'google',
+      'google'
+    );
+    const providerEnvModel = (process.env[PROVIDER_MODEL_ENV_MAP[provider]] || '').trim();
+    const model = rawChatModel || providerEnvModel || DEFAULT_CHAT_MODELS[provider];
+    return {
+      provider,
+      model,
+      routeSource:
+        rawChatProvider || rawChatModel || providerEnvModel || globalProviderRaw ? 'env' : 'default'
+    };
+  }
+
   const isVision = taskType === 'vision';
   const explicitProviderRaw =
     (isVision ? process.env.AI_VISION_PROVIDER : process.env.AI_EVAL_PROVIDER) || '';
@@ -294,7 +327,7 @@ export function resolveEnvReasoningConfig(
   provider: AiProviderId,
   taskType: AiTaskType
 ): Record<string, unknown> | null {
-  if (taskType === 'audio' || taskType === 'ai_detection') {
+  if (taskType === 'audio' || taskType === 'ai_detection' || taskType === 'chat') {
     return null;
   }
 
@@ -477,11 +510,12 @@ export async function resolveTaskAiConfig(taskType: AiTaskType): Promise<Resolve
 }
 
 export async function getAiRuntimeSummary(): Promise<AiRuntimeSummary> {
-  const [vision, evaluation, audio, aiDetection] = await Promise.all([
+  const [vision, evaluation, audio, aiDetection, chat] = await Promise.all([
     resolveTaskAiConfig('vision'),
     resolveTaskAiConfig('evaluation'),
     resolveTaskAiConfig('audio'),
-    resolveTaskAiConfig('ai_detection')
+    resolveTaskAiConfig('ai_detection'),
+    resolveTaskAiConfig('chat')
   ]);
 
   const toSummary = (cfg: ResolvedTaskAiConfig): AiRuntimeTaskSummary => ({
@@ -501,7 +535,8 @@ export async function getAiRuntimeSummary(): Promise<AiRuntimeSummary> {
     vision: toSummary(vision),
     evaluation: toSummary(evaluation),
     audio: toSummary(audio),
-    ai_detection: toSummary(aiDetection)
+    ai_detection: toSummary(aiDetection),
+    chat: toSummary(chat)
   };
 }
 
@@ -666,7 +701,7 @@ export async function listAiTaskRoutes(): Promise<AiTaskRouteView[]> {
   return appCache.getOrSet('ai:routes', async () => {
     const dbRoutes = await prisma.aITaskRoute.findMany();
     const byTask = new Map(dbRoutes.map((r) => [r.taskType, r]));
-    const tasks: readonly AiTaskType[] = ['vision', 'evaluation', 'audio', 'ai_detection'];
+    const tasks: readonly AiTaskType[] = ['vision', 'evaluation', 'audio', 'ai_detection', 'chat'];
 
     const providerCredEntries = await Promise.all(
       SUPPORTED_PROVIDERS.map(async (p) => [p, await resolveProviderCredentials(p)] as const)

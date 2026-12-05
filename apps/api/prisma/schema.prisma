@@ -516,3 +516,42 @@ model PaperSubmissionAsset {
   fileSizeBytes Int
   createdAt     DateTime   @default(now())
 }
+
+model AssistantConfig {
+  id                 String   @id @default(cuid())
+  key                String   @unique @default("default")
+  isEnabled          Boolean  @default(true)
+  title              String   @default("Ask EdumenAI Writing Assistant")
+  subtitle           String   @default("Your personal assistant for Oxford AQA IGCSE ESL Writing — mark schemes, grammar, punctuation, writing techniques, and exam strategy.")
+  scopeNotice        String   @default("I can help with Oxford AQA ESL Writing only. For Reading, Listening, or Speaking — those are coming soon!")
+  welcomeMessage     String   @db.Text
+  systemPrompt       String   @db.Text
+  quickQuestions     Json
+  maxHistoryMessages Int      @default(16)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+}
+
+model AssistantProfile {
+  id               String         @id @default(cuid())
+  slug             String         @unique
+  name             String
+  skill            ExerciseSkill?
+  title            String
+  subtitle         String
+  scopeNotice      String         @default("")
+  welcomeMessage   String         @db.Text
+  systemPrompt     String         @db.Text
+  quickQuestions   Json
+  highlightTags    Json?
+  providerOverride String?
+  modelOverride    String?
+  isEnabled        Boolean        @default(true)
+  isDefault        Boolean        @default(false)
+  sortOrder        Int            @default(0)
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  @@index([isEnabled, sortOrder])
+  @@index([skill])
+}

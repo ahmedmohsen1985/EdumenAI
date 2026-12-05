@@ -43,6 +43,7 @@ export async function callOpenAiCompatibleAdapter({
   model,
   systemPrompt,
   userPrompt,
+  messages: chatMessages,
   file,
   files,
   jsonSchema,
@@ -105,7 +106,13 @@ export async function callOpenAiCompatibleAdapter({
   if (systemPrompt) {
     messages.push({ role: 'system', content: systemPrompt });
   }
-  messages.push({ role: 'user', content: userContent });
+  if (Array.isArray(chatMessages) && chatMessages.length > 0 && resolvedFiles.length === 0) {
+    for (const turn of chatMessages) {
+      messages.push({ role: turn.role, content: turn.content });
+    }
+  } else {
+    messages.push({ role: 'user', content: userContent });
+  }
 
   const isOpenAiReasoningModel = provider === 'openai' && /^(o[134]|gpt-5)/i.test(model);
 
@@ -128,9 +135,11 @@ export async function callOpenAiCompatibleAdapter({
           ? reasoningConfig.effort
           : typeof reasoningConfig?.thinkingLevel === 'string'
             ? reasoningConfig.thinkingLevel
-            : (taskType === 'vision'
-                ? process.env.OPENROUTER_VISION_REASONING
-                : process.env.OPENROUTER_EVAL_REASONING) || '';
+            : taskType === 'chat'
+              ? ''
+              : (taskType === 'vision'
+                  ? process.env.OPENROUTER_VISION_REASONING
+                  : process.env.OPENROUTER_EVAL_REASONING) || '';
       const effort = configuredEffort.trim().toLowerCase();
       if (effort) {
         payload.reasoning = { effort };
@@ -143,9 +152,11 @@ export async function callOpenAiCompatibleAdapter({
           ? reasoningConfig.effort
           : typeof reasoningConfig?.thinkingLevel === 'string'
             ? reasoningConfig.thinkingLevel
-            : (taskType === 'vision'
-                ? process.env.OPENAI_VISION_REASONING
-                : process.env.OPENAI_EVAL_REASONING) || '';
+            : taskType === 'chat'
+              ? ''
+              : (taskType === 'vision'
+                  ? process.env.OPENAI_VISION_REASONING
+                  : process.env.OPENAI_EVAL_REASONING) || '';
       const effort = configuredEffort.trim().toLowerCase();
       if (['minimal', 'low', 'medium', 'high'].includes(effort)) {
         payload.reasoning_effort = effort;

@@ -174,22 +174,23 @@ export function buildReportPdfDocument(
   const BOTTOM = pageHeight - margin.bottom - 10; // 272 mm
 
   const colours = {
-    primary: [24, 34, 55] as RgbTuple,       // Brand Navy #182237
-    secondary: [181, 143, 83] as RgbTuple,   // Brand Gold #B58F53
-    cream: [248, 246, 241] as RgbTuple,      // Brand Cream #F8F6F1
-    dark: [33, 33, 33] as RgbTuple,
-    success: [27, 122, 61] as RgbTuple,
-    danger: [176, 58, 46] as RgbTuple,
-    amber: [180, 83, 9] as RgbTuple,
-    amberBg: [254, 243, 199] as RgbTuple,
-    gray: [120, 120, 120] as RgbTuple,
+    primary: [24, 24, 27] as RgbTuple,       // Brand Charcoal / Obsidian #18181B
+    secondary: [82, 82, 91] as RgbTuple,     // Graphite #52525B
+    silverLight: [212, 212, 216] as RgbTuple,// Silver Light #D4D4D8
+    surface: [244, 245, 247] as RgbTuple,    // Alabaster Surface #F4F5F7
+    dark: [15, 17, 21] as RgbTuple,          // Deep Ink #0F1115
+    success: [4, 120, 87] as RgbTuple,       // Emerald #047857
+    danger: [190, 18, 60] as RgbTuple,       // Rose #BE123C
+    amber: [180, 83, 9] as RgbTuple,         // Amber #B45309
+    amberBg: [255, 251, 235] as RgbTuple,    // Amber Tint #FFFBEB
+    gray: [113, 113, 122] as RgbTuple,       // Muted Graphite #71717A
     white: [255, 255, 255] as RgbTuple,
-    lightGreen: [232, 245, 233] as RgbTuple,
+    lightGreen: [236, 253, 245] as RgbTuple, // Emerald Tint #ECFDF5
     highlightBg: [254, 240, 138] as RgbTuple,  // Yellow marker #FEF08A
     suggestionBg: [186, 230, 253] as RgbTuple, // Sky blue marker #BAE6FD
     suggestionInk: [12, 74, 110] as RgbTuple,  // Deep sky #0C4A6E
     lightGrayBg: [249, 250, 251] as RgbTuple,  // Card background #F9FAFB
-    borderGray: [229, 231, 235] as RgbTuple    // Card border #E5E7EB
+    borderGray: [228, 228, 231] as RgbTuple    // Silver Hairline #E4E4E7
   };
 
   let y = margin.top;
@@ -465,8 +466,6 @@ export function buildReportPdfDocument(
   // --- HEADER BANNER ---
   doc.setFillColor(...colours.primary);
   doc.rect(0, 0, pageWidth, 32, 'F');
-  doc.setFillColor(...colours.secondary);
-  doc.rect(0, 29, pageWidth, 3, 'F');
 
   const exerciseLabel =
     report.exerciseTitle || `Assessment: ${report.exerciseCode.toUpperCase()}`;
@@ -481,6 +480,7 @@ export function buildReportPdfDocument(
   doc.setFontSize(15);
   doc.setFont('helvetica', 'bold');
   doc.text(pdfSafe(exerciseLabel), pageWidth / 2, 13, { align: 'center' });
+  doc.setTextColor(...colours.silverLight);
   doc.setFontSize(9.5);
   doc.setFont('helvetica', 'normal');
   doc.text(pdfSafe(headerSubtitle), pageWidth / 2, 22, {
@@ -490,9 +490,9 @@ export function buildReportPdfDocument(
   y = 38;
 
   // --- STUDENT INFO BAR ---
-  doc.setFillColor(...colours.cream);
-  doc.setDrawColor(...colours.secondary);
-  doc.setLineWidth(0.4);
+  doc.setFillColor(...colours.surface);
+  doc.setDrawColor(...colours.borderGray);
+  doc.setLineWidth(0.35);
   doc.roundedRect(margin.left, y, contentWidth, 12, 1.5, 1.5, 'FD');
 
   const studentName = report.studentName || 'Student';
@@ -530,7 +530,7 @@ export function buildReportPdfDocument(
   // Total
   doc.setFillColor(...colours.primary);
   doc.roundedRect(margin.left, y, boxW, 20, 2, 2, 'F');
-  doc.setTextColor(...colours.secondary);
+  doc.setTextColor(...colours.silverLight);
   doc.setFontSize(8);
   doc.setFont('helvetica', 'bold');
   doc.text('TOTAL MARK', margin.left + boxW / 2, y + 6, { align: 'center' });
@@ -541,27 +541,30 @@ export function buildReportPdfDocument(
   });
 
   // Content
-  doc.setFillColor(...colours.cream);
-  doc.setDrawColor(220, 220, 220);
+  doc.setFillColor(...colours.surface);
+  doc.setDrawColor(...colours.borderGray);
+  doc.setLineWidth(0.35);
   doc.roundedRect(margin.left + boxW + 4, y, boxW, 20, 2, 2, 'FD');
   doc.setTextColor(...colours.gray);
   doc.setFontSize(8);
   doc.setFont('helvetica', 'bold');
   doc.text('CONTENT & COMM.', margin.left + boxW + 4 + boxW / 2, y + 6, { align: 'center' });
-  doc.setTextColor(...colours.primary);
+  doc.setTextColor(...colours.dark);
   doc.setFontSize(15);
   doc.text(`${marks.content} / ${marks.content_max}`, margin.left + boxW + 4 + boxW / 2, y + 15, {
     align: 'center'
   });
 
   // Language
-  doc.setFillColor(...colours.cream);
+  doc.setFillColor(...colours.surface);
+  doc.setDrawColor(...colours.borderGray);
+  doc.setLineWidth(0.35);
   doc.roundedRect(margin.left + (boxW + 4) * 2, y, boxW, 20, 2, 2, 'FD');
   doc.setTextColor(...colours.gray);
   doc.setFontSize(8);
   doc.setFont('helvetica', 'bold');
   doc.text('LANGUAGE', margin.left + (boxW + 4) * 2 + boxW / 2, y + 6, { align: 'center' });
-  doc.setTextColor(...colours.primary);
+  doc.setTextColor(...colours.dark);
   doc.setFontSize(15);
   doc.text(
     `${marks.language} / ${marks.language_max}`,
@@ -660,8 +663,9 @@ export function buildReportPdfDocument(
 
   // Word count pill
   checkPageBreak(8);
-  doc.setFillColor(...colours.cream);
-  doc.setDrawColor(...colours.secondary);
+  doc.setFillColor(...colours.surface);
+  doc.setDrawColor(...colours.borderGray);
+  doc.setLineWidth(0.3);
   doc.roundedRect(margin.left + 2, y, 42, 5.5, 1.5, 1.5, 'FD');
   doc.setTextColor(...colours.dark);
   doc.setFontSize(7.5);
@@ -715,7 +719,7 @@ export function buildReportPdfDocument(
 
     const drawErrorsTableHeader = (): void => {
       checkPageBreak(8);
-      doc.setFillColor(235, 238, 243);
+      doc.setFillColor(...colours.surface);
       doc.rect(margin.left, y, contentWidth, 6, 'F');
       doc.setTextColor(...colours.dark);
       doc.setFontSize(7.5);
@@ -758,7 +762,7 @@ export function buildReportPdfDocument(
       }
 
       if (idx % 2 === 1) {
-        doc.setFillColor(250, 250, 250);
+        doc.setFillColor(...colours.lightGrayBg);
         doc.rect(margin.left, y - 0.5, contentWidth, rowHeight, 'F');
       }
 
@@ -787,7 +791,7 @@ export function buildReportPdfDocument(
         )
       );
 
-      doc.setDrawColor(230, 230, 230);
+      doc.setDrawColor(...colours.borderGray);
       doc.setLineWidth(0.2);
       doc.line(margin.left, y + rowHeight - 0.5, margin.left + contentWidth, y + rowHeight - 0.5);
 

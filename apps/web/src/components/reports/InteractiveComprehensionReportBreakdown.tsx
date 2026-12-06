@@ -52,6 +52,15 @@ function plainTextFromHtml(raw: string | null | undefined): string {
     .trim();
 }
 
+function resolveSectionGridClass(count: number): string {
+  if (count <= 1) return 'grid-cols-1';
+  if (count === 2) return 'grid-cols-1 sm:grid-cols-2';
+  if (count === 3) return 'grid-cols-1 sm:grid-cols-3';
+  if (count === 4) return 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4';
+  if (count === 5) return 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-5';
+  return 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3';
+}
+
 function getSemanticStyles(earned: number, max: number): {
   pill: string;
   accentBar: string;
@@ -396,7 +405,7 @@ export function InteractiveComprehensionReportBreakdown({
             )}
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+          <div className={`grid gap-3 ${resolveSectionGridClass(sectionCards.length)}`}>
             {sectionCards.map((card) => {
               const secPct = card.max > 0 ? Math.round((card.earned / card.max) * 100) : 0;
               const style = getSemanticStyles(card.earned, card.max);

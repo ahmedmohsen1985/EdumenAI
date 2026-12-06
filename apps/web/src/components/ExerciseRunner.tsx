@@ -11,27 +11,38 @@ import {
   type BlockOcrHandler,
   type BlockRuntimeContext
 } from '@edumenai/blocks';
-import type {
-  IntegrityEventType,
-  IntegrityLog,
-  MediaAttachment,
-  TemplateBlock,
-  TemplateConfig,
-  TranscriptionMeta
+import {
+  buildInteractiveReportPdf,
+  ComprehensionSectionPropsSchema,
+  type ComprehensionQuestion,
+  type ComprehensionSectionProps,
+  type IntegrityEventType,
+  type IntegrityLog,
+  type InteractiveAttemptResponse,
+  type MediaAttachment,
+  type TemplateBlock,
+  type TemplateConfig,
+  type TranscriptionMeta
 } from '@edumenai/shared';
 import {
   AlertTriangle,
   ArrowLeft,
+  Award,
   Building2,
   CheckCircle2,
   Coins,
+  Download,
+  ExternalLink,
+  FileCheck2,
   GraduationCap,
   Loader2,
   Lock,
   LogIn,
   MessageSquare,
   Pencil,
+  Send,
   ShieldCheck,
+  Sparkles,
   UserCheck,
   UserPlus,
   Users
@@ -39,11 +50,17 @@ import {
 import {
   ApiError,
   fetchPublishedExercise,
+  getApiBaseUrl,
   PUBLIC_CACHE_KEYS,
   runExerciseEvaluate,
   runExerciseOcr,
   type PublishedExerciseDetail
 } from '../lib/api';
+import {
+  finishInteractiveAttempt,
+  retryInteractiveInference,
+  submitInteractiveAttempt
+} from '../lib/interactive-api';
 import { resolveSubmissionFields } from '../lib/exercise-submission-resolver';
 import { getCached, isCacheFresh } from '../lib/client-cache';
 import { useAuth } from './auth/AuthProvider';
@@ -132,6 +149,90 @@ function collectMediaAttachments(
   return attachments.slice(0, 4);
 }
 
+function hasMeaningfulText(value: unknown): boolean {
+  return typeof value === 'string' && /[A-Za-z0-9\u00C0-\u024F]/.test(value);
+}
+
+function getInteractiveQuestionBoxIds(q: ComprehensionQuestion): string[] {
+  return q.boxes && q.boxes.length > 0 ? q.boxes : [q.id];
+}
+
+function countInteractiveSpaces(
+  questions: readonly ComprehensionQuestion[],
+  values: BlockFormValues
+): { total: number; done: number; missingNums: string[] } {
+  let total = 0;
+  let done = 0;
+  const missingNums: string[] = [];
+
+  for (const q of questions) {
+    if (q.type === 'mcq') {
+      total += 1;
+      const val = values[q.id];
+      if (typeof val === 'string' && val.trim().length > 0) {
+        done += 1;
+      } else {
+        missingNums.push(q.num);
+      }
+    } else if (q.type === 'pick') {
+      total += 1;
+      const need = q.need ?? 1;
+      const val = values[q.id];
+      if (Array.isArray(val) && val.length === need) {
+        done += 1;
+      } else {
+        missingNums.push(q.num);
+      }
+    } else if (q.type === 'written') {
+      const boxIds = getInteractiveQuestionBoxIds(q);
+      let qMissing = false;
+      for (const boxId of boxIds) {
+        total += 1;
+        if (hasMeaningfulText(values[boxId])) {
+          done += 1;
+        } else {
+          qMissing = true;
+        }
+      }
+      if (qMissing) missingNums.push(q.num);
+    } else {
+      total += 1;
+      if (hasMeaningfulText(values[q.id])) {
+        done += 1;
+      } else {
+        missingNums.push(q.num);
+      }
+    }
+  }
+
+  return { total, done, missingNums };
+}
+
+function collectInteractiveAnswers(
+  questions: readonly ComprehensionQuestion[],
+  values: BlockFormValues
+): Record<string, string | string[]> {
+  const answers: Record<string, string | string[]> = {};
+  for (const q of questions) {
+    if (q.type === 'mcq') {
+      const val = values[q.id];
+      answers[q.id] = typeof val === 'string' ? val.trim() : '';
+    } else if (q.type === 'pick') {
+      const val = values[q.id];
+      answers[q.id] = Array.isArray(val) ? val.map(String).sort() : [];
+    } else if (q.type === 'written') {
+      for (const boxId of getInteractiveQuestionBoxIds(q)) {
+        const val = values[boxId];
+        answers[boxId] = typeof val === 'string' ? val.trim() : '';
+      }
+    } else {
+      const val = values[q.id];
+      answers[q.id] = typeof val === 'string' ? val.trim() : '';
+    }
+  }
+  return answers;
+}
+
 export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElement {
   const router = useRouter();
   const {
@@ -160,6 +261,11 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
   const [selectedInstructorId, setSelectedInstructorId] = useState<string | null>(null);
   const [targetInitialized, setTargetInitialized] = useState<boolean>(false);
   const [integrityToast, setIntegrityToast] = useState<string | null>(null);
+  const [interactiveState, setInteractiveState] = useState<InteractiveAttemptResponse | null>(null);
+  const [retryingQuestionId, setRetryingQuestionId] = useState<string | null>(null);
+  const [isFinishingInteractive, setIsFinishingInteractive] = useState<boolean>(false);
+  const [confirmInteractiveSubmit, setConfirmInteractiveSubmit] = useState<boolean>(false);
+  const draftRestoredRef = useRef<boolean>(false);
 
   const isIntegrityActive = Boolean(user && exercise && exercise.integrityEnabled !== false);
   const integrityRef = useRef<IntegrityLog>({
@@ -320,6 +426,102 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
       blocks: exercise.templateSchema.blocks.filter((b) => !isLegacyIdentityBlock(b))
     };
   }, [exercise]);
+
+  const comprehensionSections = useMemo<ComprehensionSectionProps[]>(() => {
+    if (!filteredTemplateSchema) return [];
+    const sections: ComprehensionSectionProps[] = [];
+    const sorted = [...filteredTemplateSchema.blocks].sort((a, b) => a.order - b.order);
+    for (const b of sorted) {
+      if (b.type !== 'comprehension_section') continue;
+      const parsed = ComprehensionSectionPropsSchema.safeParse(b.props ?? {});
+      if (parsed.success) {
+        sections.push(parsed.data);
+      }
+    }
+    return sections;
+  }, [filteredTemplateSchema]);
+
+  const isComprehensionExercise = comprehensionSections.length > 0;
+
+  const comprehensionQuestions = useMemo<ComprehensionQuestion[]>(() => {
+    const questions: ComprehensionQuestion[] = [];
+    for (const sec of comprehensionSections) {
+      for (const part of sec.parts) {
+        for (const q of part.questions) {
+          questions.push(q);
+        }
+      }
+    }
+    return questions;
+  }, [comprehensionSections]);
+
+  const interactiveProgress = useMemo(
+    () => countInteractiveSpaces(comprehensionQuestions, values),
+    [comprehensionQuestions, values]
+  );
+
+  const draftStorageKey = useMemo(() => {
+    if (!user?.id) return null;
+    return `edumenai_interactive_draft_${code}_${user.id}`;
+  }, [code, user?.id]);
+
+  // Restore comprehension draft from localStorage once per exercise/user session
+  useEffect(() => {
+    if (!isComprehensionExercise || !draftStorageKey || interactiveState || draftRestoredRef.current) {
+      return;
+    }
+    draftRestoredRef.current = true;
+    try {
+      const raw = window.localStorage.getItem(draftStorageKey);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as unknown;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
+      const restored: BlockFormValues = {};
+      for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+        if (typeof v === 'string') {
+          restored[k] = v;
+        } else if (Array.isArray(v)) {
+          restored[k] = v.map(String);
+        }
+      }
+      if (Object.keys(restored).length > 0) {
+        setValues((prev) => ({ ...restored, ...prev }));
+      }
+    } catch {
+      // Ignore corrupt or unavailable localStorage drafts
+    }
+  }, [draftStorageKey, interactiveState, isComprehensionExercise]);
+
+  // Save comprehension draft to localStorage while answering
+  useEffect(() => {
+    if (!isComprehensionExercise || !draftStorageKey || interactiveState || !draftRestoredRef.current) {
+      return;
+    }
+    try {
+      const answers = collectInteractiveAnswers(comprehensionQuestions, values);
+      window.localStorage.setItem(draftStorageKey, JSON.stringify(answers));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [comprehensionQuestions, draftStorageKey, interactiveState, isComprehensionExercise, values]);
+
+  // Prevent accidental page close while comprehension answers or retries are in progress
+  useEffect(() => {
+    if (!isComprehensionExercise) return undefined;
+    const hasUnsavedWork =
+      (!interactiveState && interactiveProgress.done > 0) ||
+      interactiveState?.stage === 'correcting';
+    if (!hasUnsavedWork) return undefined;
+
+    const handleBeforeUnload = (e: BeforeUnloadEvent): void => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+    };
+  }, [interactiveProgress.done, interactiveState, isComprehensionExercise]);
 
   const resolvedInstructorId: string | null = useMemo(() => {
     if (exercise?.owner?.id) return exercise.owner.id;
@@ -540,6 +742,135 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
     ]
   );
 
+  const handleInteractiveSubmit = useCallback(async () => {
+    if (!exercise || !user || !isComprehensionExercise || interactiveState) return;
+    if (interactiveProgress.missingNums.length > 0) {
+      setSubmitError({
+        message: `Please answer every question before submitting. Still to answer: ${interactiveProgress.missingNums.join(', ')}`
+      });
+      return;
+    }
+
+    setConfirmInteractiveSubmit(false);
+    setSubmitError(null);
+    setIsSubmitting(true);
+    try {
+      const answers = collectInteractiveAnswers(comprehensionQuestions, values);
+      const result = await submitInteractiveAttempt(code, {
+        answers,
+        instructorId: resolvedInstructorId,
+        isPreview: false,
+        ...(isIntegrityActive
+          ? {
+              integrityLog: {
+                ...integrityRef.current,
+                enabled: true,
+                events: [...integrityRef.current.events]
+              }
+            }
+          : {})
+      });
+      setInteractiveState(result);
+      if (draftStorageKey) {
+        try {
+          window.localStorage.removeItem(draftStorageKey);
+        } catch {
+          // Ignore storage cleanup errors
+        }
+      }
+      void refreshAuth();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (err: unknown) {
+      const isQuota = err instanceof ApiError && Boolean(err.isQuotaError || err.status === 429);
+      const message =
+        err instanceof Error ? err.message : 'Interactive marking failed. Please try again.';
+      setSubmitError({ message, isQuota });
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } finally {
+      setIsSubmitting(false);
+    }
+  }, [
+    code,
+    comprehensionQuestions,
+    draftStorageKey,
+    exercise,
+    interactiveProgress.missingNums,
+    interactiveState,
+    isComprehensionExercise,
+    isIntegrityActive,
+    refreshAuth,
+    resolvedInstructorId,
+    user,
+    values
+  ]);
+
+  const handleRetryInference = useCallback(
+    async (questionId: string, answer: string) => {
+      if (!interactiveState) return;
+      setSubmitError(null);
+      setRetryingQuestionId(questionId);
+      try {
+        const updated = await retryInteractiveInference(code, {
+          submissionId: interactiveState.submissionId,
+          questionId,
+          answer
+        });
+        setInteractiveState(updated);
+      } catch (err: unknown) {
+        const isQuota = err instanceof ApiError && Boolean(err.isQuotaError || err.status === 429);
+        const message =
+          err instanceof Error ? err.message : 'Could not check your corrected answer.';
+        setSubmitError({ message, isQuota });
+        throw err;
+      } finally {
+        setRetryingQuestionId(null);
+      }
+    },
+    [code, interactiveState]
+  );
+
+  const handleFinishInteractive = useCallback(async () => {
+    if (!interactiveState || isFinishingInteractive) return;
+    setSubmitError(null);
+    setIsFinishingInteractive(true);
+    try {
+      const finished = await finishInteractiveAttempt(code, {
+        submissionId: interactiveState.submissionId
+      });
+      setInteractiveState(finished);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error ? err.message : 'Failed to finalize assessment report.';
+      setSubmitError({ message });
+    } finally {
+      setIsFinishingInteractive(false);
+    }
+  }, [code, interactiveState, isFinishingInteractive]);
+
+  const handleDownloadInteractivePdf = useCallback(() => {
+    if (!exercise || !user || !interactiveState) return;
+    const { doc, fileName } = buildInteractiveReportPdf({
+      exerciseTitle: exercise.title,
+      skill: exercise.skill,
+      paperLabel: exercise.code.toUpperCase(),
+      studentName: user.name?.trim() || 'Student',
+      ...(user.className?.trim() ? { studentClass: user.className.trim() } : {}),
+      studentDate: new Date().toISOString().slice(0, 10),
+      state: interactiveState,
+      sections: comprehensionSections
+    });
+    const blob = doc.output('blob');
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = fileName;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }, [comprehensionSections, exercise, interactiveState, user]);
+
   // Auth loading state
   if (authLoading) {
     return (
@@ -646,7 +977,11 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
     isPreview: false,
     exerciseTitle: exercise.title,
     totalMarks: exercise.totalMarks,
-    promptMeta: exercise.promptMeta
+    promptMeta: exercise.promptMeta,
+    interactiveState,
+    audioBaseUrl: getApiBaseUrl(),
+    onRetryInference: isComprehensionExercise ? handleRetryInference : undefined,
+    retryingQuestionId
   };
 
   const settings = exercise.templateSchema.settings;
@@ -654,7 +989,11 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
     !user.name?.trim() || !user.school?.trim() || !user.className?.trim() || !user.telegramId?.trim();
 
   return (
-    <PageEntrance className="mx-auto max-w-4xl px-4 py-8 sm:px-6">
+    <PageEntrance
+      className={`mx-auto px-4 py-8 sm:px-6 ${
+        isComprehensionExercise ? 'max-w-6xl' : 'max-w-4xl'
+      }`}
+    >
       <div className="mb-4">
         <Link
           href="/exercises"
@@ -895,6 +1234,118 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
         </div>
       )}
 
+      {/* Interactive Exam Mark & Completion Summary Banner */}
+      {isComprehensionExercise && interactiveState && (
+        <section
+          aria-label="Interactive assessment summary"
+          className="glass-panel-strong mb-6 border border-zinc-300/90 p-5 sm:p-6"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-zinc-900 text-white shadow-sm">
+                <Award className="h-6 w-6" />
+              </div>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-bold uppercase tracking-wider text-zinc-500">
+                    Exam Mark
+                  </span>
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                      interactiveState.stage === 'finished'
+                        ? 'border border-emerald-300 bg-emerald-50 text-emerald-800'
+                        : 'border border-amber-300 bg-amber-50 text-amber-900'
+                    }`}
+                  >
+                    {interactiveState.stage === 'finished'
+                      ? 'Report Finalized'
+                      : 'Guided Inference Correction'}
+                  </span>
+                </div>
+                <div className="mt-0.5 text-2xl font-extrabold tracking-tight text-zinc-950">
+                  {interactiveState.examMark} / {interactiveState.totalMarks}{' '}
+                  <span className="text-base font-semibold text-zinc-500">
+                    ({Math.round(interactiveState.percentage)}%)
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              {interactiveState.stage === 'correcting' ? (
+                <button
+                  type="button"
+                  disabled={isFinishingInteractive}
+                  onClick={() => void handleFinishInteractive()}
+                  className="glass-btn-primary"
+                >
+                  {isFinishingInteractive ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Generating Report...
+                    </>
+                  ) : (
+                    <>
+                      <FileCheck2 className="h-4 w-4" />
+                      Finish and Generate Report
+                    </>
+                  )}
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleDownloadInteractivePdf}
+                    className="glass-btn-primary"
+                  >
+                    <Download className="h-4 w-4" />
+                    Download PDF Report
+                  </button>
+                  {interactiveState.reportId && (
+                    <Link
+                      href={`/reports/${encodeURIComponent(interactiveState.reportId)}`}
+                      className="glass-btn-secondary"
+                    >
+                      <span>View Saved Report</span>
+                      <ExternalLink className="h-4 w-4" />
+                    </Link>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+
+          {/* Section Scores & Open Inference Progress */}
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-zinc-900/[0.06] pt-4 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              {Object.entries(interactiveState.sectionScores).map(([key, sec]) => (
+                <span key={key} className="glass-pill">
+                  <strong>{sec.title}:</strong> {sec.earned} / {sec.max}
+                </span>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 text-zinc-600">
+              {interactiveState.correctedCount > 0 && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-sky-200 bg-sky-50 px-2.5 py-0.5 font-semibold text-sky-900">
+                  <Sparkles className="h-3 w-3" />
+                  {interactiveState.correctedCount} corrected
+                </span>
+              )}
+              {interactiveState.stage === 'correcting' && (
+                <span className="font-medium">
+                  {interactiveState.openInferenceCount > 0
+                    ? `${interactiveState.openInferenceCount} open inference ${
+                        interactiveState.openInferenceCount === 1 ? 'question' : 'questions'
+                      } remaining — revise below or finish now.`
+                    : 'All inference questions completed. Click "Finish and Generate Report" to save.'}
+                </span>
+              )}
+            </div>
+          </div>
+        </section>
+      )}
+
       {/* Dynamic Lego Template (legacy identity inputs suppressed; protected when integrity enabled) */}
       <div
         onCopy={(e) => {
@@ -936,6 +1387,88 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
       >
         <TemplateRenderer template={filteredTemplateSchema} ctx={ctx} />
       </div>
+
+      {/* Sticky Bottom Interactive Submit Bar */}
+      {isComprehensionExercise && !interactiveState && (
+        <div className="sticky bottom-4 z-30 mt-6">
+          <div className="glass-panel-strong border border-zinc-300/90 px-4 py-3.5 shadow-glass-lg sm:px-5">
+            {confirmInteractiveSubmit ? (
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <p className="text-xs font-medium leading-relaxed text-zinc-800 sm:text-sm">
+                  Submit your answers now? Your first answers lock your{' '}
+                  <strong>Exam Mark</strong>. You can then retry open Inference questions with
+                  guided feedback.
+                </p>
+                <div className="flex shrink-0 items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={() => void handleInteractiveSubmit()}
+                    className="glass-btn-primary !py-2 !text-xs"
+                  >
+                    {isSubmitting ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        Marking...
+                      </>
+                    ) : (
+                      'Confirm & Mark Answers'
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={() => setConfirmInteractiveSubmit(false)}
+                    className="glass-btn-secondary !py-2 !text-xs"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="space-y-0.5">
+                  <div className="text-sm font-medium text-zinc-900">
+                    Answered:{' '}
+                    <strong>
+                      {interactiveProgress.done} of {interactiveProgress.total}
+                    </strong>{' '}
+                    answer spaces
+                  </div>
+                  {interactiveProgress.missingNums.length > 0 && (
+                    <div className="text-xs text-zinc-500">
+                      Still to answer: {interactiveProgress.missingNums.join(', ')}
+                    </div>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  disabled={
+                    isSubmitting ||
+                    interactiveProgress.total === 0 ||
+                    interactiveProgress.missingNums.length > 0
+                  }
+                  onClick={() => setConfirmInteractiveSubmit(true)}
+                  className="glass-btn-primary"
+                >
+                  {isSubmitting ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Marking Answers...
+                    </>
+                  ) : (
+                    <>
+                      <Send className="h-4 w-4" />
+                      Submit Answers for Marking
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </PageEntrance>
   );
 }

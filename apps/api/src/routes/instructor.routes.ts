@@ -1,5 +1,6 @@
-import { Router, type NextFunction, type Request, type Response } from 'express';
+import { Router, type NextFunction, type Request, type RequestHandler, type Response } from 'express';
 import type { User } from '@prisma/client';
+import multer from 'multer';
 import { z } from 'zod';
 import {
   CreateTelegramTargetSchema,
@@ -35,10 +36,45 @@ import {
   sendTelegramTestMessage,
   updateTelegramTarget
 } from '../services/telegram.service.js';
+import {
+  getAudioAssetById,
+  isAllowedAudioUpload,
+  MAX_AUDIO_BYTES,
+  saveAudioAsset,
+  transcribeAudioAsset
+} from '../services/audio-asset.service.js';
 
 const router = Router();
 
 router.use(requireRole('INSTRUCTOR', 'ADMIN'));
+
+const audioUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_AUDIO_BYTES },
+  fileFilter: (_req, file, cb) => {
+    if (isAllowedAudioUpload(file)) {
+      cb(null, true);
+      return;
+    }
+    const err = new Error(
+      'Only MP3, WAV, M4A, OGG, or WEBM audio files are allowed.'
+    ) as Error & { statusCode?: number };
+    err.statusCode = 400;
+    cb(err);
+  }
+});
+
+const audioUploadMiddleware = audioUpload.fields([
+  { name: 'audio', maxCount: 1 },
+  { name: 'file', maxCount: 1 }
+]) as unknown as RequestHandler;
+
+const TranscribeAudioBodySchema = z
+  .object({
+    prompt: z.string().max(2000).optional(),
+    language: z.string().max(16).optional()
+  })
+  .optional();
 
 const PublishExerciseBodySchema = z
   .object({
@@ -321,5 +357,73 @@ router.get('/ai/models', async (req: Request, res: Response, next: NextFunction)
     next(err);
   }
 });
+
+// Listening Audio Upload & AI Transcription
+router.post(
+  '/audio/upload',
+  audioUploadMiddleware,
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const reqUser = res.locals.authUser as User;
+      const filesMap = (req.files ?? {}) as Record<string, Express.Multer.File[]>;
+      const file = filesMap.audio?.[0] ?? filesMap.file?.[0] ?? req.file;
+      if (!file) {
+        res.status(400).json({
+          success: false,
+          code: 'NO_AUDIO_FILE',
+          error: 'No audio file provided (expected multipart field "audio" or "file").'
+        });
+        return;
+      }
+
+      const data = await saveAudioAsset({
+        buffer: file.buffer,
+        fileName: file.originalname || 'listening-audio.mp3',
+        mimeType: file.mimetype,
+        createdById: reqUser.id
+      });
+
+      res.status(201).json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.post(
+  '/audio/:assetId/transcribe',
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const reqUser = res.locals.authUser as User;
+      const assetId = String(req.params.assetId || '');
+      const asset = await getAudioAssetById(assetId);
+      if (
+        reqUser.role !== 'ADMIN' &&
+        (!asset.createdById || asset.createdById !== reqUser.id)
+      ) {
+        res.status(403).json({
+          success: false,
+          code: 'FORBIDDEN',
+          error: 'You can only transcribe audio assets you uploaded.'
+        });
+        return;
+      }
+
+      const parsedBody = TranscribeAudioBodySchema.parse(req.body);
+      const result = await transcribeAudioAsset(assetId, reqUser.id, parsedBody);
+      res.json({
+        success: true,
+        data: {
+          assetId: result.assetId,
+          transcript: result.transcript,
+          provider: result.provider,
+          model: result.model
+        }
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
 
 export default router;

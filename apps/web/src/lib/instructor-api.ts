@@ -15,7 +15,9 @@ import type {
   AdminExerciseSummary,
   AdminPromptVersionView,
   CreateExerciseAdminInput,
-  SaveExerciseDraftAdminInput
+  SaveExerciseDraftAdminInput,
+  TranscribedAudioResult,
+  UploadedAudioAsset
 } from './admin-exercises-api';
 import type { TelegramTestMessageResult } from './admin-settings-api';
 import { apiFetch, type PublishedExerciseSummary } from './api';
@@ -378,4 +380,28 @@ export async function searchInstructorAiModels(params?: {
     qs ? `/api/instructor/ai/models?${qs}` : '/api/instructor/ai/models'
   );
   return unwrapData<OpenRouterModelInfo[]>(res);
+}
+
+export async function uploadExerciseAudioInstructor(file: File): Promise<UploadedAudioAsset> {
+  const formData = new FormData();
+  formData.append('audio', file);
+  const res = await apiFetch<unknown>('/api/instructor/audio/upload', {
+    method: 'POST',
+    body: formData,
+    timeoutMs: 60_000
+  });
+  return unwrapData<UploadedAudioAsset>(res);
+}
+
+export async function transcribeExerciseAudioInstructor(
+  assetId: string
+): Promise<TranscribedAudioResult> {
+  const res = await apiFetch<unknown>(
+    `/api/instructor/audio/${encodeURIComponent(assetId)}/transcribe`,
+    {
+      method: 'POST',
+      timeoutMs: 120_000
+    }
+  );
+  return unwrapData<TranscribedAudioResult>(res);
 }

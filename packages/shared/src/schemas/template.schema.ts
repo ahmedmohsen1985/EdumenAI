@@ -11,6 +11,8 @@ export const BUILT_IN_BLOCK_TYPES = [
   'richtext',
   'file_upload_ocr',
   'media_upload',
+  'listening_audio_player',
+  'comprehension_section',
   'action_button',
   'examiner_evaluation'
 ] as const;

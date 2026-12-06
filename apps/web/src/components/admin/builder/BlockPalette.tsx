@@ -4,17 +4,26 @@ import React, { useMemo, useState } from 'react';
 import { useDraggable } from '@dnd-kit/core';
 import { listBlocks, type BlockDefinition } from '@edumenai/blocks';
 import {
+  ComprehensionSectionPropsSchema,
+  ListeningAudioPlayerPropsSchema
+} from '@edumenai/shared';
+import {
   AlignLeft,
+  BookOpen,
+  BookOpenCheck,
   ChevronDown,
   FileText,
   GripVertical,
+  Headphones,
   Image as ImageIcon,
+  ListChecks,
   Plus,
   ScanText,
   Search,
   Send,
   Sparkles,
   Type,
+  Volume2,
   X
 } from 'lucide-react';
 
@@ -36,9 +45,101 @@ function renderBlockIcon(iconName: string): React.ReactElement {
       return <Sparkles className="h-4 w-4" />;
     case 'Send':
       return <Send className="h-4 w-4" />;
+    case 'Headphones':
+      return <Headphones className="h-4 w-4" />;
+    case 'Volume2':
+      return <Volume2 className="h-4 w-4" />;
+    case 'BookOpen':
+      return <BookOpen className="h-4 w-4" />;
+    case 'BookOpenCheck':
+      return <BookOpenCheck className="h-4 w-4" />;
+    case 'ListChecks':
+      return <ListChecks className="h-4 w-4" />;
     default:
       return <Type className="h-4 w-4" />;
   }
+}
+
+const FALLBACK_INTERACTIVE_DEFINITIONS: ReadonlyArray<BlockDefinition> = [
+  {
+    type: 'listening_audio_player',
+    name: 'Listening Audio Player',
+    description: 'Sticky audio player with extract jump cues and AI transcript extraction.',
+    category: 'content',
+    icon: 'Headphones',
+    defaultWidth: 'full',
+    defaultProps: {
+      title: 'Listening Recording',
+      note: 'Press an extract number to jump directly to that recording section.',
+      audioAssetId: null,
+      audioUrl: null,
+      cues: []
+    },
+    propsSchema: ListeningAudioPlayerPropsSchema,
+    RuntimeComponent: ({ block }) => (
+      <div className="rounded-xl border border-zinc-200 bg-white/80 p-3 text-xs text-zinc-700">
+        {String(block.props?.title || 'Listening Audio Player')}
+      </div>
+    )
+  },
+  {
+    type: 'comprehension_section',
+    name: 'Comprehension Section',
+    description:
+      'Split-screen reading passage or listening transcript with MCQ, Pick, Written & Explain questions.',
+    category: 'content',
+    icon: 'BookOpenCheck',
+    defaultWidth: 'full',
+    defaultProps: {
+      sectionNumber: 1,
+      title: 'Text 1',
+      name: 'Reading Passage',
+      lead: '',
+      hideTranscriptUntilMarked: false,
+      parts: [
+        {
+          id: 'part_1',
+          intro: '',
+          instruction: 'Answer the questions below.',
+          paras: [
+            {
+              number: '01',
+              html: 'Enter passage or transcript paragraph text here.'
+            }
+          ],
+          questions: [
+            {
+              id: 'q01',
+              num: '01',
+              type: 'written',
+              marks: 1,
+              stem: 'Write your answer below.',
+              boxes: ['q01'],
+              boxLabels: [''],
+              boxPre: [''],
+              perLine: false,
+              ms: ['Expected answer'],
+              msText: '',
+              guide: ''
+            }
+          ]
+        }
+      ]
+    },
+    propsSchema: ComprehensionSectionPropsSchema,
+    RuntimeComponent: ({ block }) => (
+      <div className="rounded-xl border border-zinc-200 bg-white/80 p-3 text-xs text-zinc-700">
+        {String(block.props?.title || 'Comprehension Section')}
+      </div>
+    )
+  }
+];
+
+export function getPaletteBlockDefinition(type: string): BlockDefinition | undefined {
+  return (
+    listBlocks().find((d) => d.type === type) ??
+    FALLBACK_INTERACTIVE_DEFINITIONS.find((d) => d.type === type)
+  );
 }
 
 const CATEGORY_ORDER: ReadonlyArray<{ id: BlockDefinition['category']; title: string }> = [
@@ -113,7 +214,12 @@ export function BlockPalette({
 }: {
   onAddBlock: (definition: BlockDefinition) => void;
 }): React.ReactElement {
-  const definitions = listBlocks();
+  const definitions = useMemo(() => {
+    const registered = listBlocks();
+    const seen = new Set(registered.map((d) => d.type));
+    const extras = FALLBACK_INTERACTIVE_DEFINITIONS.filter((d) => !seen.has(d.type));
+    return [...registered, ...extras];
+  }, []);
   const [searchQuery, setSearchQuery] = useState<string>('');
 
   const filteredCategories = useMemo(() => {

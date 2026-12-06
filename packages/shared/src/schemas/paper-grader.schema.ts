@@ -12,7 +12,7 @@ export const UniversalPromptSlotSchema = z.object({
 });
 export type UniversalPromptSlot = z.infer<typeof UniversalPromptSlotSchema>;
 
-export const UniversalPaperSkillSchema = z.enum(['WRITING', 'READING']);
+export const UniversalPaperSkillSchema = z.enum(['WRITING', 'READING', 'LISTENING']);
 export type UniversalPaperSkill = z.infer<typeof UniversalPaperSkillSchema>;
 
 export const UniversalPromptExerciseViewSchema = z.object({

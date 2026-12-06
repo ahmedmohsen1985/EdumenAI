@@ -157,11 +157,14 @@ function normalizePaperCode(raw: string | null | undefined): string {
 
 function detectSessionPaperMismatch(
   detectedPaperCode: string | null | undefined,
-  markScheme: ReadingMarkSchemeView
+  markScheme: ReadingMarkSchemeView,
+  skill?: UniversalPaperSkill
 ): string | null {
   const detectedNorm = normalizePaperCode(detectedPaperCode);
   const schemeNorm = normalizePaperCode(markScheme.paperCode);
   if (!detectedNorm || !schemeNorm) return null;
+
+  const fallbackSkillLabel = skill === 'LISTENING' ? 'Listening' : 'Reading';
 
   // Check explicit Oxford AQA paper session token (e.g. JUN25 vs JUN26, NOV24 vs JUN26)
   const sessionRegex = /(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\d{2}/;
@@ -169,12 +172,18 @@ function detectSessionPaperMismatch(
   const msSession = schemeNorm.match(sessionRegex)?.[0];
 
   if (detSession && msSession && detSession !== msSession) {
-    return `Uploaded exam booklet header/footer code (${detectedPaperCode}) indicates session "${detSession}", which differs from selected Mark Scheme "${markScheme.title}" (${markScheme.paperCode}). Automatically switched to Universal AI Reading grading so your script is scored fairly against its printed text.`;
+    return `Uploaded exam booklet header/footer code (${detectedPaperCode}) indicates session "${detSession}", which differs from selected Mark Scheme "${markScheme.title}" (${markScheme.paperCode}). Automatically switched to Universal AI ${fallbackSkillLabel} grading so your script is scored fairly against its printed text.`;
   }
 
-  // Also check writing vs reading suffix mismatch (9280W vs 9280R)
-  if (detectedNorm.includes('9280W') && schemeNorm.includes('9280R')) {
-    return `Uploaded booklet code (${detectedPaperCode}) appears to be a Writing paper (9280/W) rather than ${markScheme.paperCode}. Switched to Universal AI Reading fallback.`;
+  // Also check paper skill suffix mismatch (9280W vs 9280R / 9280L)
+  if (detectedNorm.includes('9280W') && (schemeNorm.includes('9280R') || schemeNorm.includes('9280L'))) {
+    return `Uploaded booklet code (${detectedPaperCode}) appears to be a Writing paper (9280/W) rather than ${markScheme.paperCode}. Switched to Universal AI ${fallbackSkillLabel} fallback.`;
+  }
+  if (detectedNorm.includes('9280R') && (schemeNorm.includes('9280L') || skill === 'LISTENING')) {
+    return `Uploaded booklet code (${detectedPaperCode}) appears to be a Reading paper (9280/R) rather than Listening ${markScheme.paperCode}. Switched to Universal AI Listening fallback.`;
+  }
+  if (detectedNorm.includes('9280L') && (schemeNorm.includes('9280R') || skill === 'READING')) {
+    return `Uploaded booklet code (${detectedPaperCode}) appears to be a Listening paper (9280/L) rather than Reading ${markScheme.paperCode}. Switched to Universal AI Reading fallback.`;
   }
 
   return null;
@@ -212,13 +221,13 @@ function compareQNums(a: string, b: string): number {
 }
 
 const GENERIC_TOPIC_WRAPPER_RE =
-  /^(?:extended\s+structured\s+writing|structured\s+writing|transactional\s+writing|descriptive\s+writing|functional\s+writing|creative\s+writing|short\s+writing|writing\s+task|writing|reading\s+comprehension|reading\s+task|reading|exercise\s*\d+|ex\s*\d+)$/i;
+  /^(?:extended\s+structured\s+writing|structured\s+writing|transactional\s+writing|descriptive\s+writing|functional\s+writing|creative\s+writing|short\s+writing|writing\s+task|writing|reading\s+comprehension|reading\s+task|reading|listening\s+comprehension|listening\s+task|listening|exercise\s*\d+|ex\s*\d+|task\s*\d+)$/i;
 
 function normalizeConciseTopic(raw: unknown, fallback: string): string {
   const cleanCandidate = (text: string): string => {
     let cleaned = text
       .trim()
-      .replace(/^(?:writing|reading)?\s*(?:exercise|ex)\s*\d+\s*[:—–-]\s*/i, '')
+      .replace(/^(?:writing|reading|listening)?\s*(?:exercise|ex|task)\s*\d+\s*[:—–-]\s*/i, '')
       .trim();
 
     const parenMatch = cleaned.match(/^(.+?)\s*\(([^)]+)\)\s*$/);
@@ -381,7 +390,11 @@ async function runPaperGradingPipeline(
 
   const seeded = await ensureUniversalPaperSeeded();
   const systemExercise =
-    skill === 'WRITING' ? seeded.writingExercise : seeded.readingExercise;
+    skill === 'WRITING'
+      ? seeded.writingExercise
+      : skill === 'LISTENING'
+        ? seeded.listeningExercise
+        : seeded.readingExercise;
 
   const allActiveExercises = await listUniversalPromptExercises(skill, { onlyActive: true });
   const requestedCodes = [
@@ -399,18 +412,22 @@ async function runPaperGradingPipeline(
     );
   }
 
-  // Validate Reading Mark Scheme if selected
+  // Validate Reading/Listening Mark Scheme if selected
   let selectedMarkScheme: ReadingMarkSchemeView | null = null;
-  if (skill === 'READING' && params.markSchemeId && params.markSchemeId.trim()) {
+  if (
+    (skill === 'READING' || skill === 'LISTENING') &&
+    params.markSchemeId &&
+    params.markSchemeId.trim()
+  ) {
     const ms = await getReadingMarkSchemeById(params.markSchemeId.trim());
     if (!ms || !ms.isActive) {
-      throw new HttpError(404, 'Selected Reading Mark Scheme was not found or is inactive.', 'MARK_SCHEME_NOT_FOUND');
+      throw new HttpError(404, 'Selected Mark Scheme was not found or is inactive.', 'MARK_SCHEME_NOT_FOUND');
     }
     if (ms.ownerId) {
       if (isEphemeral && user.role === 'ADMIN' && !params.isAdminOverride) {
         throw new HttpError(
           403,
-          'Administrator partner keys can only access official Reading Mark Schemes.',
+          'Administrator partner keys can only access official Mark Schemes.',
           'FORBIDDEN'
         );
       }
@@ -466,12 +483,21 @@ async function runPaperGradingPipeline(
     const chunkBuffer =
       ocrBatches.length === 1 ? pdfBuffer : await slicePdfPages(srcDoc, pageList);
 
+    const paperCodeLabel =
+      skill === 'WRITING'
+        ? '9280/W Writing'
+        : skill === 'LISTENING'
+          ? '9280/L Listening'
+          : '9280/R Reading';
+
     const chunkSystemPrompt = [
-      `You are an Oxford AQA IGCSE ESL (${skill === 'WRITING' ? '9280/W Writing' : '9280/R Reading'}) OCR Specialist.`,
+      `You are an Oxford AQA IGCSE ESL (${paperCodeLabel}) OCR Specialist.`,
       'Read ONLY the SELECTED exercises listed below from this PDF chunk.',
       'Strictly IGNORE blank pages, "DO NOT WRITE ON THIS PAGE", empty "Additional page" sheets, and any exercise NOT in the selected list.',
       'Return STRICT JSON ONLY.'
     ].join(' ');
+
+    const exampleCode = selectedExercises[0]?.code ?? (skill === 'LISTENING' ? 'task1' : 'ex1');
 
     const chunkUserPrompt = [
       `This PDF slice contains ${pageList.length} page(s) (in sequence 1..${pageList.length}).`,
@@ -479,17 +505,21 @@ async function runPaperGradingPipeline(
       '',
       'IMPORTANT INSTRUCTIONS:',
       '1. For each question/task found in this slice that belongs to a SELECTED exercise:',
-      '   - Set "exerciseCode" to the exact selected code (e.g. "ex1").',
-      '   - Set "qNum" to the question number printed in the small boxes (e.g. "01", "02", ..., "35").',
+      `   - Set "exerciseCode" to the exact selected code (e.g. "${exampleCode}").`,
+      '   - Set "qNum" to the question number printed in the small boxes (e.g. "01", "02", ..., "35", or sub-parts like "01.1").',
       `   - Set "pageInSlice" to the starting 1-based page index INSIDE THIS PDF SLICE (1 to ${pageList.length}) where this question/answer box begins.`,
       `   - If a student answer continues onto additional page(s) inside this slice (e.g. an essay continuation page or Additional Answer Page), ALSO set "pagesInSlice": [1, 2] listing ALL 1-based pages inside this slice (1 to ${pageList.length}) that contain handwriting for that question.`,
       '   - Set "yPercent" to the approximate vertical position of the answer/question on that page (0 = very top, 50 = middle, 95 = bottom).',
-      '   - Set "printedPrompt" to the question wording (+ bullet points if any).',
+      '   - Set "printedPrompt" to the question wording (+ bullet points/options if any).',
       skill === 'READING'
         ? '   - Set "printedPassage" to the relevant reading passage paragraphs on/preceding this question so the evaluator has full text context.'
-        : '   - Set "printedPassage" to "".',
-      '   - Set "studentAnswer" to the EXACT verbatim handwritten student answer or letter inside the box. Double-check handwritten letter boxes carefully (e.g. A vs B vs C). For crossed-out words, ignore crossed-out words and read the replacement. If empty/unanswered, return "".',
-      '2. If the candidate Cover Sheet / Exam Title Page is in this slice, set "coverPageInSlice" (1..' + pageList.length + ') and extract "detectedPaperCode" from the footer/header (e.g. "Jun26/9280/R" or "Jun25/9280/W"). Even without the cover sheet, read the footer barcode/code if visible (e.g. "IB/M/Jun25/9280/R" -> "Jun25/9280/R").',
+        : skill === 'LISTENING'
+          ? '   - Set "printedPassage" to any task header, speaker context, table column/row headings, or gap-fill sentence frame surrounding this question so the evaluator has full context.'
+          : '   - Set "printedPassage" to "".',
+      skill === 'LISTENING'
+        ? '   - Set "studentAnswer" to the EXACT verbatim handwritten student answer, MCQ letter inside the box, or ticked statement letters (e.g. "A, C"). Preserve exact student spelling without auto-correcting so sound-based marking can be applied fairly. Double-check handwritten letter boxes carefully (e.g. A vs B vs C). For crossed-out words, ignore crossed-out words and read the replacement. If empty/unanswered, return "".'
+        : '   - Set "studentAnswer" to the EXACT verbatim handwritten student answer or letter inside the box. Double-check handwritten letter boxes carefully (e.g. A vs B vs C). For crossed-out words, ignore crossed-out words and read the replacement. If empty/unanswered, return "".',
+      '2. If the candidate Cover Sheet / Exam Title Page is in this slice, set "coverPageInSlice" (1..' + pageList.length + ') and extract "detectedPaperCode" from the footer/header (e.g. "Jun26/9280/R", "Jun26/9280/L", or "Jun25/9280/W"). Even without the cover sheet, read the footer barcode/code if visible (e.g. "IB/M/Jun25/9280/R" -> "Jun25/9280/R").',
       '',
       'Return JSON:',
       '{',
@@ -497,7 +527,7 @@ async function runPaperGradingPipeline(
       '  "coverPageInSlice": number | null,',
       '  "items": [',
       '    {',
-      '      "exerciseCode": "ex1",',
+      `      "exerciseCode": "${exampleCode}",`,
       '      "qNum": "01",',
       '      "pageInSlice": 1,',
       '      "pagesInSlice": [1],',
@@ -617,11 +647,11 @@ async function runPaperGradingPipeline(
   }
   const allOcrItems = Array.from(ocrItemMap.values());
 
-  // Check Reading Paper Code mismatch & fallback automatically if conflicted
+  // Check Reading/Listening Paper Code mismatch & fallback automatically if conflicted
   let paperMismatchWarning: string | null = null;
   let activeMarkScheme: ReadingMarkSchemeView | null = selectedMarkScheme;
-  if (skill === 'READING' && selectedMarkScheme) {
-    const warning = detectSessionPaperMismatch(detectedPaperCode, selectedMarkScheme);
+  if ((skill === 'READING' || skill === 'LISTENING') && selectedMarkScheme) {
+    const warning = detectSessionPaperMismatch(detectedPaperCode, selectedMarkScheme, skill);
     if (warning) {
       paperMismatchWarning = warning;
       activeMarkScheme = null;
@@ -771,18 +801,32 @@ async function runPaperGradingPipeline(
         };
       }
 
-      // READING EVALUATION
+      // READING & LISTENING EVALUATION
+      const isListening = skill === 'LISTENING';
+      const examCode = isListening ? '9280/L' : '9280/R';
       const msSection: ReadingMarkSchemeSection | undefined = activeMarkScheme?.sections.find(
         (s) => s.exerciseCode.toLowerCase() === exercise.code.toLowerCase()
       );
 
+      const listeningRules = isListening
+        ? [
+            'OXFORD AQA 9280/L LISTENING EVALUATION RULES:',
+            '1. Sound-Based Spelling Acceptance: Accept phonetic or imperfect spellings on short-answer, gap-fill, and own-words responses whenever the intended English word is unambiguous when spoken aloud (provided it does not form a different valid word with the wrong meaning).',
+            '2. Right-Speaker & Right-Time Distractor Rule: Verify speaker attribution (correct speaker holding the view/action) and time frame (confirmed current/future plan rather than a rejected/past distractor).',
+            '3. MCQ & Tick-Box Items: Match exact letters/ticked boxes; apply excess-tick deductions if a candidate ticks more than the allowed number of boxes.'
+          ].join('\n')
+        : '';
+
       const readingSystemPrompt = [
-        `You are a Senior Oxford AQA International GCSE ESL (9280/R) Examiner grading ONLY ${exercise.title}.`,
+        `You are a Senior Oxford AQA International GCSE ESL (${examCode}) Examiner grading ONLY ${exercise.title}.`,
         promptInstructions,
+        ...(listeningRules ? [listeningRules] : []),
         msSection
           ? 'AUTHORITATIVE OFFICIAL MARK SCHEME FOR THIS SECTION (use strictly as ground truth):\n' +
             JSON.stringify(msSection)
-          : 'No pre-loaded Mark Scheme for this paper: apply Universal Oxford AQA Reading Rules using the extracted passage & question text carefully.',
+          : isListening
+            ? 'No pre-loaded Mark Scheme for this Listening paper: apply Universal Oxford AQA 9280/L Listening Rules using the extracted question prompts, gap-fill sentence frames, table headings, and student answers carefully (noting in examinerNote where an official mark scheme key is needed for exact verification of any purely arbitrary MCQ key).'
+            : 'No pre-loaded Mark Scheme for this paper: apply Universal Oxford AQA Reading Rules using the extracted passage & question text carefully.',
         'Strictly return valid JSON.'
       ].join('\n\n');
 
@@ -791,7 +835,7 @@ async function runPaperGradingPipeline(
           ? exOcrItems
               .map(
                 (it) =>
-                  `Question Q${it.qNum} (Page ${it.pageNumber}, y=${it.yPercent}%):\nPassage Context: ${it.printedPassage || '(See prior passage)'}\nPrompt: ${it.printedPrompt}\nStudent Written Answer: "${it.studentAnswer || '(Blank)'}"`
+                  `Question Q${it.qNum} (Page ${it.pageNumber}, y=${it.yPercent}%):\n${isListening ? 'Task / Table / Gap-Fill Context' : 'Passage Context'}: ${it.printedPassage || (isListening ? '(See task prompt)' : '(See prior passage)')}\nPrompt: ${it.printedPrompt}\nStudent Written Answer: "${it.studentAnswer || '(Blank)'}"`
               )
               .join('\n\n---\n\n')
           : 'No items detected by OCR for this exercise.';
@@ -807,14 +851,18 @@ async function runPaperGradingPipeline(
         '      "qNum": "01",',
         '      "pageNumber": 2,',
         '      "yPercent": 55,',
-        '      "topic": "<direct 1 to 3 word skill label ONLY with NO parentheses, e.g. Detail Retrieval, Vocabulary, Main Idea, Inference, True Statements, Summary>",',
+        isListening
+          ? '      "topic": "<direct 1 to 3 word skill label ONLY with NO parentheses, e.g. Detail Retrieval, Gap Fill, Speaker Attitude, Table Completion, MCQ Selection, Own Words>",'
+          : '      "topic": "<direct 1 to 3 word skill label ONLY with NO parentheses, e.g. Detail Retrieval, Vocabulary, Main Idea, Inference, True Statements, Summary>",',
         '      "awardedMarks": 1,',
         '      "maxMarks": 1,',
         '      "studentAnswer": "<what student wrote>",',
         '      "correctAnswer": "<expected answer if MCQ or incorrect>",',
         '      "earnedPoints": ["<credited phrases/letters>"],',
         '      "missedPoints": ["<missed phrases/letters if partial/0>"],',
-        '      "examinerNote": "<concise justification referencing text/mark scheme>",',
+        isListening
+          ? '      "examinerNote": "<concise justification referencing mark scheme, sound-based spelling acceptance, or speaker/time distractor rule>",'
+          : '      "examinerNote": "<concise justification referencing text/mark scheme>",',
         '      "revisionTip": "<1 concise actionable tip ONLY if awardedMarks < maxMarks, else empty string>"',
         '    }',
         '  ]',
@@ -853,7 +901,7 @@ async function runPaperGradingPipeline(
           yPercent: ocrMatch?.yPercent ?? clampInt(r.yPercent ?? 40, 5, 92),
           topic: normalizeConciseTopic(
             typeof r.topic === 'string' && r.topic.trim() ? r.topic : msQ?.topic,
-            'Reading Comprehension'
+            isListening ? 'Listening Comprehension' : 'Reading Comprehension'
           ),
           awardedMarks,
           maxMarks,
@@ -945,7 +993,9 @@ async function runPaperGradingPipeline(
       : [
           skill === 'READING'
             ? 'Marked using Universal AI Reading assessment against the paper text.'
-            : 'Marked using Oxford AQA 9280/W Universal Writing rubrics.'
+            : skill === 'LISTENING'
+              ? 'Marked using Oxford AQA 9280/L Universal AI Listening rubrics (sound-based spelling & distractor rules).'
+              : 'Marked using Oxford AQA 9280/W Universal Writing rubrics.'
         ]),
     ...(revisionFocus.length > 0
       ? [
@@ -1019,7 +1069,9 @@ async function runPaperGradingPipeline(
       content:
         skill === 'WRITING'
           ? `Writing Paper Total Content: ${sumContent}/${sumContentMax}. ${overallSummary[0]}`
-          : `Reading Comprehension Score: ${totalAwarded}/${totalMax} (${percentage}%).`,
+          : skill === 'LISTENING'
+            ? `Listening Comprehension Score: ${totalAwarded}/${totalMax} (${percentage}%).`
+            : `Reading Comprehension Score: ${totalAwarded}/${totalMax} (${percentage}%).`,
       language:
         skill === 'WRITING'
           ? `Writing Paper Total Language: ${sumLang}/${sumLangMax}.`

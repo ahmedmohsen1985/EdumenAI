@@ -20,12 +20,15 @@ import {
   Wand2,
   X
 } from 'lucide-react';
+import { ComprehensionSectionInspector } from './ComprehensionSectionInspector';
+import { ListeningAudioInspector } from './ListeningAudioInspector';
 
 interface BlockInspectorProps {
   block: TemplateBlock | null;
   allBlocks: TemplateBlock[];
   promptEntries: PromptEntry[];
   telegramTargets: TelegramTargetView[];
+  mode?: 'admin' | 'instructor';
   onChangeBlock: (updated: TemplateBlock) => void;
 }
 
@@ -198,6 +201,7 @@ export function BlockInspector({
   allBlocks,
   promptEntries,
   telegramTargets,
+  mode = 'admin',
   onChangeBlock
 }: BlockInspectorProps): React.ReactElement {
   const existingSections = useMemo(() => {
@@ -302,9 +306,13 @@ export function BlockInspector({
   const boolProp = (key: string, fallback = false): boolean =>
     typeof block.props?.[key] === 'boolean' ? Boolean(block.props[key]) : fallback;
 
-  const isFieldKeyBlock = !['richtext', 'examiner_evaluation', 'action_button'].includes(
-    block.type
-  );
+  const isFieldKeyBlock = ![
+    'richtext',
+    'examiner_evaluation',
+    'action_button',
+    'listening_audio_player',
+    'comprehension_section'
+  ].includes(block.type);
 
   const sectionListId = `sections-${block.id}`;
 
@@ -1199,6 +1207,22 @@ export function BlockInspector({
             </select>
           </div>
         </div>
+      )}
+
+      {block.type === 'listening_audio_player' && (
+        <ListeningAudioInspector
+          block={block}
+          allBlocks={allBlocks}
+          mode={mode}
+          onChangeBlock={onChangeBlock}
+        />
+      )}
+
+      {block.type === 'comprehension_section' && (
+        <ComprehensionSectionInspector
+          block={block}
+          onChangeBlock={onChangeBlock}
+        />
       )}
     </aside>
   );

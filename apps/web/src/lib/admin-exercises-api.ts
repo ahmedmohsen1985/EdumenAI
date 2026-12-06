@@ -9,7 +9,8 @@ import type {
   TemplateConfig,
   VersionStatus
 } from '@edumenai/shared';
-import { adminFetch } from './admin-auth';
+import { adminFetch, getAdminAuthHeaders } from './admin-auth';
+import { apiFetch } from './api';
 import { fetchWithCache, invalidateCache, setCached } from './client-cache';
 
 export const ADMIN_EXERCISES_CACHE_KEYS = {
@@ -109,6 +110,26 @@ export interface AdminPlatformStats {
   aiRoutes: AiTaskRouteView[];
   telegramConfig: TelegramConfigView;
   telegramTargets: TelegramTargetView[];
+}
+
+export interface UploadedAudioAsset {
+  assetId: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+}
+
+export interface TranscribedAudioResult {
+  assetId?: string;
+  transcript: string;
+  provider?: string;
+  model?: string;
+}
+
+export interface LegacyHtmlImportResult {
+  exercise: AdminExerciseDetail;
+  draftVersion?: AdminPromptVersionView;
+  stats?: Record<string, unknown>;
 }
 
 export async function fetchAdminExercises(options?: {
@@ -275,4 +296,76 @@ export async function fetchAdminPlatformStats(options?: {
     },
     { ttlMs: 30_000, force: options?.force }
   );
+}
+
+export async function uploadExerciseAudioAdmin(file: File): Promise<UploadedAudioAsset> {
+  const formData = new FormData();
+  formData.append('audio', file);
+  const res = await apiFetch<{ success: true; data: UploadedAudioAsset }>(
+    '/api/admin/audio/upload',
+    {
+      method: 'POST',
+      body: formData,
+      headers: getAdminAuthHeaders(),
+      timeoutMs: 60_000
+    }
+  );
+  return res.data;
+}
+
+export async function transcribeExerciseAudioAdmin(
+  assetId: string
+): Promise<TranscribedAudioResult> {
+  const res = await apiFetch<{ success: true; data: TranscribedAudioResult }>(
+    `/api/admin/audio/${encodeURIComponent(assetId)}/transcribe`,
+    {
+      method: 'POST',
+      headers: getAdminAuthHeaders(),
+      timeoutMs: 120_000
+    }
+  );
+  return res.data;
+}
+
+export async function importLegacyHtmlExerciseAdmin(
+  code: string,
+  fileOrHtml: File | string
+): Promise<LegacyHtmlImportResult> {
+  const isFile = typeof File !== 'undefined' && fileOrHtml instanceof File;
+  let body: BodyInit;
+  if (isFile) {
+    const formData = new FormData();
+    formData.append('file', fileOrHtml);
+    body = formData;
+  } else {
+    body = JSON.stringify({ html: fileOrHtml });
+  }
+
+  const res = await apiFetch<{
+    success: true;
+    data:
+      | AdminExerciseDetail
+      | {
+          exercise: AdminExerciseDetail;
+          draftVersion?: AdminPromptVersionView;
+          stats?: Record<string, unknown>;
+        };
+  }>(`/api/admin/exercises/${encodeURIComponent(code)}/import-legacy-html`, {
+    method: 'POST',
+    body,
+    headers: getAdminAuthHeaders(),
+    timeoutMs: 90_000
+  });
+
+  const result: LegacyHtmlImportResult =
+    res.data && typeof res.data === 'object' && 'exercise' in res.data
+      ? res.data
+      : { exercise: res.data as AdminExerciseDetail };
+
+  invalidateCache('admin:exercises');
+  invalidateCache('admin:exercise:');
+  invalidateCache('admin:stats');
+  invalidateCache('pub:');
+  setCached(ADMIN_EXERCISES_CACHE_KEYS.exercise(result.exercise.code), result.exercise);
+  return result;
 }

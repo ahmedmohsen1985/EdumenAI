@@ -12,6 +12,7 @@ import {
   BookOpen,
   CheckCircle2,
   FileText,
+  Headphones,
   Loader2,
   Paperclip,
   PenTool,
@@ -32,6 +33,7 @@ import {
 import { MarkSchemesManager } from '../paper-grader/MarkSchemesManager';
 
 type TopTab = 'prompts' | 'mark-schemes';
+type SkillFilterTab = 'ALL' | UniversalPaperSkill;
 
 interface EditingCardState {
   exerciseId: string | 'NEW';
@@ -98,6 +100,7 @@ function roleBadgeClass(role: UniversalPromptSlot['role'], isSelected: boolean):
 
 export function UniversalPromptsManager(): React.ReactElement {
   const [activeTab, setActiveTab] = useState<TopTab>('prompts');
+  const [skillTab, setSkillTab] = useState<SkillFilterTab>('ALL');
   const [items, setItems] = useState<UniversalPromptExerciseView[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isSaving, setIsSaving] = useState<boolean>(false);
@@ -206,6 +209,7 @@ export function UniversalPromptsManager(): React.ReactElement {
   const startCreateExercise = (skill: UniversalPaperSkill): void => {
     const skillCount = items.filter((i) => i.skill === skill).length;
     const nextNum = skillCount + 1;
+    const isListening = skill === 'LISTENING';
     setNewSkillDraft(skill);
     setError(null);
     setStatusMessage(null);
@@ -213,12 +217,12 @@ export function UniversalPromptsManager(): React.ReactElement {
       exerciseId: 'NEW',
       draft: {
         skill,
-        code: `ex${nextNum}`,
-        title: `Exercise ${nextNum}`,
+        code: isListening ? `task${nextNum}` : `ex${nextNum}`,
+        title: isListening ? `Task ${nextNum}` : `Exercise ${nextNum}`,
         subtitle: '',
         sortOrder: nextNum,
         isActive: true,
-        totalMarks: skill === 'WRITING' ? 16 : 15,
+        totalMarks: skill === 'WRITING' ? 16 : isListening ? 8 : 15,
         contentMax: skill === 'WRITING' ? 8 : null,
         languageMax: skill === 'WRITING' ? 8 : null,
         questionRange: '',
@@ -876,7 +880,8 @@ export function UniversalPromptsManager(): React.ReactElement {
             className="flex w-full items-center justify-center gap-2 rounded-2xl border border-dashed border-zinc-900/20 bg-white/60 py-3 text-xs font-bold text-zinc-800 transition hover:border-zinc-950 hover:bg-white"
           >
             <Plus className="h-4 w-4" />
-            Add {skill === 'WRITING' ? 'Writing' : 'Reading'} Exercise Universal Prompts
+            Add {skill === 'WRITING' ? 'Writing' : skill === 'LISTENING' ? 'Listening' : 'Reading'}{' '}
+            {skill === 'LISTENING' ? 'Task' : 'Exercise'} Universal Prompts
           </button>
         </div>
       </section>
@@ -965,18 +970,66 @@ export function UniversalPromptsManager(): React.ReactElement {
             </div>
           ) : (
             <div className="space-y-6">
-              {renderSkillSection(
-                'WRITING',
-                'Writing',
-                'Oxford AQA 9280/W — Click any prompt pill to edit Rubric & Anchors, Marker Protocol, or OCR Handwritten rules.',
-                PenTool
-              )}
-              {renderSkillSection(
-                'READING',
-                'Reading',
-                'Oxford AQA 9280/R — Per-section OCR & evaluation prompts paired dynamically with Reading Mark Schemes.',
-                BookOpen
-              )}
+              {/* Skill Tab Bar */}
+              <div className="flex flex-wrap items-center gap-2">
+                {(
+                  [
+                    { id: 'ALL', label: 'All Papers' },
+                    { id: 'WRITING', label: 'Writing (9280/W)' },
+                    { id: 'READING', label: 'Reading (9280/R)' },
+                    { id: 'LISTENING', label: 'Listening (9280/L)' }
+                  ] as const
+                ).map((tab) => {
+                  const count =
+                    tab.id === 'ALL'
+                      ? items.length
+                      : items.filter((i) => i.skill === tab.id).length;
+                  const active = skillTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setSkillTab(tab.id)}
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition ${
+                        active
+                          ? 'border-zinc-950 bg-zinc-950 text-white shadow-sm'
+                          : 'border-zinc-900/10 bg-white/80 text-zinc-700 hover:border-zinc-900/25 hover:bg-white'
+                      }`}
+                    >
+                      <span>{tab.label}</span>
+                      <span
+                        className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] ${
+                          active ? 'bg-white/20 text-white' : 'bg-zinc-100 text-zinc-600'
+                        }`}
+                      >
+                        {count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {(skillTab === 'ALL' || skillTab === 'WRITING') &&
+                renderSkillSection(
+                  'WRITING',
+                  'Writing',
+                  'Oxford AQA 9280/W — Click any prompt pill to edit Rubric & Anchors, Marker Protocol, or OCR Handwritten rules.',
+                  PenTool
+                )}
+              {(skillTab === 'ALL' || skillTab === 'READING') &&
+                renderSkillSection(
+                  'READING',
+                  'Reading',
+                  'Oxford AQA 9280/R — Per-section OCR & evaluation prompts paired dynamically with Reading Mark Schemes.',
+                  BookOpen
+                )}
+              {(skillTab === 'ALL' || skillTab === 'LISTENING') &&
+                renderSkillSection(
+                  'LISTENING',
+                  'Listening',
+                  'Oxford AQA 9280/L — Tasks 1–5 (40 marks): sound-based spelling, right-speaker/right-time distractor rules & OCR extraction.',
+                  Headphones
+                )}
             </div>
           )}
         </div>

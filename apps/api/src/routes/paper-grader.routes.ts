@@ -50,10 +50,10 @@ function singlePdfUpload(fieldName: string): RequestHandler {
 
 function parseSkillParam(raw: string | undefined): UniversalPaperSkill {
   const upper = String(raw || '').trim().toUpperCase();
-  if (upper === 'WRITING' || upper === 'READING') {
+  if (upper === 'WRITING' || upper === 'READING' || upper === 'LISTENING') {
     return upper;
   }
-  throw new HttpError(400, 'Skill must be WRITING or READING.', 'INVALID_SKILL');
+  throw new HttpError(400, 'Skill must be WRITING, READING, or LISTENING.', 'INVALID_SKILL');
 }
 
 function parseCodeArray(raw: unknown): string[] {
@@ -94,7 +94,7 @@ router.get('/config/:skill', async (req: Request, res: Response, next: NextFunct
 
     const [exercises, markSchemes] = await Promise.all([
       listUniversalPromptExercises(skill, { onlyActive: true }),
-      skill === 'READING'
+      skill === 'READING' || skill === 'LISTENING'
         ? listReadingMarkSchemes({
             viewerUser: authUser ?? null,
             isAdmin,

@@ -9,6 +9,8 @@ import { fileUploadOcrBlockDefinition } from './blocks/file-upload-ocr.block.js'
 import { mediaUploadBlockDefinition } from './blocks/media-upload.block.js';
 import { examinerEvaluationBlockDefinition } from './blocks/examiner-evaluation.block.js';
 import { actionButtonBlockDefinition } from './blocks/action-button.block.js';
+import { listeningAudioPlayerBlockDefinition } from './blocks/listening-audio-player.block.js';
+import { comprehensionSectionBlockDefinition } from './blocks/comprehension-section.block.js';
 
 const blockRegistry = new Map<string, BlockDefinition>();
 
@@ -36,6 +38,8 @@ export function registerBuiltInBlocks(): void {
     richtextBlockDefinition,
     fileUploadOcrBlockDefinition,
     mediaUploadBlockDefinition,
+    listeningAudioPlayerBlockDefinition,
+    comprehensionSectionBlockDefinition,
     examinerEvaluationBlockDefinition,
     actionButtonBlockDefinition
   ];

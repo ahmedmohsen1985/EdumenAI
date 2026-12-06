@@ -19,7 +19,8 @@ import { HttpError } from './exercise.service.js';
 
 export const SYSTEM_PAPER_EXERCISE_CODES: Record<UniversalPaperSkill, string> = {
   WRITING: 'universal-paper-writing',
-  READING: 'universal-paper-reading'
+  READING: 'universal-paper-reading',
+  LISTENING: 'universal-paper-listening'
 };
 
 interface SeedExerciseSpec {
@@ -415,6 +416,221 @@ const DEFAULT_READING_EXERCISES: readonly SeedExerciseSpec[] = [
   }
 ];
 
+const DEFAULT_LISTENING_EXERCISES: readonly SeedExerciseSpec[] = [
+  {
+    skill: 'LISTENING',
+    code: 'task1',
+    title: 'Task 1 — Short Statements / Extracts',
+    subtitle: 'Questions 01–04 · 4 short statements MCQ (8 marks)',
+    sortOrder: 1,
+    totalMarks: 8,
+    contentMax: null,
+    languageMax: null,
+    questionRange: 'Q01–04',
+    attachPdfToEvaluator: false,
+    prompts: [
+      {
+        key: 'rubric_and_anchors',
+        label: 'Rubric and Anchors',
+        role: 'rubric',
+        content: [
+          'Oxford AQA International GCSE ESL 9280/L — Task 1 (Questions 01 to 04 · 8 marks total).',
+          'Four short everyday statements/dialogues tested via multiple-choice questions (A, B, or C).',
+          'Accept only the exact correct option letter(s) matching the official mark scheme or transcript evidence.',
+          'Right-speaker & right-time distractor rule: speakers routinely mention distractor options as past habits, rejected alternatives, or another person\'s preference before confirming the actual answer — credit only the final affirmed point by the target speaker at the relevant time.'
+        ].join('\n')
+      },
+      {
+        key: 'marker_protocol',
+        label: 'Marker Protocol',
+        role: 'protocol',
+        content: [
+          '1. Verify each handwritten letter inside the square MCQ box(es) for Q01–Q04 against the mark scheme (or extracted question prompts in Universal AI mode).',
+          '2. When marks are lost, explain clearly why the chosen distractor reflects the wrong speaker, wrong time frame, or a rejected option.'
+        ].join('\n')
+      },
+      {
+        key: 'ocr_handwritten',
+        label: 'OCR Handwritten',
+        role: 'ocr',
+        content: [
+          'Locate Task 1 and Questions 01–04 (including any sub-parts such as 01.1, 01.2). Look directly inside each small square MCQ answer box to read the handwritten letter (A, B, or C) carefully, distinguishing curved vs straight strokes. Transcribe exact question number, printed prompt & options, student letter, pageNumber, and vertical yPercent.'
+        ].join('\n')
+      }
+    ]
+  },
+  {
+    skill: 'LISTENING',
+    code: 'task2',
+    title: 'Task 2 — Conversation (Short Answers)',
+    subtitle: 'Questions 05–08 · Dialogue comprehension & short answers (8 marks)',
+    sortOrder: 2,
+    totalMarks: 8,
+    contentMax: null,
+    languageMax: null,
+    questionRange: 'Q05–08',
+    attachPdfToEvaluator: false,
+    prompts: [
+      {
+        key: 'rubric_and_anchors',
+        label: 'Rubric and Anchors',
+        role: 'rubric',
+        content: [
+          'Oxford AQA International GCSE ESL 9280/L — Task 2 (Questions 05 to 08 · 8 marks total).',
+          'Conversation between two speakers tested via short-answer retrieval and note-completion items.',
+          'Sound-based spelling acceptance rule: accept phonetic or imperfect misspellings whenever the intended English word is clear and unambiguous when spoken aloud, provided it does not form a different valid word with the wrong meaning.',
+          'Right-speaker & right-time distractor rule: verify both which speaker expresses the point and when it occurs (past vs present vs future); reject points belonging to the other speaker or retracted later in the conversation.',
+          'Do not penalise minor grammatical errors unless meaning is obscured.'
+        ].join('\n')
+      },
+      {
+        key: 'marker_protocol',
+        label: 'Marker Protocol',
+        role: 'protocol',
+        content: [
+          '1. Grade each short-answer line and multi-mark item in Q05–Q08 strictly against the mark scheme (or question focus in Universal AI mode).',
+          '2. Apply sound-based spelling acceptance generously when phonetics match the target word, while enforcing speaker attribution and time/tense accuracy.'
+        ].join('\n')
+      },
+      {
+        key: 'ocr_handwritten',
+        label: 'OCR Handwritten',
+        role: 'ocr',
+        content: [
+          'Locate Task 2 and Questions 05–08. Transcribe printed question prompts, speaker context, and every handwritten student response verbatim WITHOUT auto-correcting spelling so sound-based marking can be applied fairly. Skip crossed-out words and record exact pageNumber and yPercent.'
+        ].join('\n')
+      }
+    ]
+  },
+  {
+    skill: 'LISTENING',
+    code: 'task3',
+    title: 'Task 3 — Talk / Presentation (Gap Fill)',
+    subtitle: 'Questions 09–12 · Sentence & note gap-fill completion (8 marks)',
+    sortOrder: 3,
+    totalMarks: 8,
+    contentMax: null,
+    languageMax: null,
+    questionRange: 'Q09–12',
+    attachPdfToEvaluator: false,
+    prompts: [
+      {
+        key: 'rubric_and_anchors',
+        label: 'Rubric and Anchors',
+        role: 'rubric',
+        content: [
+          'Oxford AQA International GCSE ESL 9280/L — Task 3 (Questions 09 to 12 · 8 marks total).',
+          'Monologue talk or presentation with sentence/note gap-fill completion items.',
+          'Sound-based spelling acceptance rule: accept reasonable phonetic spellings that clearly represent the target word when read aloud, unless the misspelling creates a different valid word with an incorrect meaning.',
+          'Right-speaker & right-time distractor rule: ensure the filled item matches the exact time frame and context of the sentence frame rather than a distractor mentioned earlier/later in the talk. Numbers, dates, times, and prices must be accurate.'
+        ].join('\n')
+      },
+      {
+        key: 'marker_protocol',
+        label: 'Marker Protocol',
+        role: 'protocol',
+        content: [
+          '1. Check each numbered gap in Q09–Q12 individually against the mark scheme and surrounding sentence frame.',
+          '2. Credit unambiguous phonetic spellings, and clearly note if a distractor value, wrong unit, or mismatched grammatical fit caused a lost mark.'
+        ].join('\n')
+      },
+      {
+        key: 'ocr_handwritten',
+        label: 'OCR Handwritten',
+        role: 'ocr',
+        content: [
+          'Locate Task 3 and Questions 09–12. Transcribe the full printed gap-fill sentences/notes (clearly indicating each numbered blank) and transcribe every handwritten word or number inside each gap verbatim without auto-correcting spelling. Record exact pageNumber and yPercent.'
+        ].join('\n')
+      }
+    ]
+  },
+  {
+    skill: 'LISTENING',
+    code: 'task4',
+    title: 'Task 4 — Interview (Short Answers / Table)',
+    subtitle: 'Questions 13–16 · Interview comprehension & table completion (8 marks)',
+    sortOrder: 4,
+    totalMarks: 8,
+    contentMax: null,
+    languageMax: null,
+    questionRange: 'Q13–16',
+    attachPdfToEvaluator: false,
+    prompts: [
+      {
+        key: 'rubric_and_anchors',
+        label: 'Rubric and Anchors',
+        role: 'rubric',
+        content: [
+          'Oxford AQA International GCSE ESL 9280/L — Task 4 (Questions 13 to 16 · 8 marks total).',
+          'Interview between host/interviewer and guest tested via short answers and structured table completion.',
+          'Right-speaker & right-time distractor rule: interviewers often suggest an assumption or cite another person\'s opinion that the interviewee corrects, qualifies, or contrasts with the past — award marks ONLY for the target speaker\'s confirmed point at the specified time.',
+          'Sound-based spelling acceptance rule: accept phonetic spellings where intended meaning is clear when spoken aloud; require answers to match the specific table column or question focus.'
+        ].join('\n')
+      },
+      {
+        key: 'marker_protocol',
+        label: 'Marker Protocol',
+        role: 'protocol',
+        content: [
+          '1. Verify each question and table cell in Q13–Q16 against column headings/question focus and mark scheme points.',
+          '2. Explicitly verify speaker attribution (interviewer vs interviewee) and temporal accuracy, and list earned vs missed points on multi-mark items.'
+        ].join('\n')
+      },
+      {
+        key: 'ocr_handwritten',
+        label: 'OCR Handwritten',
+        role: 'ocr',
+        content: [
+          'Locate Task 4 and Questions 13–16 (including any completion tables). Capture table column headers, row labels, printed question prompts, and every handwritten answer inside each table cell or answer line verbatim without auto-correcting spelling. Record exact pageNumber and yPercent.'
+        ].join('\n')
+      }
+    ]
+  },
+  {
+    skill: 'LISTENING',
+    code: 'task5',
+    title: 'Task 5 — Extended Talk (MCQ / Tick-Box / Short & Own-Words)',
+    subtitle: 'Questions 17–21 · Mixed MCQ, tick-box, short answer & own-words (8 marks)',
+    sortOrder: 5,
+    totalMarks: 8,
+    contentMax: null,
+    languageMax: null,
+    questionRange: 'Q17–21',
+    attachPdfToEvaluator: false,
+    prompts: [
+      {
+        key: 'rubric_and_anchors',
+        label: 'Rubric and Anchors',
+        role: 'rubric',
+        content: [
+          'Oxford AQA International GCSE ESL 9280/L — Task 5 (Questions 17 to 21 · 8 marks total).',
+          'Extended talk featuring mixed item formats: MCQ, tick-box statement selection, short answers, and own-words / inference questions.',
+          'MCQ & Tick-Box rule: award 1 mark per correct option/ticked box; if the candidate ticks more than the permitted number of boxes, deduct 1 mark per excess tick (minimum 0) per Oxford AQA rubric.',
+          'Sound-based spelling & own-words rule: accept phonetic spellings on open responses where meaning is clear; on own-words items, credit accurate paraphrase of speaker attitude, reason, or implication.',
+          'Right-speaker & right-time distractor rule: watch carefully for hedging, attitude shifts, and rejected alternatives across the talk.'
+        ].join('\n')
+      },
+      {
+        key: 'marker_protocol',
+        label: 'Marker Protocol',
+        role: 'protocol',
+        content: [
+          '1. Apply item-appropriate marking for MCQ letters, tick-box count limits, short retrieval, and own-words paraphrase in Q17–Q21.',
+          '2. Explain distractor traps, missing own-words elements, or excess-tick penalties concisely in examinerNote.'
+        ].join('\n')
+      },
+      {
+        key: 'ocr_handwritten',
+        label: 'OCR Handwritten',
+        role: 'ocr',
+        content: [
+          'Locate Task 5 and Questions 17–21. Read every MCQ letter box, every tick-box grid (explicitly listing which statement letters/rows are ticked vs blank), and every handwritten short or own-words response verbatim without auto-correcting spelling. Record exact pageNumber and yPercent.'
+        ].join('\n')
+      }
+    ]
+  }
+];
+
 const OFFICIAL_JUNE_2026_READING_MS: UpsertReadingMarkScheme = {
   title: 'Oxford AQA 9280/R — June 2026 (Official)',
   paperCode: 'Jun26/9280/R',
@@ -514,7 +730,12 @@ function toPromptExerciseView(row: {
     : [];
   return {
     id: row.id,
-    skill: row.skill === 'READING' ? 'READING' : 'WRITING',
+    skill:
+      row.skill === 'READING'
+        ? 'READING'
+        : row.skill === 'LISTENING'
+          ? 'LISTENING'
+          : 'WRITING',
     code: row.code,
     title: row.title,
     subtitle: row.subtitle,
@@ -571,6 +792,7 @@ async function ensureSystemExercise(skill: UniversalPaperSkill): Promise<{
 }> {
   const code = SYSTEM_PAPER_EXERCISE_CODES[skill];
   const isWriting = skill === 'WRITING';
+  const isListening = skill === 'LISTENING';
   const existing = await prisma.exercise.findUnique({
     where: { code },
     include: {
@@ -592,75 +814,126 @@ async function ensureSystemExercise(skill: UniversalPaperSkill): Promise<{
     };
   }
 
-  const created = await prisma.$transaction(async (tx) => {
-    const exercise =
-      existing ??
-      (await tx.exercise.create({
-        data: {
-          code,
-          skill,
-          title: isWriting
-            ? 'Full Paper PDF Grader — Writing (9280/W)'
-            : 'Full Paper PDF Grader — Reading (9280/R)',
-          description: isWriting
-            ? 'Oxford AQA 9280/W full handwritten script grading with margin annotations.'
-            : 'Oxford AQA 9280/R full reading paper grading with mark scheme matching.',
-          totalMarks: 60,
-          integrityEnabled: isWriting,
-          isSystemPaperTool: true
-        }
-      }));
+  try {
+    const created = await prisma.$transaction(async (tx) => {
+      const exercise =
+        existing ??
+        (await tx.exercise.create({
+          data: {
+            code,
+            skill,
+            title: isWriting
+              ? 'Full Paper PDF Grader — Writing (9280/W)'
+              : isListening
+                ? 'Full Paper PDF Grader — Listening (9280/L)'
+                : 'Full Paper PDF Grader — Reading (9280/R)',
+            description: isWriting
+              ? 'Oxford AQA 9280/W full handwritten script grading with margin annotations.'
+              : isListening
+                ? 'Oxford AQA 9280/L full listening paper grading with sound-based spelling & mark scheme matching.'
+                : 'Oxford AQA 9280/R full reading paper grading with mark scheme matching.',
+            totalMarks: isListening ? 40 : 60,
+            integrityEnabled: isWriting,
+            isSystemPaperTool: true
+          }
+        }));
 
-    if (existing && !existing.isSystemPaperTool) {
-      await tx.exercise.update({
-        where: { id: existing.id },
-        data: { isSystemPaperTool: true }
-      });
-    }
-
-    const version = await tx.promptVersion.create({
-      data: {
-        exerciseId: exercise.id,
-        version: 1,
-        status: 'PUBLISHED',
-        isActive: true,
-        publishedAt: new Date(),
-        transcriptionPrompt: `System Universal Paper OCR (${skill})`,
-        evaluationPrompt: `System Universal Paper Evaluator (${skill})`,
-        rubricPrompt: 'Managed via Admin -> Universal Prompts Manager.',
-        markingSchema: { type: 'universal_paper_grader', skill },
-        templateSchema: { version: 1, layout: 'paper-grader', blocks: [] }
+      if (existing && !existing.isSystemPaperTool) {
+        await tx.exercise.update({
+          where: { id: existing.id },
+          data: { isSystemPaperTool: true }
+        });
       }
+
+      const version = await tx.promptVersion.create({
+        data: {
+          exerciseId: exercise.id,
+          version: 1,
+          status: 'PUBLISHED',
+          isActive: true,
+          publishedAt: new Date(),
+          transcriptionPrompt: `System Universal Paper OCR (${skill})`,
+          evaluationPrompt: `System Universal Paper Evaluator (${skill})`,
+          rubricPrompt: 'Managed via Admin -> Universal Prompts Manager.',
+          markingSchema: { type: 'universal_paper_grader', skill },
+          templateSchema: { version: 1, layout: 'paper-grader', blocks: [] }
+        }
+      });
+
+      return {
+        exerciseId: exercise.id,
+        promptVersionId: version.id,
+        integrityEnabled: exercise.integrityEnabled,
+        title: exercise.title,
+        code: exercise.code
+      };
     });
 
-    return {
-      exerciseId: exercise.id,
-      promptVersionId: version.id,
-      integrityEnabled: exercise.integrityEnabled,
-      title: exercise.title,
-      code: exercise.code
-    };
-  });
-
-  return created;
+    return created;
+  } catch (err) {
+    // Handle concurrent first-seed P2002 unique race gracefully
+    const raced = await prisma.exercise.findUnique({
+      where: { code },
+      include: {
+        promptVersions: {
+          where: { isActive: true, status: 'PUBLISHED' },
+          orderBy: { version: 'desc' },
+          take: 1
+        }
+      }
+    });
+    if (raced && raced.promptVersions[0]) {
+      return {
+        exerciseId: raced.id,
+        promptVersionId: raced.promptVersions[0].id,
+        integrityEnabled: raced.integrityEnabled,
+        title: raced.title,
+        code: raced.code
+      };
+    }
+    throw err;
+  }
 }
 
-/**
- * Idempotently ensure both Writing/Reading system exercises, official Universal Prompt slots,
- * and the official June 2026 Reading Mark Scheme are ready in PostgreSQL.
- */
-export async function ensureUniversalPaperSeeded(): Promise<{
+type UniversalSeedResult = {
   writingExercise: { exerciseId: string; promptVersionId: string; integrityEnabled: boolean; title: string; code: string };
   readingExercise: { exerciseId: string; promptVersionId: string; integrityEnabled: boolean; title: string; code: string };
-}> {
-  const [writingExercise, readingExercise, writingCount, readingCount, officialMsCount] =
-    await Promise.all([
-      ensureSystemExercise('WRITING'),
-      ensureSystemExercise('READING'),
-      prisma.universalPromptExercise.count({ where: { skill: 'WRITING' } }),
-      prisma.universalPromptExercise.count({ where: { skill: 'READING' } }),
-      prisma.readingMarkScheme.count({ where: { ownerId: null } })
-    ]);
+  listeningExercise: { exerciseId: string; promptVersionId: string; integrityEnabled: boolean; title: string; code: string };
+};
+
+let pendingSeedPromise: Promise<UniversalSeedResult> | null = null;
+
+/**
+ * Idempotently ensure Writing/Reading/Listening system exercises, official Universal Prompt slots,
+ * and the official June 2026 Reading Mark Scheme are ready in PostgreSQL.
+ */
+export async function ensureUniversalPaperSeeded(): Promise<UniversalSeedResult> {
+  if (!pendingSeedPromise) {
+    pendingSeedPromise = runEnsureUniversalPaperSeeded().finally(() => {
+      pendingSeedPromise = null;
+    });
+  }
+  return pendingSeedPromise;
+}
+
+async function runEnsureUniversalPaperSeeded(): Promise<UniversalSeedResult> {
+  const [
+    writingExercise,
+    readingExercise,
+    listeningExercise,
+    writingCount,
+    readingCount,
+    listeningCount,
+    officialMsCount
+  ] = await Promise.all([
+    ensureSystemExercise('WRITING'),
+    ensureSystemExercise('READING'),
+    ensureSystemExercise('LISTENING'),
+    prisma.universalPromptExercise.count({ where: { skill: 'WRITING' } }),
+    prisma.universalPromptExercise.count({ where: { skill: 'READING' } }),
+    prisma.universalPromptExercise.count({ where: { skill: 'LISTENING' } }),
+    prisma.readingMarkScheme.count({ where: { ownerId: null } })
+  ]);
 
   if (writingCount === 0) {
     for (const spec of DEFAULT_WRITING_EXERCISES) {
@@ -708,6 +981,29 @@ export async function ensureUniversalPaperSeeded(): Promise<{
     }
   }
 
+  if (listeningCount < DEFAULT_LISTENING_EXERCISES.length) {
+    for (const spec of DEFAULT_LISTENING_EXERCISES) {
+      await prisma.universalPromptExercise.upsert({
+        where: { skill_code: { skill: 'LISTENING', code: spec.code } },
+        create: {
+          skill: 'LISTENING',
+          code: spec.code,
+          title: spec.title,
+          subtitle: spec.subtitle,
+          sortOrder: spec.sortOrder,
+          isActive: true,
+          totalMarks: spec.totalMarks,
+          contentMax: spec.contentMax,
+          languageMax: spec.languageMax,
+          questionRange: spec.questionRange,
+          attachPdfToEvaluator: spec.attachPdfToEvaluator,
+          prompts: spec.prompts as unknown as Prisma.InputJsonValue
+        },
+        update: {}
+      });
+    }
+  }
+
   if (officialMsCount === 0) {
     await prisma.readingMarkScheme.create({
       data: {
@@ -722,7 +1018,7 @@ export async function ensureUniversalPaperSeeded(): Promise<{
     });
   }
 
-  return { writingExercise, readingExercise };
+  return { writingExercise, readingExercise, listeningExercise };
 }
 
 export async function listUniversalPromptExercises(

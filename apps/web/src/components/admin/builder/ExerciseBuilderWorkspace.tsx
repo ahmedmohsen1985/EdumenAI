@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   closestCorners,
@@ -33,6 +33,7 @@ import {
   CheckCircle2,
   Eye,
   FileCode2,
+  FileUp,
   GripVertical,
   Layers,
   Loader2,
@@ -47,6 +48,7 @@ import {
   ADMIN_EXERCISES_CACHE_KEYS,
   fetchAdminExercise,
   fetchTelegramTargetsSummary,
+  importLegacyHtmlExerciseAdmin,
   publishAdminExercise,
   saveAdminExerciseDraft,
   type AdminExerciseDetail,
@@ -66,7 +68,7 @@ import {
   SPRING_GENTLE
 } from '../../ui/MotionPrimitives';
 import { BlockInspector, inferInputFieldMapFromCanvas } from './BlockInspector';
-import { BlockPalette } from './BlockPalette';
+import { BlockPalette, getPaletteBlockDefinition } from './BlockPalette';
 import { BuilderCanvas, type DropIndicator } from './BuilderCanvas';
 import { GlobalPromptManager } from './GlobalPromptManager';
 import { LivePreviewPane } from './LivePreviewPane';
@@ -82,17 +84,97 @@ function createBlockInstance(
   const uniqueSuffix = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
   const id = `${definition.type}_${uniqueSuffix}`;
 
-  const defaultFieldKey = !['richtext', 'examiner_evaluation', 'action_button'].includes(
-    definition.type
-  )
+  const defaultFieldKey = ![
+    'richtext',
+    'examiner_evaluation',
+    'action_button',
+    'listening_audio_player',
+    'comprehension_section'
+  ].includes(definition.type)
     ? definition.type === 'media_upload'
       ? `media_stimulus_${existingBlocks.filter((b) => b.type === 'media_upload').length + 1}`
       : `${definition.type}_${existingBlocks.length + 1}`
     : undefined;
 
   let bindings = definition.defaultBindings ? { ...definition.defaultBindings } : undefined;
+  let props: Record<string, unknown> = { ...definition.defaultProps };
+  let section =
+    definition.category === 'input'
+      ? 'Student Input'
+      : definition.category === 'ai'
+        ? 'AI Processing'
+        : definition.category === 'action'
+          ? 'Submission'
+          : 'Instructions';
 
-  if (definition.type === 'examiner_evaluation') {
+  if (definition.type === 'listening_audio_player') {
+    section = 'Audio Player';
+  } else if (definition.type === 'comprehension_section') {
+    const existingSectionNums = existingBlocks
+      .filter((b) => b.type === 'comprehension_section')
+      .map((b) => (typeof b.props?.sectionNumber === 'number' ? b.props.sectionNumber : 0));
+    const nextSectionNumber =
+      existingSectionNums.length > 0 ? Math.max(...existingSectionNums) + 1 : 1;
+    const rawTitle = typeof props.title === 'string' ? props.title : 'Text 1';
+    const nextTitle =
+      rawTitle === 'Text 1' && nextSectionNumber > 1 ? `Text ${nextSectionNumber}` : rawTitle;
+    section = nextTitle;
+
+    const rawParts = Array.isArray(props.parts) ? props.parts : [];
+    const clonedParts = rawParts.map((rawPart, pIdx) => {
+      const part = (rawPart && typeof rawPart === 'object' ? rawPart : {}) as Record<
+        string,
+        unknown
+      >;
+      const rawQuestions = Array.isArray(part.questions) ? part.questions : [];
+      const clonedQuestions = rawQuestions.map((rawQ, qIdx) => {
+        const q = (rawQ && typeof rawQ === 'object' ? rawQ : {}) as Record<string, unknown>;
+        const nextQId =
+          nextSectionNumber > 1
+            ? `s${nextSectionNumber}_q${qIdx + 1}_${uniqueSuffix.slice(-4)}`
+            : typeof q.id === 'string' && q.id
+              ? q.id
+              : `s1_q${qIdx + 1}_${uniqueSuffix.slice(-4)}`;
+        return {
+          ...q,
+          id: nextQId,
+          ...(Array.isArray(q.boxes)
+            ? {
+                boxes:
+                  nextSectionNumber > 1
+                    ? q.boxes.map((_: unknown, bIdx: number) =>
+                        bIdx === 0 ? nextQId : `${nextQId}_b${bIdx + 1}`
+                      )
+                    : [...q.boxes]
+              }
+            : {})
+        };
+      });
+
+      return {
+        ...part,
+        id:
+          nextSectionNumber > 1
+            ? `s${nextSectionNumber}_part_${pIdx + 1}`
+            : typeof part.id === 'string' && part.id
+              ? part.id
+              : `part_${pIdx + 1}`,
+        paras: Array.isArray(part.paras)
+          ? part.paras.map((p: unknown) =>
+              p && typeof p === 'object' ? { ...(p as Record<string, unknown>) } : p
+            )
+          : [],
+        questions: clonedQuestions
+      };
+    });
+
+    props = {
+      ...props,
+      sectionNumber: nextSectionNumber,
+      title: nextTitle,
+      parts: clonedParts
+    };
+  } else if (definition.type === 'examiner_evaluation') {
     const evalPromptKeys = promptEntries
       .filter((e) => e.taskType === 'evaluation')
       .map((e) => e.key);
@@ -116,18 +198,11 @@ function createBlockInstance(
     type: definition.type,
     ...(defaultFieldKey ? { fieldKey: defaultFieldKey } : {}),
     label: definition.name,
-    section:
-      definition.category === 'input'
-        ? 'Student Input'
-        : definition.category === 'ai'
-          ? 'AI Processing'
-          : definition.category === 'action'
-            ? 'Submission'
-            : 'Instructions',
+    section,
     order: existingBlocks.length,
     width: definition.defaultWidth,
     required: false,
-    props: { ...definition.defaultProps },
+    props,
     ...(bindings ? { bindings } : {})
   };
 }
@@ -238,6 +313,8 @@ export function ExerciseBuilderWorkspace({
   });
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [isPublishing, setIsPublishing] = useState<boolean>(false);
+  const [isImportingHtml, setIsImportingHtml] = useState<boolean>(false);
+  const legacyHtmlInputRef = useRef<HTMLInputElement | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [statusBanner, setStatusBanner] = useState<{
     type: 'success' | 'error';
@@ -417,6 +494,47 @@ export function ExerciseBuilderWorkspace({
     await saveDraftInternal();
   };
 
+  const handleImportLegacyHtml = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ): Promise<void> => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || isInstructorMode) return;
+
+    if (
+      isDirty &&
+      !window.confirm(
+        'You have unsaved changes. Importing a legacy HTML file will replace the current draft blocks and prompts. Continue?'
+      )
+    ) {
+      return;
+    }
+
+    setIsImportingHtml(true);
+    setStatusBanner(null);
+    try {
+      const imported = await importLegacyHtmlExerciseAdmin(code, file);
+      hydrateFromDetail(imported.exercise, imported.draftVersion);
+      setActiveTab('canvas');
+      const blockCount =
+        imported.draftVersion?.templateSchema.blocks.length ??
+        imported.exercise.versions.find((v) => v.status === 'DRAFT')?.templateSchema.blocks
+          .length ??
+        0;
+      setStatusBanner({
+        type: 'success',
+        message: `Imported "${file.name}" into Draft (${blockCount} blocks loaded).`
+      });
+    } catch (err: unknown) {
+      setStatusBanner({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Failed to import legacy HTML file.'
+      });
+    } finally {
+      setIsImportingHtml(false);
+    }
+  };
+
   const handleOpenPreview = async (): Promise<void> => {
     if (isDirty) {
       const saved = await saveDraftInternal();
@@ -587,7 +705,7 @@ export function ExerciseBuilderWorkspace({
       | undefined;
 
     if (data?.source === 'palette' && data.blockType) {
-      const def = getBlock(data.blockType);
+      const def = getBlock(data.blockType) ?? getPaletteBlockDefinition(data.blockType);
       setActiveDragLabel(def?.name ?? data.blockType);
       setIsPaletteDragging(true);
     } else if (data?.source === 'canvas' && data.blockId) {
@@ -625,7 +743,8 @@ export function ExerciseBuilderWorkspace({
       | undefined;
 
     if (activeData?.source === 'palette' && activeData.blockType) {
-      const def = getBlock(activeData.blockType);
+      const def =
+        getBlock(activeData.blockType) ?? getPaletteBlockDefinition(activeData.blockType);
       if (!def) return;
       const sorted = [...templateSchema.blocks].sort((a, b) => a.order - b.order);
       if (finalIndicator && finalIndicator.targetId !== 'canvas-end') {
@@ -816,10 +935,36 @@ export function ExerciseBuilderWorkspace({
               <span>Settings</span>
             </button>
 
+            {!isInstructorMode && (
+              <>
+                <input
+                  ref={legacyHtmlInputRef}
+                  type="file"
+                  accept=".html,.htm,text/html"
+                  onChange={(e) => void handleImportLegacyHtml(e)}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => legacyHtmlInputRef.current?.click()}
+                  disabled={isSaving || isPublishing || isImportingHtml}
+                  className="glass-btn-secondary !inline-flex !items-center !gap-1.5 !px-3 !py-2 !text-xs disabled:opacity-60"
+                  title="Import a legacy Reading or Listening HTML assessment into this draft"
+                >
+                  {isImportingHtml ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <FileUp className="h-3.5 w-3.5" />
+                  )}
+                  <span>{isImportingHtml ? 'Importing...' : 'Import Legacy HTML'}</span>
+                </button>
+              </>
+            )}
+
             <button
               type="button"
               onClick={() => void handleSaveDraft()}
-              disabled={isSaving || isPublishing}
+              disabled={isSaving || isPublishing || isImportingHtml}
               className="glass-btn-secondary !inline-flex !items-center !gap-1.5 !px-3.5 !py-2 !text-xs disabled:opacity-60"
             >
               {isSaving ? (
@@ -1085,6 +1230,7 @@ export function ExerciseBuilderWorkspace({
                 allBlocks={templateSchema.blocks}
                 promptEntries={promptEntries}
                 telegramTargets={telegramTargets}
+                mode={mode}
                 onChangeBlock={handleUpdateBlock}
               />
             </div>

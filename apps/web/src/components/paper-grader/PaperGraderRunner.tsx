@@ -19,6 +19,7 @@ import {
   FileText,
   FileUp,
   GraduationCap,
+  Headphones,
   Loader2,
   Lock,
   LogIn,
@@ -106,6 +107,16 @@ export function PaperGraderRunner({ skill }: PaperGraderRunnerProps): React.Reac
           if (prev && cfg.markSchemes.some((m) => m.id === prev)) return prev;
           return cfg.markSchemes[0]?.id ?? '';
         });
+      } else if (skill === 'LISTENING') {
+        setSelectedMarkSchemeId((prev) => {
+          if (prev && cfg.markSchemes.some((m) => m.id === prev)) return prev;
+          const listeningMatch = cfg.markSchemes.find(
+            (m) =>
+              m.paperCode.toUpperCase().includes('9280/L') ||
+              m.title.toUpperCase().includes('LISTENING')
+          );
+          return listeningMatch?.id ?? '';
+        });
       }
     } catch (err: unknown) {
       setConfigError(
@@ -180,7 +191,8 @@ export function PaperGraderRunner({ skill }: PaperGraderRunnerProps): React.Reac
         selectedExerciseCodes: selectedCodes,
         pdfFile,
         instructorId: resolvedInstructorId,
-        markSchemeId: skill === 'READING' ? selectedMarkSchemeId || null : null
+        markSchemeId:
+          skill === 'READING' || skill === 'LISTENING' ? selectedMarkSchemeId || null : null
       });
       void refreshAuth();
       router.push(`/reports/${encodeURIComponent(result.reportId)}?autoDispatch=1`);
@@ -255,6 +267,8 @@ export function PaperGraderRunner({ skill }: PaperGraderRunnerProps): React.Reac
   }
 
   const isWriting = skill === 'WRITING';
+  const isListening = skill === 'LISTENING';
+  const hasMarkSchemeSupport = skill === 'READING' || skill === 'LISTENING';
   const hasMissingProfileInfo =
     !user.name?.trim() || !user.school?.trim() || !user.className?.trim() || !user.telegramId?.trim();
 
@@ -284,11 +298,21 @@ export function PaperGraderRunner({ skill }: PaperGraderRunnerProps): React.Reac
         <div className="relative flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-zinc-950 px-3 py-1 text-xs font-bold uppercase tracking-wider text-white">
-              {isWriting ? <PenTool className="h-3.5 w-3.5" /> : <BookOpen className="h-3.5 w-3.5" />}
+              {isWriting ? (
+                <PenTool className="h-3.5 w-3.5" />
+              ) : isListening ? (
+                <Headphones className="h-3.5 w-3.5" />
+              ) : (
+                <BookOpen className="h-3.5 w-3.5" />
+              )}
               {skill} FULL PAPER
             </span>
             <span className="glass-pill text-xs font-semibold">
-              {isWriting ? 'Oxford AQA 9280/W' : 'Oxford AQA 9280/R'}
+              {isWriting
+                ? 'Oxford AQA 9280/W'
+                : isListening
+                  ? 'Oxford AQA 9280/L · 40 Marks'
+                  : 'Oxford AQA 9280/R'}
             </span>
           </div>
 
@@ -303,12 +327,16 @@ export function PaperGraderRunner({ skill }: PaperGraderRunnerProps): React.Reac
         <h1 className="relative mt-4 text-2xl font-extrabold tracking-tight text-zinc-950 sm:text-3xl">
           {isWriting
             ? 'Universal Writing Exam Paper PDF Grader'
-            : 'Universal Reading Exam Paper PDF Grader'}
+            : isListening
+              ? 'Universal Listening Exam Paper PDF Grader'
+              : 'Universal Reading Exam Paper PDF Grader'}
         </h1>
         <p className="relative mt-2 text-sm leading-relaxed text-zinc-600 sm:text-base">
           {isWriting
             ? 'Upload one handwritten Writing paper PDF and choose only the exercises you completed. Our two-stage AI OCR + Examiner pipeline grades only your selected exercises and generates a 3-zone Marked PDF.'
-            : 'Upload your handwritten Reading exam PDF, pick the matching official or instructor Mark Scheme (or Universal AI mode), select completed sections, and get question-by-question marks with a 3-zone Marked PDF.'}
+            : isListening
+              ? 'Upload your handwritten Listening exam PDF (Tasks 1–5 · 40 marks), pair it with a Mark Scheme or Universal AI mode (with sound-based spelling & distractor rules), select completed tasks, and get a 3-zone Marked PDF.'
+              : 'Upload your handwritten Reading exam PDF, pick the matching official or instructor Mark Scheme (or Universal AI mode), select completed sections, and get question-by-question marks with a 3-zone Marked PDF.'}
         </p>
       </div>
 
@@ -448,17 +476,19 @@ export function PaperGraderRunner({ skill }: PaperGraderRunnerProps): React.Reac
 
       {/* Main Submission Form */}
       <form onSubmit={(e) => void handleSubmit(e)} className="space-y-6">
-        {/* Reading Mark Scheme Selector */}
-        {skill === 'READING' && (
+        {/* Reading / Listening Mark Scheme Selector */}
+        {hasMarkSchemeSupport && (
           <section className="glass-panel p-5 sm:p-6">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="flex items-center gap-2 text-base font-bold text-zinc-950">
                   <FileCheck2 className="h-4 w-4 text-emerald-700" />
-                  Step 1 · Select Reading Mark Scheme
+                  Step 1 · Select {isListening ? 'Listening' : 'Reading'} Mark Scheme
                 </h2>
                 <p className="mt-0.5 text-xs text-zinc-600">
-                  Match your exam paper session for deterministic answer checking, or choose Universal AI.
+                  {isListening
+                    ? 'Pair with a matching 9280/L Mark Scheme when available, or use Universal AI with Oxford AQA sound-based spelling & distractor rules.'
+                    : 'Match your exam paper session for deterministic answer checking, or choose Universal AI.'}
                 </p>
               </div>
               <span className="glass-pill text-[11px] font-semibold">
@@ -479,7 +509,9 @@ export function PaperGraderRunner({ skill }: PaperGraderRunnerProps): React.Reac
                 </option>
               ))}
               <option value="">
-                Other / Custom Paper (Universal AI — Grade flexibly from question text)
+                {isListening
+                  ? 'Universal AI Listening (Oxford AQA 9280/L Rubrics — Sound-Based Spelling & Distractor Rules)'
+                  : 'Other / Custom Paper (Universal AI — Grade flexibly from question text)'}
               </option>
             </select>
 
@@ -497,10 +529,11 @@ export function PaperGraderRunner({ skill }: PaperGraderRunnerProps): React.Reac
             <div>
               <h2 className="flex items-center gap-2 text-base font-bold text-zinc-950">
                 <Sparkles className="h-4 w-4 text-emerald-600" />
-                {skill === 'READING' ? 'Step 2' : 'Step 1'} · Choose Completed Exercises inside Your PDF
+                {hasMarkSchemeSupport ? 'Step 2' : 'Step 1'} · Choose Completed{' '}
+                {isListening ? 'Tasks' : 'Exercises'} inside Your PDF
               </h2>
               <p className="mt-0.5 text-xs text-zinc-600">
-                Only selected exercises&apos; prompts run during OCR and grading — saving AI tokens & credits.
+                Only selected {isListening ? "tasks'" : "exercises'"} prompts run during OCR and grading — saving AI tokens & credits.
               </p>
             </div>
 
@@ -614,7 +647,7 @@ export function PaperGraderRunner({ skill }: PaperGraderRunnerProps): React.Reac
           <div className="mb-3">
             <h2 className="flex items-center gap-2 text-base font-bold text-zinc-950">
               <FileUp className="h-4 w-4 text-zinc-800" />
-              {skill === 'READING' ? 'Step 3' : 'Step 2'} · Upload Handwritten Exam PDF
+              {hasMarkSchemeSupport ? 'Step 3' : 'Step 2'} · Upload Handwritten Exam PDF
             </h2>
             <p className="mt-0.5 text-xs text-zinc-600">
               Upload one combined PDF (scanned or tablet-annotated, up to 20 MB / 40 pages). Blank

@@ -1,0 +1,679 @@
+'use client';
+
+import React, { useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
+import type { CoTeacherSessionDetailView, CoTeacherTranscribeResult } from '@edumenai/shared';
+import {
+  ArrowLeft,
+  Camera,
+  CheckCircle2,
+  Coins,
+  Download,
+  FileText,
+  Headphones,
+  Loader2,
+  Send,
+  ShieldAlert,
+  Sparkles,
+  Trash2
+} from 'lucide-react';
+import { useAuth } from '../auth/AuthProvider';
+import {
+  finishCoTeacherSessionApi,
+  getCoTeacherAudioUrl,
+  getCoTeacherPdfUrl,
+  notifyCoTeacherLeaveBeacon,
+  sendCoTeacherMessageApi,
+  transcribeCoTeacherPagesApi
+} from '../../lib/co-teacher-api';
+import {
+  CoTeacherMessageFormatter,
+  HandwritingMirrorView
+} from './CoTeacherMessageFormatter';
+import { CoTeacherRLSessionWorkspace } from './CoTeacherRLSessionWorkspace';
+
+interface Props {
+  initialSession: CoTeacherSessionDetailView;
+}
+
+export function CoTeacherSessionWorkspace({ initialSession }: Props): React.ReactElement {
+  if (initialSession.sessionMode === 'RL_QUESTION' || !initialSession.task) {
+    return <CoTeacherRLSessionWorkspace initialSession={initialSession} />;
+  }
+  return <CoTeacherWritingSessionWorkspace initialSession={initialSession} />;
+}
+
+function CoTeacherWritingSessionWorkspace({ initialSession }: Props): React.ReactElement {
+  const { user, enforceCredits, refreshAuth } = useAuth();
+  const [session, setSession] = useState<CoTeacherSessionDetailView>(initialSession);
+  const outOfCredits =
+    user?.role !== 'ADMIN' &&
+    !session.isPreview &&
+    enforceCredits &&
+    (user?.creditBalance ?? 0) <= 0;
+  const [inputText, setInputText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [finishing, setFinishing] = useState(false);
+  const [notice, setNotice] = useState<string | null>(
+    initialSession.resumed ? 'Welcome back! Your session was picked up where you left off.' : null
+  );
+
+  // Handwriting scan state
+  const [scanFiles, setScanFiles] = useState<File[]>([]);
+  const [scanning, setScanning] = useState(false);
+  const [scanResult, setScanResult] = useState<CoTeacherTranscribeResult | null>(null);
+  const [scanEditableText, setScanEditableText] = useState('');
+
+  const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [session.messages.length, busy, finishing]);
+
+  // Leave-without-finishing beacon
+  useEffect(() => {
+    if (session.status !== 'ACTIVE' || session.isPreview || session.studentMessageCount < 1) {
+      return undefined;
+    }
+    const onLeave = () => {
+      notifyCoTeacherLeaveBeacon(session.id);
+    };
+    const onVisChange = () => {
+      if (document.visibilityState === 'hidden') onLeave();
+    };
+    window.addEventListener('pagehide', onLeave);
+    document.addEventListener('visibilitychange', onVisChange);
+    return () => {
+      window.removeEventListener('pagehide', onLeave);
+      document.removeEventListener('visibilitychange', onVisChange);
+    };
+  }, [session.id, session.status, session.isPreview, session.studentMessageCount]);
+
+  const wordCount = inputText.trim() ? inputText.trim().split(/\s+/).length : 0;
+  const isActive = session.status === 'ACTIVE';
+  const limit = session.dailyLimitSnapshot;
+  const remaining = session.remainingMessages;
+
+  const handleSend = async (
+    textOverride?: string,
+    origin: 'TYPED' | 'HANDWRITING_SCAN' = 'TYPED',
+    rawTranscription?: string | null,
+    pageType?: string | null
+  ) => {
+    const content = (textOverride ?? inputText).trim();
+    if (!content || busy || finishing || !isActive) return;
+
+    setBusy(true);
+    setNotice(null);
+    if (!textOverride) setInputText('');
+
+    // Optimistic user bubble
+    const tempId = `temp-${Date.now()}`;
+    setSession((prev) => ({
+      ...prev,
+      messages: [
+        ...prev.messages,
+        {
+          id: tempId,
+          role: 'user',
+          origin,
+          content,
+          rawTranscription: rawTranscription ?? null,
+          pageType: pageType ?? null,
+          createdAt: new Date().toISOString()
+        }
+      ]
+    }));
+
+    try {
+      const res = await sendCoTeacherMessageApi(session.id, {
+        content,
+        origin,
+        rawTranscription: rawTranscription ?? null,
+        pageType: pageType ?? null
+      });
+      setSession(res.session);
+      refreshAuth().catch(() => undefined);
+      if (res.autoFinished) {
+        setNotice(
+          `You used all ${limit} messages for today, so EdumenAI automatically generated your writing summary.`
+        );
+      }
+    } catch (err) {
+      // Revert optimistic bubble
+      setSession((prev) => ({
+        ...prev,
+        messages: prev.messages.filter((m) => m.id !== tempId)
+      }));
+      if (!textOverride) setInputText(content);
+      setNotice(err instanceof Error ? err.message : 'Message could not be sent. Please try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleScanFilesSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const picked = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (!picked.length) return;
+    picked.sort((a, b) =>
+      a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' })
+    );
+    const hasPdf = picked.some((f) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name));
+    if (hasPdf) {
+      const pdf = picked.find((f) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name))!;
+      setScanFiles([pdf]);
+    } else {
+      setScanFiles((prev) => [...prev, ...picked].slice(0, 8));
+    }
+    setScanResult(null);
+    setNotice(null);
+  };
+
+  const handleRunTranscribe = async () => {
+    if (scanFiles.length === 0 || scanning || busy) return;
+    setScanning(true);
+    setNotice(null);
+    try {
+      const res = await transcribeCoTeacherPagesApi(session.id, scanFiles);
+      if (res.rejectedReason) {
+        setNotice(res.rejectedReason);
+        setScanFiles([]);
+        setScanResult(null);
+      } else {
+        setScanResult(res);
+        setScanEditableText(res.cleanText);
+        refreshAuth().catch(() => undefined);
+      }
+    } catch (err) {
+      setNotice(
+        err instanceof Error
+          ? err.message
+          : 'Could not read handwriting from those pages. Try again in better light.'
+      );
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  const handleSendScannedText = async () => {
+    const clean = scanEditableText.trim();
+    if (!clean) return;
+    const raw = scanResult?.markedText ?? null;
+    const pageType = scanResult?.pageType ?? null;
+    setScanFiles([]);
+    setScanResult(null);
+    setScanEditableText('');
+    await handleSend(clean, 'HANDWRITING_SCAN', raw, pageType);
+  };
+
+  const handleFinish = async () => {
+    if (busy || finishing || !isActive) return;
+    if (!window.confirm('Finish this session and generate your writing summary & PDF?')) return;
+    setFinishing(true);
+    setNotice(null);
+    try {
+      const updated = await finishCoTeacherSessionApi(session.id);
+      setSession(updated);
+      refreshAuth().catch(() => undefined);
+      setNotice('Session complete! Your writing summary is ready below and available as a PDF.');
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : 'Could not generate summary. Please try again.');
+    } finally {
+      setFinishing(false);
+    }
+  };
+
+  if (!session.task) {
+    return <CoTeacherRLSessionWorkspace initialSession={session} />;
+  }
+
+  return (
+    <div className="mx-auto max-w-4xl px-4 py-6 sm:px-6">
+      {/* Top Bar */}
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <Link
+          href={session.isPreview ? '/instructor/co-teacher' : '/co-teacher'}
+          className="inline-flex items-center gap-1.5 text-sm font-semibold text-zinc-600 hover:text-zinc-950"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          {session.isPreview ? 'Back to Instructor Co-Teacher' : 'Back to Co-Teacher Hub'}
+        </Link>
+        <div className="flex items-center gap-2">
+          {session.isPreview && (
+            <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-800">
+              Teacher Preview (not saved to student reports)
+            </span>
+          )}
+          <span className="rounded-full bg-indigo-50 px-3 py-1 text-xs font-bold text-indigo-900">
+            {session.exerciseLabel}
+          </span>
+          {user && user.role !== 'ADMIN' && (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-bold text-amber-900">
+              <Coins className="h-3.5 w-3.5 text-amber-600" />
+              Credits: {user.creditBalance}
+            </span>
+          )}
+        </div>
+      </div>
+
+      {/* Main Shell */}
+      <div className="overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-sm">
+        {/* Header */}
+        <div className="bg-gradient-to-r from-indigo-950 to-violet-950 px-6 py-5 text-white">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="flex items-center gap-2">
+                <Sparkles className="h-5 w-5 text-indigo-200" />
+                <h1 className="text-lg font-bold tracking-tight">EdumenAI CO-TEACHER</h1>
+              </div>
+              <p className="mt-0.5 text-xs text-indigo-200">
+                One-to-one AI Study &amp; Writing Coach
+                {session.task.marks ? ` · ${session.task.marks} marks` : ''}
+                {session.task.wordsRange ? ` · ${session.task.wordsRange}` : ''}
+                {session.creditsCharged > 0 ? ` · ${session.creditsCharged} credits used` : ''}
+              </p>
+            </div>
+            {(session.status === 'COMPLETED' || session.studentSummary) && (
+              <a
+                href={getCoTeacherPdfUrl(session.id, 'student')}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-white/15 px-3.5 py-2 text-xs font-semibold text-white backdrop-blur transition hover:bg-white/25"
+              >
+                <Download className="h-4 w-4" />
+                Download Summary PDF
+              </a>
+            )}
+          </div>
+        </div>
+
+        <div className="p-5 sm:p-6">
+          {/* Task Card */}
+          <div className="mb-5 rounded-xl border border-indigo-100 bg-indigo-50/40 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-bold text-indigo-950">{session.task.title}</h2>
+              {session.task.marks && (
+                <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-bold text-emerald-800">
+                  {session.task.marks} marks
+                </span>
+              )}
+            </div>
+            {session.task.hasStimulusAudio && (
+              <div className="mt-3 rounded-xl border border-indigo-200 bg-white p-3">
+                <div className="mb-1.5 flex items-center gap-1.5 text-xs font-bold text-indigo-950">
+                  <Headphones className="h-4 w-4 text-indigo-700" />
+                  Listening Audio: {session.task.stimulusAudioFileName || 'Recording'}
+                </div>
+                <audio
+                  controls
+                  preload="metadata"
+                  src={getCoTeacherAudioUrl(session.task.shareCode)}
+                  className="w-full"
+                />
+              </div>
+            )}
+            {session.task.rubric && (
+              <p className="mt-2 text-sm text-zinc-700">{session.task.rubric}</p>
+            )}
+            {session.task.questionText && (
+              <p className="mt-2 text-sm font-medium text-zinc-800">{session.task.questionText}</p>
+            )}
+            {session.task.introLine && (
+              <p className="mt-2 text-xs font-semibold text-zinc-600">{session.task.introLine}</p>
+            )}
+            {session.task.bullets.length > 0 && (
+              <ul className="mt-1.5 list-disc space-y-1 pl-5 text-sm text-zinc-700">
+                {session.task.bullets.map((b, i) => (
+                  <li key={i}>{b}</li>
+                ))}
+              </ul>
+            )}
+            {session.task.stimulusImageDataUrl && (
+              <div className="mt-3 overflow-hidden rounded-xl border border-zinc-200 bg-white p-2 text-center">
+                <img
+                  src={session.task.stimulusImageDataUrl}
+                  alt={session.task.stimulusKind === 'PHOTO' ? 'Exercise 1 photograph' : 'Question screenshot'}
+                  className="mx-auto max-h-72 rounded-lg object-contain"
+                />
+              </div>
+            )}
+            {session.task.wordTarget && (
+              <span className="mt-3 inline-block rounded-full bg-amber-100 px-3 py-0.5 text-xs font-semibold text-amber-900">
+                {session.task.wordTarget}
+              </span>
+            )}
+          </div>
+
+          {/* Chat Thread */}
+          <div className="mb-5 max-h-[520px] space-y-3 overflow-y-auto rounded-xl border border-zinc-200 bg-zinc-50/60 p-4">
+            {session.messages.map((msg) => {
+              const isUser = msg.role === 'user';
+              return (
+                <div
+                  key={msg.id}
+                  className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}
+                >
+                  <div
+                    className={`max-w-[88%] rounded-2xl px-4 py-3 shadow-xs ${
+                      isUser
+                        ? 'rounded-br-sm bg-indigo-900 text-white'
+                        : 'rounded-bl-sm border border-zinc-200 bg-white text-zinc-800'
+                    }`}
+                  >
+                    <div className="mb-1 flex items-center justify-between gap-3 text-[11px] opacity-70">
+                      <span className="font-semibold">
+                        {isUser ? session.studentName : 'EdumenAI Co-Teacher'}
+                      </span>
+                      {msg.origin === 'HANDWRITING_SCAN' && (
+                        <span className="rounded bg-white/20 px-1.5 py-0.5 text-[10px]">
+                          Handwritten Scan
+                        </span>
+                      )}
+                    </div>
+                    {isUser ? (
+                      <p className="whitespace-pre-wrap text-sm leading-relaxed">{msg.content}</p>
+                    ) : (
+                      <CoTeacherMessageFormatter text={msg.content} />
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+            {(busy || finishing) && (
+              <div className="flex justify-start">
+                <div className="inline-flex items-center gap-2 rounded-2xl border border-zinc-200 bg-white px-4 py-2.5 text-xs font-medium text-zinc-600 shadow-xs">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-700" />
+                  {finishing
+                    ? 'Preparing your writing summary and PDF...'
+                    : 'EdumenAI Co-Teacher is reading your writing...'}
+                </div>
+              </div>
+            )}
+            <div ref={chatEndRef} />
+          </div>
+
+          {/* Daily Message Allowance Bar */}
+          {limit !== null && limit > 0 && (
+            <div
+              className={`mb-4 rounded-xl border px-4 py-3 ${
+                remaining === 0
+                  ? 'border-red-200 bg-red-50'
+                  : (remaining ?? limit) <= 3
+                    ? 'border-amber-200 bg-amber-50'
+                    : 'border-indigo-100 bg-indigo-50/50'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-baseline gap-2">
+                  <span className="text-lg font-extrabold text-indigo-950">
+                    {remaining ?? 0}
+                  </span>
+                  <span className="text-xs font-semibold text-zinc-600">
+                    {remaining === 1 ? 'message left today' : 'messages left today'} (of {limit})
+                  </span>
+                </div>
+                <div className="flex items-center gap-1">
+                  {Array.from({ length: limit }).map((_, idx) => (
+                    <span
+                      key={idx}
+                      className={`h-2 w-2 rounded-full ${
+                        idx < (remaining ?? 0) ? 'bg-indigo-700' : 'bg-zinc-300'
+                      }`}
+                    />
+                  ))}
+                </div>
+              </div>
+              <p className="mt-1 text-xs text-zinc-600">
+                {remaining === 0
+                  ? 'You have used all messages for this task today.'
+                  : remaining === 1
+                    ? 'Last message! Send your full, improved piece so EdumenAI can check all of it.'
+                    : 'Make every message count: send a full paragraph or full attempt rather than one word.'}
+              </p>
+            </div>
+          )}
+
+          {/* Status Banner if Closed */}
+          {session.status === 'TERMINATED_CONDUCT' && (
+            <div className="mb-4 flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 p-3.5 text-sm text-red-800">
+              <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0" />
+              <div>
+                <p className="font-bold">Session closed</p>
+                <p className="text-xs">
+                  This session was ended due to conduct rules and your teacher has been notified.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {session.status === 'COMPLETED' && (
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 text-sm text-emerald-900">
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="h-5 w-5 text-emerald-700" />
+                <span className="font-semibold">Session complete — your summary is saved!</span>
+              </div>
+              <a
+                href={getCoTeacherPdfUrl(session.id, 'student')}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Download PDF
+              </a>
+            </div>
+          )}
+
+          {notice && (
+            <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-900">
+              {notice}
+            </div>
+          )}
+
+          {/* Composer + Handwriting Upload */}
+          {isActive && (
+            <div className="space-y-3">
+              {outOfCredits && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-900">
+                  Your credit balance is 0. Top up credits or contact your instructor to continue
+                  chatting with EdumenAI Co-Teacher.
+                </div>
+              )}
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <textarea
+                  rows={3}
+                  value={inputText}
+                  onChange={(e) => setInputText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      handleSend();
+                    }
+                  }}
+                  disabled={busy || finishing || !session.canSendMessage || outOfCredits}
+                  placeholder={
+                    outOfCredits
+                      ? 'Credit balance is 0.'
+                      : session.canSendMessage
+                        ? 'Type your reply or paste your draft here... (Enter to send, Shift+Enter for new line)'
+                        : 'Message limit reached. Press Finish & get my summary.'
+                  }
+                  spellCheck={false}
+                  autoCorrect="off"
+                  autoCapitalize="off"
+                  className="flex-1 rounded-xl border-2 border-zinc-200 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-indigo-700 disabled:bg-zinc-100"
+                />
+                <button
+                  type="button"
+                  disabled={busy || finishing || !inputText.trim() || !session.canSendMessage || outOfCredits}
+                  onClick={() => handleSend()}
+                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-indigo-900 to-violet-900 px-5 py-3 text-sm font-semibold text-white transition hover:opacity-95 disabled:opacity-50 sm:self-end"
+                >
+                  {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+                  Send
+                </button>
+              </div>
+
+              {/* Handwriting Upload Row */}
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  {session.task.enableHandwritingOcr && (
+                    <>
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept="image/*,application/pdf"
+                        multiple
+                        onChange={handleScanFilesSelected}
+                        className="hidden"
+                      />
+                      <button
+                        type="button"
+                        disabled={busy || finishing || scanning || !session.canSendMessage || outOfCredits}
+                        onClick={() => fileInputRef.current?.click()}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-900/25 bg-white px-3.5 py-2 text-xs font-semibold text-indigo-900 hover:bg-indigo-50 disabled:opacity-50"
+                      >
+                        <Camera className="h-4 w-4" />
+                        Upload handwritten answer (photos or PDF)
+                      </button>
+                    </>
+                  )}
+                  <span className="text-xs text-zinc-500">
+                    {wordCount} {wordCount === 1 ? 'word' : 'words'} in reply
+                  </span>
+                  {user && user.role !== 'ADMIN' && (
+                    <span className="text-xs font-medium text-zinc-600">
+                      · Credits: <strong>{user.creditBalance}</strong>
+                    </span>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  disabled={busy || finishing || session.studentMessageCount < 1}
+                  onClick={handleFinish}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-800 disabled:opacity-50"
+                >
+                  {finishing ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <CheckCircle2 className="h-4 w-4" />
+                  )}
+                  Finish &amp; get my summary
+                </button>
+              </div>
+
+              {/* Queued Pages for Transcription */}
+              {scanFiles.length > 0 && !scanResult && (
+                <div className="rounded-xl border-2 border-amber-300 bg-amber-50/70 p-4">
+                  <h4 className="text-sm font-bold text-amber-900">
+                    Queued handwritten pages ({scanFiles.length})
+                  </h4>
+                  <p className="mt-0.5 text-xs text-amber-800">
+                    Pages are transcribed in order as one continuous piece, verbatim with your exact
+                    spelling and punctuation.
+                  </p>
+                  <div className="mt-2.5 space-y-1.5">
+                    {scanFiles.map((f, idx) => (
+                      <div
+                        key={`${f.name}-${idx}`}
+                        className="flex items-center justify-between rounded-lg border border-amber-200 bg-white px-3 py-2 text-xs"
+                      >
+                        <span className="flex items-center gap-2 font-medium text-zinc-700">
+                          <span className="rounded bg-indigo-950 px-1.5 py-0.5 text-[11px] font-bold text-white">
+                            {idx + 1}
+                          </span>
+                          <FileText className="h-3.5 w-3.5 text-zinc-400" />
+                          {f.name}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setScanFiles(scanFiles.filter((_, i) => i !== idx))}
+                          className="text-red-600 hover:text-red-800"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={scanning}
+                      onClick={handleRunTranscribe}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-900 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-950 disabled:opacity-50"
+                    >
+                      {scanning && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                      Type out my answer ({scanFiles.length}{' '}
+                      {scanFiles.length === 1 ? 'page' : 'pages'})
+                    </button>
+                    <button
+                      type="button"
+                      disabled={scanning}
+                      onClick={() => setScanFiles([])}
+                      className="rounded-lg border border-zinc-300 bg-white px-3 py-2 text-xs font-semibold text-zinc-700 hover:bg-zinc-50"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Mirror View + Editable Checked Transcription */}
+              {scanResult && (
+                <div className="space-y-3 rounded-xl border-2 border-amber-400 bg-amber-50/70 p-4">
+                  <HandwritingMirrorView
+                    markedText={scanResult.markedText}
+                    doubtCount={scanResult.doubtCount}
+                  />
+                  <div>
+                    <h4 className="text-sm font-bold text-amber-950">
+                      Check this against your paper before sending
+                    </h4>
+                    <p className="mt-0.5 text-xs text-amber-900">
+                      Crossed-out words were removed and insertions were added. Fix only words that
+                      were misread — <strong>do not tidy up your own spelling or punctuation</strong>
+                      .
+                    </p>
+                    <textarea
+                      rows={6}
+                      value={scanEditableText}
+                      onChange={(e) => setScanEditableText(e.target.value)}
+                      spellCheck={false}
+                      autoCorrect="off"
+                      autoCapitalize="off"
+                      className="mt-2 w-full rounded-xl border border-amber-300 bg-white p-3 text-sm leading-relaxed outline-none focus:border-indigo-700"
+                    />
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={busy || !scanEditableText.trim()}
+                      onClick={handleSendScannedText}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-900 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-950 disabled:opacity-50"
+                    >
+                      This matches my paper, send it
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setScanResult(null);
+                        setScanFiles([]);
+                        setScanEditableText('');
+                      }}
+                      className="rounded-lg border border-zinc-300 bg-white px-3 py-2 text-xs font-semibold text-zinc-700 hover:bg-zinc-50"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -42,6 +42,7 @@ export async function callOpenAiCompatibleAdapter({
   baseUrl,
   model,
   systemPrompt,
+  dynamicSystemSuffix,
   userPrompt,
   messages: chatMessages,
   file,
@@ -76,12 +77,10 @@ export async function callOpenAiCompatibleAdapter({
     headers['X-Title'] = appName;
   }
 
-  const resolvedFiles =
-    Array.isArray(files) && files.length > 0 ? files : file ? [file] : [];
-
-  let userContent: string | Array<Record<string, unknown>> = userPrompt;
-  if (resolvedFiles.length > 0) {
-    const fileBlocks: Array<Record<string, unknown>> = resolvedFiles.map((f) =>
+  const mapFilesToBlocks = (
+    list: Array<{ base64: string; mimeType: string; filename?: string }>
+  ): Array<Record<string, unknown>> =>
+    list.map((f) =>
       f.mimeType === 'application/pdf'
         ? {
             type: 'file',
@@ -99,16 +98,33 @@ export async function callOpenAiCompatibleAdapter({
           }
     );
 
-    userContent = [...fileBlocks, { type: 'text', text: userPrompt }];
+  const resolvedFiles =
+    Array.isArray(files) && files.length > 0 ? files : file ? [file] : [];
+
+  let userContent: string | Array<Record<string, unknown>> = userPrompt;
+  if (resolvedFiles.length > 0) {
+    userContent = [...mapFilesToBlocks(resolvedFiles), { type: 'text', text: userPrompt }];
   }
 
+  const effectiveSystem =
+    systemPrompt && dynamicSystemSuffix && dynamicSystemSuffix.trim()
+      ? `${systemPrompt}\n\n${dynamicSystemSuffix.trim()}`
+      : systemPrompt;
+
   const messages: Array<Record<string, unknown>> = [];
-  if (systemPrompt) {
-    messages.push({ role: 'system', content: systemPrompt });
+  if (effectiveSystem) {
+    messages.push({ role: 'system', content: effectiveSystem });
   }
   if (Array.isArray(chatMessages) && chatMessages.length > 0 && resolvedFiles.length === 0) {
     for (const turn of chatMessages) {
-      messages.push({ role: turn.role, content: turn.content });
+      if (Array.isArray(turn.files) && turn.files.length > 0) {
+        messages.push({
+          role: turn.role,
+          content: [...mapFilesToBlocks(turn.files), { type: 'text', text: turn.content }]
+        });
+      } else {
+        messages.push({ role: turn.role, content: turn.content });
+      }
     }
   } else {
     messages.push({ role: 'user', content: userContent });

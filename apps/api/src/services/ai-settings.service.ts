@@ -91,6 +91,7 @@ export interface AiRuntimeSummary {
   audio: AiRuntimeTaskSummary;
   ai_detection: AiRuntimeTaskSummary;
   chat: AiRuntimeTaskSummary;
+  co_teacher: AiRuntimeTaskSummary;
 }
 
 const PROVIDER_ALIASES: Record<string, AiProviderId> = {
@@ -139,6 +140,10 @@ const FALLBACK_ENV_VAR_MAP: Record<
   chat: {
     providerEnv: 'AI_CHAT_FALLBACK_PROVIDER',
     modelEnv: 'AI_CHAT_FALLBACK_MODEL'
+  },
+  co_teacher: {
+    providerEnv: 'AI_COTEACHER_FALLBACK_PROVIDER',
+    modelEnv: 'AI_COTEACHER_FALLBACK_MODEL'
   }
 };
 
@@ -257,6 +262,27 @@ function resolveEnvTaskRoute(taskType: AiTaskType): {
       model,
       routeSource:
         rawChatProvider || rawChatModel || providerEnvModel || globalProviderRaw ? 'env' : 'default'
+    };
+  }
+
+  if (taskType === 'co_teacher') {
+    const rawCtProvider = (process.env.AI_COTEACHER_PROVIDER || '').trim();
+    const rawCtModel = (process.env.AI_COTEACHER_MODEL || '').trim();
+    const globalProviderRaw = (process.env.AI_PROVIDER || '').trim();
+    const provider = normalizeProvider(
+      rawCtProvider || globalProviderRaw || 'anthropic',
+      'anthropic'
+    );
+    const providerEnvModel = (process.env[PROVIDER_MODEL_ENV_MAP[provider]] || '').trim();
+    const model =
+      rawCtModel ||
+      providerEnvModel ||
+      (provider === 'anthropic' ? 'claude-sonnet-4-6' : DEFAULT_PROVIDER_MODELS[provider]);
+    return {
+      provider,
+      model,
+      routeSource:
+        rawCtProvider || rawCtModel || providerEnvModel || globalProviderRaw ? 'env' : 'default'
     };
   }
 
@@ -622,12 +648,13 @@ export async function resolveTaskAiConfig(taskType: AiTaskType): Promise<Resolve
 }
 
 export async function getAiRuntimeSummary(): Promise<AiRuntimeSummary> {
-  const [vision, evaluation, audio, aiDetection, chat] = await Promise.all([
+  const [vision, evaluation, audio, aiDetection, chat, coTeacher] = await Promise.all([
     resolveTaskAiConfig('vision'),
     resolveTaskAiConfig('evaluation'),
     resolveTaskAiConfig('audio'),
     resolveTaskAiConfig('ai_detection'),
-    resolveTaskAiConfig('chat')
+    resolveTaskAiConfig('chat'),
+    resolveTaskAiConfig('co_teacher')
   ]);
 
   const toSummary = (cfg: ResolvedTaskAiConfig): AiRuntimeTaskSummary => ({
@@ -648,7 +675,8 @@ export async function getAiRuntimeSummary(): Promise<AiRuntimeSummary> {
     evaluation: toSummary(evaluation),
     audio: toSummary(audio),
     ai_detection: toSummary(aiDetection),
-    chat: toSummary(chat)
+    chat: toSummary(chat),
+    co_teacher: toSummary(coTeacher)
   };
 }
 
@@ -811,7 +839,14 @@ export async function clearAiProviderApiKey(
 
 export async function listAiTaskRoutes(): Promise<AiTaskRouteView[]> {
   return appCache.getOrSet('ai:routes', async () => {
-    const tasks: readonly AiTaskType[] = ['vision', 'evaluation', 'audio', 'ai_detection', 'chat'];
+    const tasks: readonly AiTaskType[] = [
+      'vision',
+      'evaluation',
+      'audio',
+      'ai_detection',
+      'chat',
+      'co_teacher'
+    ];
 
     const [dbRoutes, dbProviderRows, ...providerCredEntries] = await Promise.all([
       prisma.aITaskRoute.findMany(),

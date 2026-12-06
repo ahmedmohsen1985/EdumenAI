@@ -16,6 +16,29 @@ interface AnthropicResponse {
   usage?: {
     input_tokens?: number;
     output_tokens?: number;
+    cache_read_input_tokens?: number;
+    cache_creation_input_tokens?: number;
+  };
+}
+
+function fileToAnthropicBlock(f: { base64: string; mimeType: string }): Record<string, unknown> {
+  if (f.mimeType === 'application/pdf') {
+    return {
+      type: 'document',
+      source: {
+        type: 'base64',
+        media_type: 'application/pdf',
+        data: f.base64
+      }
+    };
+  }
+  return {
+    type: 'image',
+    source: {
+      type: 'base64',
+      media_type: f.mimeType,
+      data: f.base64
+    }
   };
 }
 
@@ -24,6 +47,8 @@ export async function callAnthropicAdapter({
   baseUrl,
   model,
   systemPrompt,
+  dynamicSystemSuffix,
+  promptCache,
   userPrompt,
   messages: chatMessages,
   file,
@@ -45,34 +70,38 @@ export async function callAnthropicAdapter({
 
   const resolvedFiles =
     Array.isArray(files) && files.length > 0 ? files : file ? [file] : [];
-  const contentBlocks: Array<Record<string, unknown>> = [];
-  for (const f of resolvedFiles) {
-    if (f.mimeType === 'application/pdf') {
-      contentBlocks.push({
-        type: 'document',
-        source: {
-          type: 'base64',
-          media_type: 'application/pdf',
-          data: f.base64
-        }
-      });
-    } else {
-      contentBlocks.push({
-        type: 'image',
-        source: {
-          type: 'base64',
-          media_type: f.mimeType,
-          data: f.base64
-        }
-      });
-    }
-  }
-  contentBlocks.push({ type: 'text', text: userPrompt });
 
-  const anthropicMessages =
-    Array.isArray(chatMessages) && chatMessages.length > 0 && resolvedFiles.length === 0
-      ? chatMessages.map((turn) => ({ role: turn.role, content: turn.content }))
-      : [{ role: 'user', content: contentBlocks }];
+  let anthropicMessages: Array<{ role: string; content: string | Array<Record<string, unknown>> }>;
+  if (Array.isArray(chatMessages) && chatMessages.length > 0 && resolvedFiles.length === 0) {
+    anthropicMessages = chatMessages.map((turn) => {
+      if (Array.isArray(turn.files) && turn.files.length > 0) {
+        const blocks: Array<Record<string, unknown>> = turn.files.map(fileToAnthropicBlock);
+        blocks.push({ type: 'text', text: turn.content });
+        return { role: turn.role, content: blocks };
+      }
+      return { role: turn.role, content: turn.content };
+    });
+  } else {
+    const contentBlocks: Array<Record<string, unknown>> = resolvedFiles.map(fileToAnthropicBlock);
+    contentBlocks.push({ type: 'text', text: userPrompt });
+    anthropicMessages = [{ role: 'user', content: contentBlocks }];
+  }
+
+  if (promptCache && anthropicMessages.length > 0) {
+    const lastIdx = anthropicMessages.length - 1;
+    const last = anthropicMessages[lastIdx];
+    const blocks: Array<Record<string, unknown>> =
+      typeof last.content === 'string'
+        ? [{ type: 'text', text: last.content }]
+        : last.content.map((b) => ({ ...b }));
+    if (blocks.length > 0) {
+      blocks[blocks.length - 1] = {
+        ...blocks[blocks.length - 1],
+        cache_control: { type: 'ephemeral' }
+      };
+    }
+    anthropicMessages[lastIdx] = { role: last.role, content: blocks };
+  }
 
   const body: Record<string, unknown> = {
     model,
@@ -82,7 +111,20 @@ export async function callAnthropicAdapter({
   };
 
   if (systemPrompt) {
-    body.system = systemPrompt;
+    if (promptCache) {
+      const sysBlocks: Array<Record<string, unknown>> = [
+        { type: 'text', text: systemPrompt, cache_control: { type: 'ephemeral' } }
+      ];
+      if (dynamicSystemSuffix && dynamicSystemSuffix.trim()) {
+        sysBlocks.push({ type: 'text', text: dynamicSystemSuffix.trim() });
+      }
+      body.system = sysBlocks;
+    } else {
+      body.system =
+        dynamicSystemSuffix && dynamicSystemSuffix.trim()
+          ? `${systemPrompt}\n\n${dynamicSystemSuffix.trim()}`
+          : systemPrompt;
+    }
   }
 
   // Forced tool use guarantees schema-compliant JSON output on Anthropic models
@@ -107,8 +149,18 @@ export async function callAnthropicAdapter({
     typeof data.usage?.input_tokens === 'number' ? data.usage.input_tokens : null;
   const completionTokens =
     typeof data.usage?.output_tokens === 'number' ? data.usage.output_tokens : null;
+  const cacheReadTokens =
+    typeof data.usage?.cache_read_input_tokens === 'number'
+      ? data.usage.cache_read_input_tokens
+      : null;
+  const cacheWriteTokens =
+    typeof data.usage?.cache_creation_input_tokens === 'number'
+      ? data.usage.cache_creation_input_tokens
+      : null;
   const totalTokens =
-    promptTokens !== null && completionTokens !== null ? promptTokens + completionTokens : null;
+    promptTokens !== null && completionTokens !== null
+      ? promptTokens + completionTokens + (cacheReadTokens ?? 0) + (cacheWriteTokens ?? 0)
+      : null;
 
   if (jsonSchema) {
     const toolBlock = blocks.find((b) => b.type === 'tool_use' && b.input);
@@ -118,7 +170,9 @@ export async function callAnthropicAdapter({
         finishReason,
         promptTokens,
         completionTokens,
-        totalTokens
+        totalTokens,
+        cacheReadTokens,
+        cacheWriteTokens
       };
     }
   }
@@ -132,6 +186,8 @@ export async function callAnthropicAdapter({
     finishReason,
     promptTokens,
     completionTokens,
-    totalTokens
+    totalTokens,
+    cacheReadTokens,
+    cacheWriteTokens
   };
 }

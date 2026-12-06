@@ -66,6 +66,9 @@ function resolveMaxOutputTokens(
   if (taskType === 'chat') {
     return 1200;
   }
+  if (taskType === 'co_teacher') {
+    return 1200;
+  }
   return 4096;
 }
 
@@ -90,6 +93,8 @@ export interface InvokeAiModelParams {
   taskType?: AiTaskType;
   operationName?: string;
   systemPrompt?: string;
+  dynamicSystemSuffix?: string;
+  promptCache?: boolean;
   userPrompt?: string;
   messages?: AiChatTurn[] | null;
   file?: AiFilePayload | null;
@@ -121,6 +126,8 @@ export async function invokeAiModel({
   taskType = 'evaluation',
   operationName = 'AiOperation',
   systemPrompt = '',
+  dynamicSystemSuffix,
+  promptCache = false,
   userPrompt = '',
   messages = null,
   file = null,
@@ -221,6 +228,8 @@ export async function invokeAiModel({
         baseUrl,
         model,
         systemPrompt,
+        dynamicSystemSuffix,
+        promptCache,
         userPrompt,
         messages,
         file: resolvedFiles[0] ?? null,
@@ -255,6 +264,8 @@ export async function invokeAiModel({
           promptTokens: rawOutput.promptTokens,
           completionTokens: rawOutput.completionTokens,
           totalTokens: rawOutput.totalTokens,
+          cacheReadTokens: rawOutput.cacheReadTokens ?? null,
+          cacheWriteTokens: rawOutput.cacheWriteTokens ?? null,
           latencyMs
         }
       };

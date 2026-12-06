@@ -291,6 +291,10 @@ export type CreditDeductionOperation =
   | 'evaluation'
   | 'ai_detection'
   | 'assistant_chat'
+  | 'co_teacher_turn'
+  | 'co_teacher_ocr'
+  | 'co_teacher_audio'
+  | 'co_teacher_summary'
   | 'partner_api:ocr'
   | 'partner_api:grade_single'
   | 'partner_api:grade_paper'
@@ -304,6 +308,14 @@ function getCreditTransactionNote(operation: CreditDeductionOperation): string {
       return 'Academic Integrity AI Screening';
     case 'assistant_chat':
       return 'Ask EdumenAI Writing Assistant';
+    case 'co_teacher_turn':
+      return 'EdumenAI Co-Teacher Coaching Turn';
+    case 'co_teacher_ocr':
+      return 'EdumenAI Co-Teacher Handwriting OCR';
+    case 'co_teacher_audio':
+      return 'EdumenAI Co-Teacher Audio Transcription';
+    case 'co_teacher_summary':
+      return 'EdumenAI Co-Teacher Session Summary';
     case 'partner_api:ocr':
       return 'Partner API OCR';
     case 'partner_api:grade_single':

@@ -55,6 +55,8 @@ function formatTaskBadge(taskType: ClonedPromptSlotView['taskType']): string {
       return 'Integrity';
     case 'chat':
       return 'Chat Assistant';
+    case 'co_teacher':
+      return 'Co-Teacher';
   }
 }
 

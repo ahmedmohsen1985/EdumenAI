@@ -141,6 +141,12 @@ const TASK_META: Record<AiTaskType, TaskMeta> = {
     title: 'Ask EdumenAI Chat',
     subtitle: 'Interactive Floating Writing Assistant Tutor (Multi-Turn Chat)',
     icon: MessageSquare
+  },
+  co_teacher: {
+    taskType: 'co_teacher',
+    title: 'EdumenAI Co-Teacher',
+    subtitle: 'One-to-One Socratic Writing Coach (Multimodal + Prompt Cache)',
+    icon: Sparkles
   }
 };
 
@@ -295,6 +301,16 @@ export function AiSettingsManager(): React.ReactElement {
         fallbackEnabled: false,
         fallbackProvider: 'google',
         fallbackModel: 'gemini-2.5-flash',
+        thinkingEffort: '',
+        maxTokens: '1200',
+        isActive: true
+      },
+      co_teacher: {
+        provider: 'anthropic',
+        model: 'claude-sonnet-4-6',
+        fallbackEnabled: false,
+        fallbackProvider: 'openrouter',
+        fallbackModel: 'anthropic/claude-sonnet-4',
         thinkingEffort: '',
         maxTokens: '1200',
         isActive: true

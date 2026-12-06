@@ -61,6 +61,7 @@ export async function callGoogleAdapter({
   apiKey,
   model,
   systemPrompt,
+  dynamicSystemSuffix,
   userPrompt,
   messages: chatMessages,
   file,
@@ -83,10 +84,19 @@ export async function callGoogleAdapter({
           { text: userPrompt }
         ]
       : Array.isArray(chatMessages) && chatMessages.length > 0
-        ? chatMessages.map((turn) => ({
-            role: turn.role === 'assistant' ? 'model' : 'user',
-            parts: [{ text: turn.content }]
-          }))
+        ? chatMessages.map((turn) => {
+            const parts: Array<Record<string, unknown>> = [];
+            if (Array.isArray(turn.files) && turn.files.length > 0) {
+              for (const f of turn.files) {
+                parts.push({ inlineData: { data: f.base64, mimeType: f.mimeType } });
+              }
+            }
+            parts.push({ text: turn.content });
+            return {
+              role: turn.role === 'assistant' ? 'model' : 'user',
+              parts
+            };
+          })
         : [{ role: 'user', parts: [{ text: userPrompt }] }];
 
   const reqConfig: GenerateContentConfig = {
@@ -95,8 +105,13 @@ export async function callGoogleAdapter({
     abortSignal: AbortSignal.timeout(timeoutMs)
   };
 
-  if (systemPrompt) {
-    reqConfig.systemInstruction = systemPrompt;
+  const effectiveSystem =
+    systemPrompt && dynamicSystemSuffix && dynamicSystemSuffix.trim()
+      ? `${systemPrompt}\n\n${dynamicSystemSuffix.trim()}`
+      : systemPrompt;
+
+  if (effectiveSystem) {
+    reqConfig.systemInstruction = effectiveSystem;
   }
   if (jsonSchema) {
     reqConfig.responseMimeType = 'application/json';

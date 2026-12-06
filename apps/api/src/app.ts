@@ -21,6 +21,7 @@ import adminRoutes from './routes/admin.routes.js';
 import paperGraderRoutes from './routes/paper-grader.routes.js';
 import { partnerKeysRouter, partnerV1Router } from './routes/partner-api.routes.js';
 import assistantRoutes from './routes/assistant.routes.js';
+import coTeacherRoutes from './routes/co-teacher.routes.js';
 
 function resolveCorsOptions(): cors.CorsOptions {
   if (!env.corsOrigin || env.corsOrigin === '*') {
@@ -40,10 +41,14 @@ export function createApp(): Express {
   const app = express();
 
   app.set('trust proxy', 1);
-  app.use(helmet());
+  app.use(
+    helmet({
+      crossOriginResourcePolicy: { policy: 'cross-origin' }
+    })
+  );
   app.use(cors(resolveCorsOptions()));
-  app.use(express.json({ limit: '10mb' }));
-  app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+  app.use(express.json({ limit: '30mb' }));
+  app.use(express.urlencoded({ extended: true, limit: '30mb' }));
   app.use(attachAuthMiddleware);
 
   // Routes
@@ -58,6 +63,7 @@ export function createApp(): Express {
   app.use('/api/v1/partner', partnerV1Router);
   app.use('/api/partner-keys', partnerKeysRouter);
   app.use('/api/assistant', assistantRoutes);
+  app.use('/api/co-teacher', coTeacherRoutes);
   app.use('/api/reports', reportsRoutes);
   app.use('/api/admin', adminRoutes);
 

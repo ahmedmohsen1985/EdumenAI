@@ -345,7 +345,10 @@ export function LivePreviewPane({
     isPreview: true,
     exerciseTitle,
     totalMarks,
-    promptMeta
+    promptMeta,
+    isComprehension: templateSchema.blocks.some(
+      (b) => b.type === 'comprehension_section' || b.type === 'listening_audio_player'
+    )
   };
 
   return (

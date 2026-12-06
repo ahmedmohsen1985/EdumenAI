@@ -460,6 +460,18 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
     [comprehensionQuestions, values]
   );
 
+  const hasActionButtonBlock = useMemo(
+    () => Boolean(filteredTemplateSchema?.blocks.some((b) => b.type === 'action_button')),
+    [filteredTemplateSchema]
+  );
+
+  const interactivePdfEnabled = useMemo(() => {
+    const evalBlock = filteredTemplateSchema?.blocks.find(
+      (b) => b.type === 'examiner_evaluation'
+    );
+    return evalBlock?.bindings?.enablePdfDownload !== false;
+  }, [filteredTemplateSchema]);
+
   const draftStorageKey = useMemo(() => {
     if (!user?.id) return null;
     return `edumenai_interactive_draft_${code}_${user.id}`;
@@ -580,6 +592,18 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
     async ({ block }) => {
       if (!exercise || !filteredTemplateSchema || !user) return;
       setSubmitError(null);
+
+      if (isComprehensionExercise) {
+        if (interactiveProgress.missingNums.length > 0) {
+          setSubmitError({
+            message: `Please answer every question before submitting. Still to answer: ${interactiveProgress.missingNums.join(', ')}`
+          });
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+          return;
+        }
+        setConfirmInteractiveSubmit(true);
+        return;
+      }
 
       // 1. Validate required blocks (excluding suppressed legacy student identity inputs)
       const nextErrors: BlockFieldErrors = {};
@@ -731,6 +755,8 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
       code,
       exercise,
       filteredTemplateSchema,
+      interactiveProgress.missingNums,
+      isComprehensionExercise,
       isIntegrityActive,
       meta,
       rawOcrTexts,
@@ -979,6 +1005,11 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
     totalMarks: exercise.totalMarks,
     promptMeta: exercise.promptMeta,
     interactiveState,
+    isComprehension: isComprehensionExercise,
+    interactiveProgress,
+    confirmInteractiveSubmit,
+    onCancelInteractiveSubmit: () => setConfirmInteractiveSubmit(false),
+    onConfirmInteractiveSubmit: handleInteractiveSubmit,
     audioBaseUrl: getApiBaseUrl(),
     onRetryInference: isComprehensionExercise ? handleRetryInference : undefined,
     retryingQuestionId
@@ -1293,14 +1324,16 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
                 </button>
               ) : (
                 <>
-                  <button
-                    type="button"
-                    onClick={handleDownloadInteractivePdf}
-                    className="glass-btn-primary"
-                  >
-                    <Download className="h-4 w-4" />
-                    Download PDF Report
-                  </button>
+                  {interactivePdfEnabled && (
+                    <button
+                      type="button"
+                      onClick={handleDownloadInteractivePdf}
+                      className="glass-btn-primary"
+                    >
+                      <Download className="h-4 w-4" />
+                      Download PDF Report
+                    </button>
+                  )}
                   {interactiveState.reportId && (
                     <Link
                       href={`/reports/${encodeURIComponent(interactiveState.reportId)}`}
@@ -1388,8 +1421,8 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
         <TemplateRenderer template={filteredTemplateSchema} ctx={ctx} />
       </div>
 
-      {/* Sticky Bottom Interactive Submit Bar */}
-      {isComprehensionExercise && !interactiveState && (
+      {/* Sticky Bottom Interactive Submit Bar (legacy fallback if no action_button block) */}
+      {isComprehensionExercise && !interactiveState && !hasActionButtonBlock && (
         <div className="sticky bottom-4 z-30 mt-6">
           <div className="glass-panel-strong border border-zinc-300/90 px-4 py-3.5 shadow-glass-lg sm:px-5">
             {confirmInteractiveSubmit ? (

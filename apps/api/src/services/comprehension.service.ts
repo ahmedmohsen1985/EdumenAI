@@ -1137,14 +1137,37 @@ function buildMarkingReportForStorage(params: {
   };
 }
 
-function extractTelegramTargetIdsFromTemplate(template: TemplateConfig): string[] | undefined {
+function resolveInteractiveExaminerConfig(
+  template: TemplateConfig,
+  promptEntries: PromptEntry[]
+): {
+  customGuidancePrompts: PromptEntry[];
+  enableTelegramSend: boolean;
+  telegramTargetIds: string[] | undefined;
+} {
   const evalBlock = template.blocks.find((b) => b.type === 'examiner_evaluation');
-  const ids = evalBlock?.bindings?.telegramTargetIds;
-  if (Array.isArray(ids) && ids.length > 0) {
-    const cleaned = ids.filter((id): id is string => typeof id === 'string' && id.trim().length > 0);
-    return cleaned.length > 0 ? cleaned : undefined;
-  }
-  return undefined;
+  const boundKeys = (evalBlock?.bindings?.promptKeys ?? [])
+    .map((k) => k.trim())
+    .filter(Boolean);
+
+  const customGuidancePrompts =
+    boundKeys.length > 0
+      ? boundKeys
+          .map((k) => promptEntries.find((e) => e.key === k))
+          .filter((e): e is PromptEntry => Boolean(e))
+      : promptEntries.filter((e) => e.taskType === 'evaluation');
+
+  const enableTelegramSend = evalBlock?.bindings?.enableTelegramSend !== false;
+  const rawTargetIds = evalBlock?.bindings?.telegramTargetIds;
+  const cleanedTargetIds = Array.isArray(rawTargetIds)
+    ? rawTargetIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+    : [];
+
+  return {
+    customGuidancePrompts,
+    enableTelegramSend,
+    telegramTargetIds: cleanedTargetIds.length > 0 ? cleanedTargetIds : undefined
+  };
 }
 
 function dispatchFinishTelegramNotifications(params: {
@@ -1155,11 +1178,16 @@ function dispatchFinishTelegramNotifications(params: {
   exerciseTitle: string;
   exerciseOwnerId: string | null;
   templateSchema: TemplateConfig;
+  promptEntries: PromptEntry[];
   report: MarkingReport;
   finalText: string;
   integrityLog: IntegrityLog | null;
 }): void {
-  const targetIds = extractTelegramTargetIdsFromTemplate(params.templateSchema);
+  const config = resolveInteractiveExaminerConfig(params.templateSchema, params.promptEntries);
+  if (!config.enableTelegramSend) {
+    return;
+  }
+  const targetIds = config.telegramTargetIds;
   const studentTg = params.studentUser?.telegramId?.trim() || undefined;
   const parentTg = params.studentUser?.parentTelegramId?.trim() || undefined;
 
@@ -1247,17 +1275,21 @@ export async function submitInteractiveComprehension(params: {
     latencyMs: null
   };
 
+  const examinerConfig = resolveInteractiveExaminerConfig(
+    resolved.templateSchema,
+    resolved.promptEntries
+  );
+
   if (aiBoxCount > 0 && hasNonEmptyAiAnswer) {
     if (!isPreview && params.user) {
       await checkCreditEligibility(params.user, resolvedInstructorId);
     }
 
-    const customGuidancePrompts = resolved.promptEntries.filter((e) => e.taskType === 'evaluation');
     const systemPrompt = buildExaminerSystemPrompt({
       paperTitle: resolved.exercise.title,
       skill: resolved.exercise.skill,
       sections,
-      customGuidancePrompts
+      customGuidancePrompts: examinerConfig.customGuidancePrompts
     });
 
     const evalOverrideInstructorId =
@@ -1531,7 +1563,7 @@ export async function submitInteractiveComprehension(params: {
     }
   }
 
-  if (stage === 'finished' && !isPreview) {
+  if (stage === 'finished' && !isPreview && examinerConfig.enableTelegramSend) {
     dispatchFinishTelegramNotifications({
       studentUser: params.user,
       studentName: params.user?.name?.trim() || 'Student',
@@ -1540,6 +1572,7 @@ export async function submitInteractiveComprehension(params: {
       exerciseTitle: resolved.exercise.title,
       exerciseOwnerId: resolved.exercise.ownerId,
       templateSchema: resolved.templateSchema,
+      promptEntries: resolved.promptEntries,
       report: markingReport,
       finalText: summaryText,
       integrityLog: params.integrityLog ?? null
@@ -1692,12 +1725,15 @@ export async function retryInteractiveInference(params: {
     await checkCreditEligibility(params.user, ctx.submission.instructorId ?? ctx.submission.exercise.ownerId);
   }
 
-  const customGuidancePrompts = ctx.resolved.promptEntries.filter((e) => e.taskType === 'evaluation');
+  const examinerConfig = resolveInteractiveExaminerConfig(
+    ctx.resolved.templateSchema,
+    ctx.resolved.promptEntries
+  );
   const systemPrompt = buildExaminerSystemPrompt({
     paperTitle: ctx.submission.exercise.title,
     skill: ctx.interactiveState.skill,
     sections: ctx.sections,
-    customGuidancePrompts
+    customGuidancePrompts: examinerConfig.customGuidancePrompts
   });
   const retryMessage = buildRetryUserMessage(q, qState, trimmedAnswer);
 
@@ -1850,7 +1886,7 @@ export async function retryInteractiveInference(params: {
     }
   }
 
-  if (nextStage === 'finished' && !ctx.submission.isPreview) {
+  if (nextStage === 'finished' && !ctx.submission.isPreview && examinerConfig.enableTelegramSend) {
     dispatchFinishTelegramNotifications({
       studentUser: ctx.submission.student ?? params.user,
       studentName: ctx.submission.studentName,
@@ -1859,6 +1895,7 @@ export async function retryInteractiveInference(params: {
       exerciseTitle: ctx.submission.exercise.title,
       exerciseOwnerId: ctx.submission.exercise.ownerId,
       templateSchema: ctx.resolved.templateSchema,
+      promptEntries: ctx.resolved.promptEntries,
       report: updatedReportData,
       finalText: ctx.submission.finalText,
       integrityLog: (ctx.submission.integrityLog as IntegrityLog | null) ?? null
@@ -1960,6 +1997,7 @@ export async function finishInteractiveAttempt(params: {
         exerciseTitle: ctx.submission.exercise.title,
         exerciseOwnerId: ctx.submission.exercise.ownerId,
         templateSchema: ctx.resolved.templateSchema,
+        promptEntries: ctx.resolved.promptEntries,
         report: updatedReportData,
         finalText: ctx.submission.finalText,
         integrityLog: (ctx.submission.integrityLog as IntegrityLog | null) ?? null

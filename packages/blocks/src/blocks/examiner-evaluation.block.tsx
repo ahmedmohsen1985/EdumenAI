@@ -53,12 +53,12 @@ function ExaminerEvaluationBlockRuntime({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold">
-          {contentMax !== undefined && (
+          {!ctx.isComprehension && contentMax !== undefined && (
             <span className="glass-pill">
               Content /{contentMax}
             </span>
           )}
-          {languageMax !== undefined && (
+          {!ctx.isComprehension && languageMax !== undefined && (
             <span className="glass-pill">
               Language /{languageMax}
             </span>

@@ -47,6 +47,11 @@ export interface BlockRuntimeContext {
   totalMarks: number;
   promptMeta: PublicPromptMeta[];
   interactiveState?: InteractiveAttemptResponse | null;
+  isComprehension?: boolean;
+  interactiveProgress?: { done: number; total: number; missingNums: string[] };
+  confirmInteractiveSubmit?: boolean;
+  onCancelInteractiveSubmit?: () => void;
+  onConfirmInteractiveSubmit?: () => Promise<void>;
   audioBaseUrl?: string;
   onRetryInference?: (questionId: string, answer: string) => Promise<void>;
   retryingQuestionId?: string | null;

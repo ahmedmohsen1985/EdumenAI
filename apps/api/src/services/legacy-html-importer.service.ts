@@ -536,6 +536,45 @@ export async function parseLegacyComprehensionHtml(
   const declaredTotalMarks = extractJsNumberConst(html, 'TOTAL_MARKS');
   const totalMarks = declaredTotalMarks ?? (computedMarks > 0 ? computedMarks : skill === 'LISTENING' ? 40 : 60);
 
+  blocks.push({
+    id: 'examiner_eval_1',
+    type: 'examiner_evaluation',
+    label: 'AI Examiner Evaluation',
+    order: blockOrder,
+    width: 'full',
+    required: false,
+    props: {
+      reportTitle: title,
+      totalMarks
+    },
+    bindings: {
+      promptKeys: ['comprehension_examiner_guidance'],
+      enablePdfDownload: true,
+      enableTelegramSend: true,
+      telegramTargetIds: []
+    }
+  });
+  blockOrder += 1;
+
+  blocks.push({
+    id: 'submit_action_1',
+    type: 'action_button',
+    label: 'Submit Answers for Marking',
+    order: blockOrder,
+    width: 'full',
+    required: false,
+    props: {
+      variant: 'primary',
+      action: 'run_evaluation',
+      loadingLabel: 'Marking Answers...',
+      sticky: true
+    },
+    bindings: {
+      targetActionBlockId: 'examiner_eval_1'
+    }
+  });
+  blockOrder += 1;
+
   const templateSchema = TemplateSchema.parse({
     schemaVersion: 1,
     settings: {

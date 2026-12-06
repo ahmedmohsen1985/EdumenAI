@@ -228,6 +228,14 @@ export function BlockInspector({
     [allBlocks]
   );
 
+  const isComprehensionTemplate = useMemo(
+    () =>
+      allBlocks.some(
+        (b) => b.type === 'comprehension_section' || b.type === 'listening_audio_player'
+      ),
+    [allBlocks]
+  );
+
   const presetFileInputRef = useRef<HTMLInputElement | null>(null);
   const [isCompressingPreset, setIsCompressingPreset] = useState<boolean>(false);
   const [presetError, setPresetError] = useState<string | null>(null);
@@ -737,38 +745,51 @@ export function BlockInspector({
             />
           </div>
 
-          <div className="grid grid-cols-3 gap-2">
+          {isComprehensionTemplate ? (
             <div className="space-y-1">
-              <label className="block text-[11px] font-semibold text-zinc-700">Total</label>
+              <label className="block text-[11px] font-semibold text-zinc-700">Total Marks</label>
               <input
                 type="number"
                 min={1}
-                value={numProp('totalMarks', '23')}
-                onChange={(e) => updateProp('totalMarks', Number(e.target.value) || 23)}
+                value={numProp('totalMarks', '40')}
+                onChange={(e) => updateProp('totalMarks', Number(e.target.value) || 40)}
                 className="glass-input w-full !px-2.5 !py-1.5 !text-xs"
               />
             </div>
-            <div className="space-y-1">
-              <label className="block text-[11px] font-semibold text-zinc-700">Content</label>
-              <input
-                type="number"
-                min={1}
-                value={numProp('contentMax', '8')}
-                onChange={(e) => updateProp('contentMax', Number(e.target.value) || 8)}
-                className="glass-input w-full !px-2.5 !py-1.5 !text-xs"
-              />
+          ) : (
+            <div className="grid grid-cols-3 gap-2">
+              <div className="space-y-1">
+                <label className="block text-[11px] font-semibold text-zinc-700">Total</label>
+                <input
+                  type="number"
+                  min={1}
+                  value={numProp('totalMarks', '23')}
+                  onChange={(e) => updateProp('totalMarks', Number(e.target.value) || 23)}
+                  className="glass-input w-full !px-2.5 !py-1.5 !text-xs"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="block text-[11px] font-semibold text-zinc-700">Content</label>
+                <input
+                  type="number"
+                  min={1}
+                  value={numProp('contentMax', '8')}
+                  onChange={(e) => updateProp('contentMax', Number(e.target.value) || 8)}
+                  className="glass-input w-full !px-2.5 !py-1.5 !text-xs"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="block text-[11px] font-semibold text-zinc-700">Language</label>
+                <input
+                  type="number"
+                  min={1}
+                  value={numProp('languageMax', '15')}
+                  onChange={(e) => updateProp('languageMax', Number(e.target.value) || 15)}
+                  className="glass-input w-full !px-2.5 !py-1.5 !text-xs"
+                />
+              </div>
             </div>
-            <div className="space-y-1">
-              <label className="block text-[11px] font-semibold text-zinc-700">Language</label>
-              <input
-                type="number"
-                min={1}
-                value={numProp('languageMax', '15')}
-                onChange={(e) => updateProp('languageMax', Number(e.target.value) || 15)}
-                className="glass-input w-full !px-2.5 !py-1.5 !text-xs"
-              />
-            </div>
-          </div>
+          )}
 
           {/* Prompt Keys Multi-Select */}
           {(() => {
@@ -875,58 +896,68 @@ export function BlockInspector({
                     evaluation prompts, then link them here.
                   </p>
                 )}
+
+                {isComprehensionTemplate && (
+                  <p className="text-[11px] leading-relaxed text-zinc-500">
+                    Linked prompts apply as examiner standardisation guidance alongside per-question
+                    mark schemes, while keeping strict JSON scoring and 2-try inference protection
+                    intact.
+                  </p>
+                )}
               </div>
             );
           })()}
 
-          {/* Input Field Map */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <label className="text-xs font-semibold text-zinc-700">Input Field Mapping</label>
-              <button
-                type="button"
-                onClick={() =>
-                  updateBinding('inputFieldMap', inferInputFieldMapFromCanvas(allBlocks))
-                }
-                className="glass-btn-secondary !inline-flex !items-center !gap-1 !rounded-lg !px-2.5 !py-1 !text-[11px]"
-              >
-                <Wand2 className="h-3 w-3" />
-                Auto-Wire from Canvas
-              </button>
+          {/* Input Field Map (Writing templates only) */}
+          {!isComprehensionTemplate && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-semibold text-zinc-700">Input Field Mapping</label>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateBinding('inputFieldMap', inferInputFieldMapFromCanvas(allBlocks))
+                  }
+                  className="glass-btn-secondary !inline-flex !items-center !gap-1 !rounded-lg !px-2.5 !py-1 !text-[11px]"
+                >
+                  <Wand2 className="h-3 w-3" />
+                  Auto-Wire from Canvas
+                </button>
+              </div>
+              <div className="space-y-2 rounded-xl border border-white/80 bg-white/60 p-2.5 backdrop-blur-sm">
+                {FIELD_MAP_KEYS.map((item) => {
+                  const map = block.bindings?.inputFieldMap ?? {};
+                  return (
+                    <div key={item.key} className="grid grid-cols-2 items-center gap-2">
+                      <span className="truncate text-[11px] font-medium text-zinc-600">
+                        {item.label}
+                      </span>
+                      <select
+                        value={map[item.key] ?? ''}
+                        onChange={(e) => {
+                          const nextMap = { ...map };
+                          if (e.target.value) {
+                            nextMap[item.key] = e.target.value;
+                          } else {
+                            delete nextMap[item.key];
+                          }
+                          updateBinding('inputFieldMap', nextMap);
+                        }}
+                        className="glass-input !rounded-lg !px-2 !py-1 !text-[11px]"
+                      >
+                        <option value="">(Auto fallback)</option>
+                        {canvasFieldKeys.map((fk) => (
+                          <option key={fk.fieldKey} value={fk.fieldKey}>
+                            {fk.fieldKey}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
-            <div className="space-y-2 rounded-xl border border-white/80 bg-white/60 p-2.5 backdrop-blur-sm">
-              {FIELD_MAP_KEYS.map((item) => {
-                const map = block.bindings?.inputFieldMap ?? {};
-                return (
-                  <div key={item.key} className="grid grid-cols-2 items-center gap-2">
-                    <span className="truncate text-[11px] font-medium text-zinc-600">
-                      {item.label}
-                    </span>
-                    <select
-                      value={map[item.key] ?? ''}
-                      onChange={(e) => {
-                        const nextMap = { ...map };
-                        if (e.target.value) {
-                          nextMap[item.key] = e.target.value;
-                        } else {
-                          delete nextMap[item.key];
-                        }
-                        updateBinding('inputFieldMap', nextMap);
-                      }}
-                      className="glass-input !rounded-lg !px-2 !py-1 !text-[11px]"
-                    >
-                      <option value="">(Auto fallback)</option>
-                      {canvasFieldKeys.map((fk) => (
-                        <option key={fk.fieldKey} value={fk.fieldKey}>
-                          {fk.fieldKey}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
+          )}
 
           {/* Delivery & Telegram Targets */}
           <div className="space-y-2">
@@ -1206,6 +1237,17 @@ export function BlockInspector({
               ))}
             </select>
           </div>
+          {isComprehensionTemplate && (
+            <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-zinc-700">
+              <input
+                type="checkbox"
+                checked={block.props?.sticky !== false}
+                onChange={(e) => updateProp('sticky', e.target.checked)}
+                className="h-3.5 w-3.5 rounded border-zinc-300 text-zinc-900"
+              />
+              Pin as Sticky Bottom Bar (with answer progress)
+            </label>
+          )}
         </div>
       )}
 

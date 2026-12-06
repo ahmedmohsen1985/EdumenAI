@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import type {
   AiProviderId,
   AssistantAdminConfig,
@@ -26,6 +26,7 @@ import {
   Trash2,
   Zap
 } from 'lucide-react';
+import { searchAdminAiModels } from '../../lib/admin-settings-api';
 import {
   createAssistantProfileAdmin,
   createProfileKnowledgeEntry,
@@ -38,6 +39,7 @@ import {
   updateAssistantProfileAdmin,
   updateProfileKnowledgeEntry
 } from '../../lib/assistant-api';
+import { ModelSearchCombobox, type ModelSearchCapability } from '../ai/ModelSearchCombobox';
 
 interface ProfileFormState {
   slug: string;
@@ -49,13 +51,25 @@ interface ProfileFormState {
   welcomeMessage: string;
   systemPrompt: string;
   quickQuestionsText: string;
-  highlightTagsText: string;
   providerOverride: AiProviderId | '';
   modelOverride: string;
   isEnabled: boolean;
   isDefault: boolean;
   sortOrder: string;
 }
+
+const MODEL_PRESETS_BY_PROVIDER: Record<AiProviderId, string[]> = {
+  google: ['gemini-2.5-flash', 'gemini-2.5-pro'],
+  openai: ['gpt-4o', 'gpt-4o-mini'],
+  anthropic: ['claude-sonnet-4-20250514', 'claude-3-7-sonnet-20250219'],
+  openrouter: [
+    'anthropic/claude-sonnet-4.6',
+    'anthropic/claude-sonnet-4',
+    'google/gemini-2.5-flash',
+    'google/gemini-2.5-pro',
+    'openai/gpt-4o'
+  ]
+};
 
 interface KnowledgeFormState {
   category: AssistantKnowledgeCategory;
@@ -127,7 +141,6 @@ const EMPTY_NEW_FORM: ProfileFormState = {
   welcomeMessage: '',
   systemPrompt: '',
   quickQuestionsText: '',
-  highlightTagsText: '',
   providerOverride: '',
   modelOverride: '',
   isEnabled: true,
@@ -146,7 +159,6 @@ function profileToForm(profile: AssistantProfileAdmin): ProfileFormState {
     welcomeMessage: profile.welcomeMessage,
     systemPrompt: profile.systemPrompt,
     quickQuestionsText: profile.quickQuestions.join('\n'),
-    highlightTagsText: profile.highlightTags.join(', '),
     providerOverride: profile.providerOverride ?? '',
     modelOverride: profile.modelOverride ?? '',
     isEnabled: profile.isEnabled,
@@ -193,6 +205,12 @@ export function AssistantSettingsCard(): React.ReactElement {
   const [kbDeletingId, setKbDeletingId] = useState<string | null>(null);
   const [kbError, setKbError] = useState<string | null>(null);
   const [kbSuccess, setKbSuccess] = useState<string | null>(null);
+
+  const fetchAdminCatalog = useCallback(
+    (params: { query: string; capability: ModelSearchCapability; refresh: boolean }) =>
+      searchAdminAiModels(params),
+    []
+  );
 
   useEffect(() => {
     let active = true;
@@ -417,16 +435,10 @@ export function AssistantSettingsCard(): React.ReactElement {
         .filter(Boolean)
         .slice(0, 8);
 
-      const highlightTags = form.highlightTagsText
-        .split(/[,\n]+/)
-        .map((t) => t.trim().toUpperCase())
-        .filter(Boolean)
-        .slice(0, 30);
-
       const sortNum = Number(form.sortOrder);
       const safeSortOrder = Number.isFinite(sortNum) && sortNum >= 0 ? Math.round(sortNum) : 0;
 
-      const payload = {
+      const basePayload = {
         slug: form.slug.trim().toLowerCase(),
         name: form.name.trim(),
         skill: (form.skill || null) as ExerciseSkill | null,
@@ -436,7 +448,6 @@ export function AssistantSettingsCard(): React.ReactElement {
         welcomeMessage: form.welcomeMessage.trim(),
         systemPrompt: form.systemPrompt.trim(),
         quickQuestions,
-        highlightTags,
         providerOverride: (form.providerOverride || null) as AiProviderId | null,
         modelOverride: form.providerOverride ? form.modelOverride.trim() || null : null,
         isEnabled: form.isEnabled,
@@ -446,9 +457,9 @@ export function AssistantSettingsCard(): React.ReactElement {
 
       let saved: AssistantProfileAdmin;
       if (selectedId === 'NEW') {
-        saved = await createAssistantProfileAdmin(payload);
+        saved = await createAssistantProfileAdmin({ ...basePayload, highlightTags: [] });
       } else {
-        saved = await updateAssistantProfileAdmin(selectedId, payload);
+        saved = await updateAssistantProfileAdmin(selectedId, basePayload);
       }
 
       const refreshed = await fetchAssistantProfilesAdmin({ force: true });
@@ -797,40 +808,33 @@ export function AssistantSettingsCard(): React.ReactElement {
                   />
                 </div>
 
-                <div className="space-y-4">
-                  <div className="space-y-1.5">
-                    <label className="block text-xs font-semibold text-zinc-700">
-                      Highlight Tags (comma-separated, optional)
-                    </label>
-                    <input
-                      type="text"
-                      value={form.highlightTagsText}
-                      onChange={(e) =>
-                        setForm((prev) => ({ ...prev, highlightTagsText: e.target.value }))
-                      }
-                      placeholder="ECHO, MIRROR, OPPOSITE, LOGIC"
-                      className="glass-input font-mono text-xs"
-                    />
+                {/* Optional Per-Profile AI Model Override */}
+                <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-4 space-y-3">
+                  <div>
+                    <p className="text-xs font-semibold text-zinc-800">
+                      Optional AI Model Override
+                    </p>
                     <p className="text-[11px] text-zinc-500">
-                      Bracketed tags like <code>[ECHO]</code>, <code>[MIRROR]</code>,{' '}
-                      <code>[LAYERING]</code> render as styled badges in replies.
+                      Leave as Inherit Global Chat Route, or choose a provider and search/select a
+                      specific model for this assistant.
                     </p>
                   </div>
 
-                  {/* Optional Per-Profile AI Model Override */}
-                  <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-3.5 space-y-2.5">
-                    <p className="text-xs font-semibold text-zinc-800">
-                      Optional AI Model Override (leave blank to inherit global Chat route)
-                    </p>
-                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div className="space-y-2.5">
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-zinc-600">
+                        Provider
+                      </label>
                       <select
                         value={form.providerOverride}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          const nextProvider = e.target.value as AiProviderId | '';
                           setForm((prev) => ({
                             ...prev,
-                            providerOverride: e.target.value as AiProviderId | ''
-                          }))
-                        }
+                            providerOverride: nextProvider,
+                            modelOverride: nextProvider ? prev.modelOverride : ''
+                          }));
+                        }}
                         className="glass-input !py-2 !text-xs"
                       >
                         <option value="">Inherit Global Chat Route</option>
@@ -839,17 +843,50 @@ export function AssistantSettingsCard(): React.ReactElement {
                         <option value="openai">OpenAI</option>
                         <option value="anthropic">Anthropic Claude</option>
                       </select>
+                    </div>
 
-                      <input
-                        type="text"
-                        disabled={!form.providerOverride}
-                        value={form.modelOverride}
-                        onChange={(e) =>
-                          setForm((prev) => ({ ...prev, modelOverride: e.target.value }))
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-zinc-600">
+                        Model ID
+                      </label>
+                      <ModelSearchCombobox
+                        value={form.providerOverride ? form.modelOverride || null : null}
+                        onChange={(modelId) =>
+                          setForm((prev) => ({ ...prev, modelOverride: modelId ?? '' }))
                         }
-                        placeholder="e.g. google/gemini-2.5-pro"
-                        className="glass-input !py-2 font-mono !text-xs"
+                        fetchModels={fetchAdminCatalog}
+                        capability="all"
+                        allowCustomInput
+                        compact
+                        disabled={!form.providerOverride}
+                        placeholder={
+                          form.providerOverride
+                            ? 'Search OpenRouter catalog or type model ID...'
+                            : 'Select a provider first to override model'
+                        }
+                        ariaLabel="Assistant AI Model Override"
                       />
+
+                      {form.providerOverride && (
+                        <div className="mt-2 flex flex-wrap gap-1.5">
+                          {MODEL_PRESETS_BY_PROVIDER[form.providerOverride].map((preset) => (
+                            <button
+                              key={preset}
+                              type="button"
+                              onClick={() =>
+                                setForm((prev) => ({ ...prev, modelOverride: preset }))
+                              }
+                              className={`rounded-lg border px-2 py-0.5 text-[10px] font-medium transition-colors ${
+                                form.modelOverride === preset
+                                  ? 'border-zinc-900 bg-zinc-900 text-white'
+                                  : 'border-zinc-200/80 bg-white/70 text-zinc-700 hover:border-zinc-400'
+                              }`}
+                            >
+                              {preset}
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   </div>
                 </div>

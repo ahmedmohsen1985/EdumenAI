@@ -21,7 +21,11 @@ const BUILTIN_TECHNIQUE_TAGS = new Set([
   'PURPOSE STATEMENT',
   'SUBHEADING',
   'PASSIVE',
-  'EXPERIENCE ADJ'
+  'EXPERIENCE ADJ',
+  'PILAR',
+  'TITCHY',
+  'ACTION',
+  'SIZE'
 ]);
 
 // EMOL semantic badge colors (Reading & Listening)

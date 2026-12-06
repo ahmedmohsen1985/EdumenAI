@@ -554,25 +554,44 @@ model AssistantConfig {
 }
 
 model AssistantProfile {
-  id               String         @id @default(cuid())
-  slug             String         @unique
+  id               String                    @id @default(cuid())
+  slug             String                    @unique
   name             String
   skill            ExerciseSkill?
   title            String
   subtitle         String
-  scopeNotice      String         @default("")
-  welcomeMessage   String         @db.Text
-  systemPrompt     String         @db.Text
+  scopeNotice      String                    @default("")
+  welcomeMessage   String                    @db.Text
+  systemPrompt     String                    @db.Text
   quickQuestions   Json
   highlightTags    Json?
   providerOverride String?
   modelOverride    String?
-  isEnabled        Boolean        @default(true)
-  isDefault        Boolean        @default(false)
-  sortOrder        Int            @default(0)
-  createdAt        DateTime       @default(now())
-  updatedAt        DateTime       @updatedAt
+  isEnabled        Boolean                   @default(true)
+  isDefault        Boolean                   @default(false)
+  sortOrder        Int                       @default(0)
+  createdAt        DateTime                  @default(now())
+  updatedAt        DateTime                  @updatedAt
+  knowledgeEntries AssistantKnowledgeEntry[]
 
   @@index([isEnabled, sortOrder])
   @@index([skill])
+}
+
+model AssistantKnowledgeEntry {
+  id        String           @id @default(cuid())
+  profileId String
+  profile   AssistantProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  category  String           @default("custom")
+  code      String
+  title     String
+  keywords  String[]         @default([])
+  content   String           @db.Text
+  isEnabled Boolean          @default(true)
+  sortOrder Int              @default(0)
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+
+  @@unique([profileId, code])
+  @@index([profileId, isEnabled, category])
 }

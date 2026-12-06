@@ -1,8 +1,11 @@
+import { logger } from '../../lib/logger.js';
 import {
   postJsonRequest,
   type AiAdapterParams,
   type AiAdapterResult
 } from '../errors/ai-gateway.error.js';
+
+const ANTHROPIC_MIN_CACHE_CHARS = 2500;
 
 interface AnthropicBlock {
   type?: string;
@@ -16,6 +19,8 @@ interface AnthropicResponse {
   usage?: {
     input_tokens?: number;
     output_tokens?: number;
+    cache_creation_input_tokens?: number;
+    cache_read_input_tokens?: number;
   };
 }
 
@@ -24,6 +29,7 @@ export async function callAnthropicAdapter({
   baseUrl,
   model,
   systemPrompt,
+  dynamicSystemContext,
   userPrompt,
   messages: chatMessages,
   file,
@@ -81,8 +87,20 @@ export async function callAnthropicAdapter({
     messages: anthropicMessages
   };
 
-  if (systemPrompt) {
-    body.system = systemPrompt;
+  const dynamicText = dynamicSystemContext?.trim() || '';
+  if (systemPrompt && systemPrompt.length >= ANTHROPIC_MIN_CACHE_CHARS) {
+    const systemBlocks: Array<Record<string, unknown>> = [
+      { type: 'text', text: systemPrompt, cache_control: { type: 'ephemeral' } }
+    ];
+    if (dynamicText) {
+      systemBlocks.push({ type: 'text', text: dynamicText });
+    }
+    body.system = systemBlocks;
+  } else {
+    const combinedSystem = [systemPrompt, dynamicText].filter(Boolean).join('\n\n');
+    if (combinedSystem) {
+      body.system = combinedSystem;
+    }
   }
 
   // Forced tool use guarantees schema-compliant JSON output on Anthropic models
@@ -103,12 +121,27 @@ export async function callAnthropicAdapter({
   const blocks = Array.isArray(data.content) ? data.content : [];
   const finishReason = data.stop_reason || 'end_turn';
 
+  const rawInput = typeof data.usage?.input_tokens === 'number' ? data.usage.input_tokens : null;
+  const cacheCreate =
+    typeof data.usage?.cache_creation_input_tokens === 'number'
+      ? data.usage.cache_creation_input_tokens
+      : 0;
+  const cacheRead =
+    typeof data.usage?.cache_read_input_tokens === 'number' ? data.usage.cache_read_input_tokens : 0;
+
   const promptTokens =
-    typeof data.usage?.input_tokens === 'number' ? data.usage.input_tokens : null;
+    rawInput !== null ? rawInput + cacheCreate + Math.round(cacheRead * 0.1) : null;
   const completionTokens =
     typeof data.usage?.output_tokens === 'number' ? data.usage.output_tokens : null;
   const totalTokens =
     promptTokens !== null && completionTokens !== null ? promptTokens + completionTokens : null;
+
+  if (cacheCreate > 0 || cacheRead > 0) {
+    logger.info(
+      { model, rawInput, cacheCreate, cacheRead, completionTokens, billablePromptTokens: promptTokens },
+      `[Anthropic Adapter] Cache usage for '${model}'`
+    );
+  }
 
   if (jsonSchema) {
     const toolBlock = blocks.find((b) => b.type === 'tool_use' && b.input);

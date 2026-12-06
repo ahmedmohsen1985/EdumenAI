@@ -90,6 +90,7 @@ export interface InvokeAiModelParams {
   taskType?: AiTaskType;
   operationName?: string;
   systemPrompt?: string;
+  dynamicSystemContext?: string | null;
   userPrompt?: string;
   messages?: AiChatTurn[] | null;
   file?: AiFilePayload | null;
@@ -121,6 +122,7 @@ export async function invokeAiModel({
   taskType = 'evaluation',
   operationName = 'AiOperation',
   systemPrompt = '',
+  dynamicSystemContext = null,
   userPrompt = '',
   messages = null,
   file = null,
@@ -221,6 +223,7 @@ export async function invokeAiModel({
         baseUrl,
         model,
         systemPrompt,
+        dynamicSystemContext,
         userPrompt,
         messages,
         file: resolvedFiles[0] ?? null,
@@ -314,6 +317,7 @@ export async function invokeAiModel({
       baseUrl: fallback.baseUrl,
       model: fbModel,
       systemPrompt,
+      dynamicSystemContext,
       userPrompt,
       messages,
       file: resolvedFiles[0] ?? null,

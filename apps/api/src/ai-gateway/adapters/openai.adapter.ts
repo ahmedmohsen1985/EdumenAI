@@ -21,6 +21,8 @@ function extractOpenAiMessageText(content: unknown): string {
   return '';
 }
 
+const OPENROUTER_MIN_CACHE_CHARS = 2500;
+
 interface OpenAiChatResponse {
   choices?: Array<{
     finish_reason?: string;
@@ -32,6 +34,9 @@ interface OpenAiChatResponse {
     prompt_tokens?: number;
     completion_tokens?: number;
     total_tokens?: number;
+    prompt_tokens_details?: {
+      cached_tokens?: number;
+    };
   };
 }
 
@@ -42,6 +47,7 @@ export async function callOpenAiCompatibleAdapter({
   baseUrl,
   model,
   systemPrompt,
+  dynamicSystemContext,
   userPrompt,
   messages: chatMessages,
   file,
@@ -102,22 +108,52 @@ export async function callOpenAiCompatibleAdapter({
     userContent = [...fileBlocks, { type: 'text', text: userPrompt }];
   }
 
-  const messages: Array<Record<string, unknown>> = [];
-  if (systemPrompt) {
-    messages.push({ role: 'system', content: systemPrompt });
-  }
-  if (Array.isArray(chatMessages) && chatMessages.length > 0 && resolvedFiles.length === 0) {
-    for (const turn of chatMessages) {
-      messages.push({ role: turn.role, content: turn.content });
+  const dynamicText = dynamicSystemContext?.trim() || '';
+  const isOpenRouterCacheControlModel =
+    provider === 'openrouter' && /^(anthropic\/|google\/gemini-)/i.test(model);
+
+  const buildMessages = (useCacheControl: boolean): Array<Record<string, unknown>> => {
+    const msgs: Array<Record<string, unknown>> = [];
+    if (
+      useCacheControl &&
+      isOpenRouterCacheControlModel &&
+      systemPrompt &&
+      systemPrompt.length >= OPENROUTER_MIN_CACHE_CHARS
+    ) {
+      const systemBlocks: Array<Record<string, unknown>> = [
+        { type: 'text', text: systemPrompt, cache_control: { type: 'ephemeral' } }
+      ];
+      if (dynamicText) {
+        systemBlocks.push({ type: 'text', text: dynamicText });
+      }
+      msgs.push({ role: 'system', content: systemBlocks });
+    } else {
+      const combinedSystem = [systemPrompt, dynamicText].filter(Boolean).join('\n\n');
+      if (combinedSystem) {
+        msgs.push({ role: 'system', content: combinedSystem });
+      }
     }
-  } else {
-    messages.push({ role: 'user', content: userContent });
-  }
+
+    if (Array.isArray(chatMessages) && chatMessages.length > 0 && resolvedFiles.length === 0) {
+      for (const turn of chatMessages) {
+        msgs.push({ role: turn.role, content: turn.content });
+      }
+    } else {
+      msgs.push({ role: 'user', content: userContent });
+    }
+    return msgs;
+  };
 
   const isOpenAiReasoningModel = provider === 'openai' && /^(o[134]|gpt-5)/i.test(model);
 
-  const buildPayload = (responseFormatMode: 'json_schema' | 'json_object' | 'none'): Record<string, unknown> => {
-    const payload: Record<string, unknown> = { model, messages };
+  const buildPayload = (
+    responseFormatMode: 'json_schema' | 'json_object' | 'none',
+    useCacheControl = true
+  ): Record<string, unknown> => {
+    const payload: Record<string, unknown> = {
+      model,
+      messages: buildMessages(useCacheControl)
+    };
 
     if (!isOpenAiReasoningModel) {
       payload.temperature = temperature;
@@ -205,9 +241,14 @@ export async function callOpenAiCompatibleAdapter({
           ? promptTokens + completionTokens
           : null;
 
+    const cachedTokens =
+      typeof usage?.prompt_tokens_details?.cached_tokens === 'number'
+        ? usage.prompt_tokens_details.cached_tokens
+        : null;
+
     if (usage || finishReason !== 'stop') {
       logger.info(
-        { provider, model, finishReason, promptTokens, completionTokens },
+        { provider, model, finishReason, promptTokens, cachedTokens, completionTokens },
         `[${provider} Adapter] Model '${model}' finish=${finishReason}`
       );
     }
@@ -225,15 +266,32 @@ export async function callOpenAiCompatibleAdapter({
     const data = await postJsonRequest(
       url,
       headers,
-      buildPayload(jsonSchema ? 'json_schema' : 'none'),
+      buildPayload(jsonSchema ? 'json_schema' : 'none', true),
       timeoutMs
     );
     return logAndExtract(data);
   } catch (err) {
-    // Some OpenRouter third-party models reject strict json_schema (400) while supporting json_object or plain JSON prompt.
-    // Retry on the exact same model with relaxed format header without altering model quality.
+    // Some OpenRouter third-party models reject strict json_schema or multipart cache_control (400).
+    // Retry cleanly on the exact same model with relaxed headers without altering model quality.
     const msgLower = String(err instanceof Error ? err.message : '').toLowerCase();
     const statusCode = err instanceof HttpJsonError ? err.statusCode : undefined;
+
+    const isCacheControlRejected =
+      provider === 'openrouter' &&
+      isOpenRouterCacheControlModel &&
+      statusCode === 400 &&
+      (msgLower.includes('cache_control') || msgLower.includes('content'));
+
+    if (isCacheControlRejected) {
+      const data = await postJsonRequest(
+        url,
+        headers,
+        buildPayload(jsonSchema ? 'json_schema' : 'none', false),
+        timeoutMs
+      );
+      return logAndExtract(data);
+    }
+
     const isSchemaHeaderRejected =
       provider === 'openrouter' &&
       Boolean(jsonSchema) &&
@@ -245,12 +303,12 @@ export async function callOpenAiCompatibleAdapter({
     if (!isSchemaHeaderRejected) throw err;
 
     try {
-      const data = await postJsonRequest(url, headers, buildPayload('json_object'), timeoutMs);
+      const data = await postJsonRequest(url, headers, buildPayload('json_object', true), timeoutMs);
       return logAndExtract(data);
     } catch (secondErr) {
       const secondStatus = secondErr instanceof HttpJsonError ? secondErr.statusCode : undefined;
       if (secondStatus === 400) {
-        const data = await postJsonRequest(url, headers, buildPayload('none'), timeoutMs);
+        const data = await postJsonRequest(url, headers, buildPayload('none', false), timeoutMs);
         return logAndExtract(data);
       }
       throw secondErr;

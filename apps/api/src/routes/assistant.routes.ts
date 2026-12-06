@@ -1,14 +1,22 @@
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import {
   AssistantChatRequestSchema,
+  CreateAssistantKnowledgeEntrySchema,
   CreateAssistantProfileSchema,
   UpdateAssistantConfigSchema,
+  UpdateAssistantKnowledgeEntrySchema,
   UpdateAssistantProfileSchema
 } from '@edumenai/shared';
 import { AiServiceError } from '../ai-gateway/index.js';
 import { logger } from '../lib/logger.js';
 import { adminAuthMiddleware } from '../middleware/admin-auth.middleware.js';
 import { requireAuth } from '../middleware/auth.middleware.js';
+import {
+  createKnowledgeEntry,
+  deleteKnowledgeEntry,
+  listKnowledgeEntries,
+  updateKnowledgeEntry
+} from '../services/assistant-knowledge.service.js';
 import {
   createAssistantProfile,
   deleteAssistantProfile,
@@ -163,6 +171,67 @@ router.delete(
     try {
       const id = String(req.params.id || '');
       const data = await deleteAssistantProfile(id);
+      res.json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// Admin-only Knowledge Base CRUD per assistant profile (zero-token dynamic retrieval)
+router.get(
+  '/admin/profiles/:profileId/knowledge',
+  adminAuthMiddleware,
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const profileId = String(req.params.profileId || '');
+      const data = await listKnowledgeEntries(profileId);
+      res.json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.post(
+  '/admin/profiles/:profileId/knowledge',
+  adminAuthMiddleware,
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const profileId = String(req.params.profileId || '');
+      const input = CreateAssistantKnowledgeEntrySchema.parse(req.body ?? {});
+      const data = await createKnowledgeEntry(profileId, input);
+      res.status(201).json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.put(
+  '/admin/profiles/:profileId/knowledge/:entryId',
+  adminAuthMiddleware,
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const profileId = String(req.params.profileId || '');
+      const entryId = String(req.params.entryId || '');
+      const input = UpdateAssistantKnowledgeEntrySchema.parse(req.body ?? {});
+      const data = await updateKnowledgeEntry(profileId, entryId, input);
+      res.json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.delete(
+  '/admin/profiles/:profileId/knowledge/:entryId',
+  adminAuthMiddleware,
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const profileId = String(req.params.profileId || '');
+      const entryId = String(req.params.entryId || '');
+      const data = await deleteKnowledgeEntry(profileId, entryId);
       res.json({ success: true, data });
     } catch (err) {
       next(err);

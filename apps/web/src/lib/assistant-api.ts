@@ -2,10 +2,13 @@ import type {
   AssistantAdminConfig,
   AssistantChatMessage,
   AssistantChatResponse,
+  AssistantKnowledgeEntry,
   AssistantProfileAdmin,
   AssistantPublicConfig,
+  CreateAssistantKnowledgeEntry,
   CreateAssistantProfile,
   UpdateAssistantConfig,
+  UpdateAssistantKnowledgeEntry,
   UpdateAssistantProfile
 } from '@edumenai/shared';
 import { adminFetch } from './admin-auth';
@@ -22,7 +25,8 @@ function unwrapData<T>(payload: unknown): T {
 export const ASSISTANT_CACHE_KEYS = {
   publicConfig: 'pub:assistant:config',
   adminConfig: 'admin:assistant:config',
-  adminProfiles: 'admin:assistant:profiles'
+  adminProfiles: 'admin:assistant:profiles',
+  profileKnowledge: (profileId: string) => `admin:assistant:kb:${profileId}`
 } as const;
 
 export async function fetchAssistantPublicConfig(
@@ -134,6 +138,69 @@ export async function deleteAssistantProfileAdmin(
   );
   const result = unwrapData<{ deleted: true; id: string }>(json);
   invalidateCache('pub:assistant:');
+  invalidateCache('admin:assistant:');
+  return result;
+}
+
+export async function fetchProfileKnowledgeEntries(
+  profileId: string,
+  options?: { force?: boolean }
+): Promise<AssistantKnowledgeEntry[]> {
+  return fetchWithCache(
+    ASSISTANT_CACHE_KEYS.profileKnowledge(profileId),
+    async () => {
+      const json = await adminFetch<AssistantKnowledgeEntry[]>(
+        `/api/assistant/admin/profiles/${encodeURIComponent(profileId)}/knowledge`,
+        { method: 'GET' }
+      );
+      return unwrapData<AssistantKnowledgeEntry[]>(json);
+    },
+    { ttlMs: 30_000, force: options?.force }
+  );
+}
+
+export async function createProfileKnowledgeEntry(
+  profileId: string,
+  input: CreateAssistantKnowledgeEntry
+): Promise<AssistantKnowledgeEntry> {
+  const json = await adminFetch<AssistantKnowledgeEntry>(
+    `/api/assistant/admin/profiles/${encodeURIComponent(profileId)}/knowledge`,
+    {
+      method: 'POST',
+      body: JSON.stringify(input)
+    }
+  );
+  const created = unwrapData<AssistantKnowledgeEntry>(json);
+  invalidateCache('admin:assistant:');
+  return created;
+}
+
+export async function updateProfileKnowledgeEntry(
+  profileId: string,
+  entryId: string,
+  input: UpdateAssistantKnowledgeEntry
+): Promise<AssistantKnowledgeEntry> {
+  const json = await adminFetch<AssistantKnowledgeEntry>(
+    `/api/assistant/admin/profiles/${encodeURIComponent(profileId)}/knowledge/${encodeURIComponent(entryId)}`,
+    {
+      method: 'PUT',
+      body: JSON.stringify(input)
+    }
+  );
+  const updated = unwrapData<AssistantKnowledgeEntry>(json);
+  invalidateCache('admin:assistant:');
+  return updated;
+}
+
+export async function deleteProfileKnowledgeEntry(
+  profileId: string,
+  entryId: string
+): Promise<{ deleted: true; id: string }> {
+  const json = await adminFetch<{ deleted: true; id: string }>(
+    `/api/assistant/admin/profiles/${encodeURIComponent(profileId)}/knowledge/${encodeURIComponent(entryId)}`,
+    { method: 'DELETE' }
+  );
+  const result = unwrapData<{ deleted: true; id: string }>(json);
   invalidateCache('admin:assistant:');
   return result;
 }

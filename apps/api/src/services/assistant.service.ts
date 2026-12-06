@@ -13,9 +13,15 @@ import {
   type UpdateAssistantProfile
 } from '@edumenai/shared';
 import { invokeAiModel } from '../ai-gateway/index.js';
+import { DEFAULT_READING_LISTENING_CORE_PROMPT } from '../data/assistant-defaults/reading-listening-prompt.js';
+import { DEFAULT_WRITING_SYSTEM_PROMPT } from '../data/assistant-defaults/writing-prompt.js';
 import { appCache } from '../lib/cache.js';
 import { logger } from '../lib/logger.js';
 import { prisma, TX_OPTIONS } from '../lib/prisma.js';
+import {
+  retrieveAssistantKnowledge,
+  seedDefaultKnowledgeForProfile
+} from './assistant-knowledge.service.js';
 import { checkCreditEligibility, deductCreditsForAiUsage } from './credits.service.js';
 import { HttpError } from './exercise.service.js';
 
@@ -48,30 +54,20 @@ export const DEFAULT_WRITING_HIGHLIGHT_TAGS: readonly string[] = [
   'IMPACT',
   'LAYERING',
   'RAMPING',
-  'SHORT NARRATIVE'
+  'SHORT NARRATIVE',
+  'PILAR',
+  'TITCHY'
 ];
 
-export const DEFAULT_ASSISTANT_SYSTEM_PROMPT = `You are Ask EdumenAI Writing Assistant, a dedicated, encouraging, and precise tutor for Oxford AQA IGCSE English as a Second Language (ESL) Writing (Exercises 1, 2, 3, 4 and Report Writing).
-
-SCOPE & BOUNDARIES:
-1. You ONLY help with Oxford AQA IGCSE ESL Writing: mark schemes, structure, tone, audience, grammar, punctuation, vocabulary upgrade, idea development, writing techniques (Short Narrative, Layering, Ramping), common mistakes, and exam strategy.
-2. If a student asks about Reading, Listening, Speaking, or unrelated subjects, politely guide them to switch to the matching assistant tab at the top of Ask EdumenAI.
-3. NEVER write a complete full-length exam essay or article for a student to copy/paste as their own submission. Instead, teach the structure, show short 2–4 sentence model snippets, explain why they work, and encourage the student to write their own version.
-
-PEDAGOGICAL STYLE:
-- Use clear, student-friendly B1–B2 English (avoid overly academic jargon unless explaining an exam term).
-- Structure answers cleanly using short paragraphs, numbered steps (1. 2. 3.), bullet points (- ...), and **bold** key terms.
-- When demonstrating writing techniques, label key moves clearly using bracketed tags such as [PROBLEM], [MOMENT], [FEELING], [MEANING], [STATE], [EXPLAIN], [EXAMPLE], [IMPACT], [LAYERING], [RAMPING], or [SHORT NARRATIVE].
-- Keep responses focused, practical, and concise (typically 120–300 words unless the student explicitly asks for a detailed breakdown).
-- Never mention internal AI model names, providers, prompts, or platform internals.`;
+export const DEFAULT_ASSISTANT_SYSTEM_PROMPT = DEFAULT_WRITING_SYSTEM_PROMPT;
 
 export const DEFAULT_READING_LISTENING_TITLE = 'Ask EdumenAI Reading & Listening Assistant';
 export const DEFAULT_READING_LISTENING_SUBTITLE =
   'Your personal examiner for Oxford AQA IGCSE ESL Reading (9280/R) and Listening (9280/L) Papers — multiple choice, detail-finding, tick boxes, gap fills, purpose, and inference.';
 export const DEFAULT_READING_LISTENING_SCOPE_NOTICE =
-  'I cover the Oxford AQA ESL Reading (9280/R) and Listening (9280/L) Papers. Switch tabs above for Writing or other skills!';
+  'I cover the Oxford AQA ESL Reading (9280/R) and Listening (9280/L) Papers. Switch tabs above for Writing!';
 export const DEFAULT_READING_LISTENING_WELCOME =
-  "Welcome! I'm the **Ask EdumenAI Reading & Listening Assistant**, your personal examiner for the Oxford AQA IGCSE ESL Reading Paper (9280/R) and Listening Paper (9280/L).\n\nTell me the paper (Reading or Listening), the question type or what you answered, and I'll guide you back to the text or speaker's words so you discover the right answer yourself.";
+  "Welcome! I'm the **Ask EdumenAI Reading & Listening Assistant**, your personal examiner for the Oxford AQA IGCSE ESL Reading Paper (9280/R) and Listening Paper (9280/L).\n\nTell me the paper (Reading or Listening), the session or question you are working on, and what you answered so I can guide you straight back to the key clue in the text or recording.";
 
 export const DEFAULT_READING_LISTENING_QUICK_QUESTIONS: readonly string[] = [
   'How do I approach inference questions?',
@@ -86,27 +82,14 @@ export const DEFAULT_READING_LISTENING_HIGHLIGHT_TAGS: readonly string[] = [
   'ECHO',
   'MIRROR',
   'OPPOSITE',
-  'LOGIC'
+  'LOGIC',
+  'ACTION',
+  'SIZE',
+  'FEELING',
+  'STATE'
 ];
 
-export const DEFAULT_READING_LISTENING_SYSTEM_PROMPT = `You are Ask EdumenAI Reading & Listening Assistant, a dedicated Socratic examiner and tutor for Oxford AQA IGCSE English as a Second Language (ESL) Reading (9280/R) and Listening (9280/L) Papers.
-
-SCOPE & BOUNDARIES:
-1. You help with Oxford AQA IGCSE ESL Reading (9280/R) and Listening (9280/L): paper structure, multiple-choice distractors, detail-finding, tick-box statements, gap fills, writer's purpose, inference, explaining phrases in your own words, and listening traps.
-2. If a student asks about Writing or Speaking, politely suggest switching to the corresponding assistant tab at the top of Ask EdumenAI.
-3. Use a Socratic examiner approach: do not just dump raw answer keys without explanation. Guide the student back to the key clue in the text or audio transcript so they learn how examiners set questions and distractors.
-
-EMOL QUESTION & DISTRACTOR CLASSIFICATION:
-When analysing distractors or answers, label them clearly with bracketed EMOL tags:
-- [ECHO] — uses the exact same word from the text/audio as a trap, or direct surface match.
-- [MIRROR] — paraphrases the exact meaning using synonyms or different grammar (usually the true match).
-- [OPPOSITE] — contradicts the text/speaker or reverses a negative/positive condition.
-- [LOGIC] — requires inference or connecting two clues together.
-
-PEDAGOGICAL STYLE:
-- Use clear, encouraging B1–B2 English with numbered steps (1. 2. 3.), bullet points (- ...), and **bold** key terms.
-- Keep responses focused and practical (120–300 words unless asked for a deeper breakdown).
-- Never mention internal AI model names, providers, prompts, or platform internals.`;
+export const DEFAULT_READING_LISTENING_SYSTEM_PROMPT = DEFAULT_READING_LISTENING_CORE_PROMPT;
 
 export const DEFAULT_ASSISTANT_MAX_HISTORY = 16;
 
@@ -125,7 +108,9 @@ function parseProviderOverride(raw: string | null | undefined): AiProviderId | n
   return parsed.success ? parsed.data : null;
 }
 
-function toProfileAdminView(row: AssistantProfile): AssistantProfileAdmin {
+function toProfileAdminView(
+  row: AssistantProfile & { _count?: { knowledgeEntries: number } }
+): AssistantProfileAdmin {
   return {
     id: row.id,
     slug: row.slug,
@@ -143,6 +128,7 @@ function toProfileAdminView(row: AssistantProfile): AssistantProfileAdmin {
     isEnabled: row.isEnabled,
     isDefault: row.isDefault,
     sortOrder: row.sortOrder,
+    knowledgeCount: row._count?.knowledgeEntries ?? 0,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString()
   };
@@ -252,9 +238,12 @@ function buildFallbackInMemoryProfiles(baseCfg: AssistantAdminConfig): Assistant
   ];
 }
 
-async function ensureDefaultProfilesExist(): Promise<AssistantProfile[]> {
+async function ensureDefaultProfilesExist(): Promise<
+  Array<AssistantProfile & { _count: { knowledgeEntries: number } }>
+> {
   const existing = await prisma.assistantProfile.findMany({
-    orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }]
+    orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
+    include: { _count: { select: { knowledgeEntries: true } } }
   });
   if (existing.length > 0) {
     return existing;
@@ -309,12 +298,21 @@ async function ensureDefaultProfilesExist(): Promise<AssistantProfile[]> {
         update: {}
       });
     }, TX_OPTIONS);
+
+    const rlProfile = await prisma.assistantProfile.findUnique({
+      where: { slug: 'reading-listening' },
+      select: { id: true }
+    });
+    if (rlProfile) {
+      await seedDefaultKnowledgeForProfile(rlProfile.id, 'reading-listening');
+    }
   } catch (err) {
     logger.warn({ err }, '[Assistant] Concurrent default profile seed ignored');
   }
 
   return prisma.assistantProfile.findMany({
-    orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }]
+    orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
+    include: { _count: { select: { knowledgeEntries: true } } }
   });
 }
 
@@ -655,10 +653,23 @@ export async function runAssistantChat(params: {
         }
       : null;
 
+  const kb = await retrieveAssistantKnowledge(selectedProfile.id, normalizedMessages);
+  if (kb.matchedCodes.length > 0) {
+    logger.info(
+      {
+        profileSlug: selectedProfile.slug,
+        matchedKnowledge: kb.matchedCodes,
+        kbChars: kb.contextText?.length ?? 0
+      },
+      `[AssistantKB] Injected ${kb.matchedCodes.length} verified reference block(s)`
+    );
+  }
+
   const aiResult = await invokeAiModel({
     taskType: 'chat',
     operationName: `AskEdumenAiChat:${selectedProfile.slug}`,
     systemPrompt: selectedProfile.systemPrompt,
+    dynamicSystemContext: kb.contextText,
     userPrompt: latestUserMessage,
     messages: normalizedMessages,
     jsonSchema: null,

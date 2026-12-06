@@ -32,6 +32,7 @@ export interface AiAdapterParams {
   baseUrl: string;
   model: string;
   systemPrompt: string;
+  dynamicSystemContext?: string | null;
   userPrompt: string;
   messages?: AiChatTurn[] | null;
   file: AiFilePayload | null;

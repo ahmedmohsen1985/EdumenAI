@@ -65,6 +65,7 @@ export const AssistantProfileAdminSchema = AssistantProfilePublicSchema.extend({
   providerOverride: AiProviderIdSchema.nullable(),
   modelOverride: z.string().nullable(),
   isEnabled: z.boolean(),
+  knowledgeCount: z.number().int().min(0).optional(),
   createdAt: z.string(),
   updatedAt: z.string()
 });
@@ -78,7 +79,7 @@ export const CreateAssistantProfileSchema = z.object({
   subtitle: z.string().trim().min(2).max(500),
   scopeNotice: z.string().trim().max(400).default(''),
   welcomeMessage: z.string().trim().min(2).max(1500),
-  systemPrompt: z.string().trim().min(20).max(50000),
+  systemPrompt: z.string().trim().min(20).max(500000),
   quickQuestions: z.array(z.string().trim().min(2).max(160)).max(8).default([]),
   highlightTags: z.array(z.string().trim().min(1).max(32)).max(30).default([]),
   providerOverride: AiProviderIdSchema.nullable().optional(),
@@ -123,8 +124,50 @@ export const UpdateAssistantConfigSchema = z.object({
   subtitle: z.string().trim().min(2).max(500).optional(),
   scopeNotice: z.string().trim().max(400).optional(),
   welcomeMessage: z.string().trim().min(2).max(1500).optional(),
-  systemPrompt: z.string().trim().min(20).max(50000).optional(),
+  systemPrompt: z.string().trim().min(20).max(500000).optional(),
   quickQuestions: z.array(z.string().trim().min(2).max(160)).max(8).optional(),
   maxHistoryMessages: z.number().int().min(4).max(30).optional()
 });
 export type UpdateAssistantConfig = z.infer<typeof UpdateAssistantConfigSchema>;
+
+export const AssistantKnowledgeCategorySchema = z.enum([
+  'reading_session',
+  'listening_session',
+  'inference_bank',
+  'custom'
+]);
+export type AssistantKnowledgeCategory = z.infer<typeof AssistantKnowledgeCategorySchema>;
+
+export const AssistantKnowledgeEntrySchema = z.object({
+  id: z.string(),
+  profileId: z.string(),
+  category: AssistantKnowledgeCategorySchema,
+  code: z.string(),
+  title: z.string(),
+  keywords: z.array(z.string()),
+  content: z.string(),
+  isEnabled: z.boolean(),
+  sortOrder: z.number().int(),
+  createdAt: z.string(),
+  updatedAt: z.string()
+});
+export type AssistantKnowledgeEntry = z.infer<typeof AssistantKnowledgeEntrySchema>;
+
+export const CreateAssistantKnowledgeEntrySchema = z.object({
+  category: AssistantKnowledgeCategorySchema.default('custom'),
+  code: z
+    .string()
+    .trim()
+    .min(2)
+    .max(64)
+    .regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/, 'Use letters, numbers, hyphens, or underscores.'),
+  title: z.string().trim().min(2).max(160),
+  keywords: z.array(z.string().trim().min(1).max(120)).max(200).default([]),
+  content: z.string().trim().min(10).max(100000),
+  isEnabled: z.boolean().default(true),
+  sortOrder: z.number().int().min(0).max(9999).default(100)
+});
+export type CreateAssistantKnowledgeEntry = z.infer<typeof CreateAssistantKnowledgeEntrySchema>;
+
+export const UpdateAssistantKnowledgeEntrySchema = CreateAssistantKnowledgeEntrySchema.partial();
+export type UpdateAssistantKnowledgeEntry = z.infer<typeof UpdateAssistantKnowledgeEntrySchema>;

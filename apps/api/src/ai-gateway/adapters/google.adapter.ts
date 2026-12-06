@@ -61,6 +61,7 @@ export async function callGoogleAdapter({
   apiKey,
   model,
   systemPrompt,
+  dynamicSystemContext,
   userPrompt,
   messages: chatMessages,
   file,
@@ -95,8 +96,9 @@ export async function callGoogleAdapter({
     abortSignal: AbortSignal.timeout(timeoutMs)
   };
 
-  if (systemPrompt) {
-    reqConfig.systemInstruction = systemPrompt;
+  const combinedSystem = [systemPrompt, dynamicSystemContext?.trim()].filter(Boolean).join('\n\n');
+  if (combinedSystem) {
+    reqConfig.systemInstruction = combinedSystem;
   }
   if (jsonSchema) {
     reqConfig.responseMimeType = 'application/json';

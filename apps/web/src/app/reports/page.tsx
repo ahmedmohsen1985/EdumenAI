@@ -265,8 +265,22 @@ export default function ReportsArchivePage(): React.ReactElement {
                       <td className="px-5 py-4">
                         <span className="glass-pill uppercase">
                           {item.paperGradingResult
-                            ? `Full Paper · ${item.paperGradingResult.skill === 'WRITING' ? 'Writing' : 'Reading'}`
-                            : item.exerciseCode}
+                            ? `Full Paper · ${
+                                item.paperGradingResult.skill === 'WRITING'
+                                  ? 'Writing'
+                                  : item.paperGradingResult.skill === 'LISTENING'
+                                    ? 'Listening'
+                                    : 'Reading'
+                              }`
+                            : item.interactiveReport ||
+                                item.exerciseSkill === 'LISTENING' ||
+                                item.exerciseSkill === 'READING'
+                              ? `${
+                                  (item.interactiveReport?.skill ?? item.exerciseSkill) === 'LISTENING'
+                                    ? 'Listening'
+                                    : 'Reading'
+                                } · ${item.exerciseCode}`
+                              : item.exerciseCode}
                         </span>
                       </td>
                       <td className="whitespace-nowrap px-5 py-4 font-bold tabular-nums text-zinc-900">

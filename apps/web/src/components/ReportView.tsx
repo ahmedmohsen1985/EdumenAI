@@ -14,12 +14,14 @@ import {
   AlertCircle,
   AlertTriangle,
   ArrowLeft,
+  BookOpen,
   CheckCircle2,
   ChevronDown,
   Download,
   Eye,
   EyeOff,
   FileText,
+  Headphones,
   Image as ImageIcon,
   Info,
   Loader2,
@@ -43,6 +45,7 @@ import { useAuth } from './auth/AuthProvider';
 import { HighlightedText } from './HighlightedText';
 import { PaperReportBreakdown } from './paper-grader/PaperReportBreakdown';
 import { IntegrityAuditBadge, countTelemetryFlags } from './reports/IntegrityAuditBadge';
+import { InteractiveComprehensionReportBreakdown } from './reports/InteractiveComprehensionReportBreakdown';
 import { PageEntrance, SPRING_GENTLE, SPRING_SNAPPY } from './ui/MotionPrimitives';
 
 interface ReportViewProps {
@@ -430,7 +433,11 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
               EdumenAI — Official AI Examiner Report
             </h1>
             <p className="text-xs text-zinc-600">
-              Exercise: {report.exerciseCode.toUpperCase()} (v{report.promptVersion})
+              Exercise:{' '}
+              {report.exerciseTitle
+                ? `${report.exerciseTitle} (${report.exerciseCode.toUpperCase()})`
+                : report.exerciseCode.toUpperCase()}{' '}
+              (v{report.promptVersion})
             </p>
           </div>
           <div className="text-right text-xs text-zinc-700">
@@ -602,11 +609,34 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full bg-zinc-900 px-2.5 py-0.5 text-xs font-bold uppercase tracking-wide text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]">
-                {report.paperGradingResult
-                  ? `Full Paper · ${report.paperGradingResult.skill === 'WRITING' ? 'Writing' : 'Reading'}`
-                  : report.exerciseCode}
-              </span>
+              {report.paperGradingResult ? (
+                <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full bg-zinc-900 px-2.5 py-0.5 text-xs font-bold uppercase tracking-wide text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]">
+                  Full Paper ·{' '}
+                  {report.paperGradingResult.skill === 'WRITING'
+                    ? 'Writing'
+                    : report.paperGradingResult.skill === 'LISTENING'
+                      ? 'Listening'
+                      : 'Reading'}
+                </span>
+              ) : report.interactiveReport ? (
+                <>
+                  <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-zinc-900 px-2.5 py-0.5 text-xs font-bold uppercase tracking-wide text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]">
+                    {report.interactiveReport.skill === 'LISTENING' ? (
+                      <Headphones className="h-3.5 w-3.5" />
+                    ) : (
+                      <BookOpen className="h-3.5 w-3.5" />
+                    )}
+                    {report.interactiveReport.skill === 'LISTENING' ? 'Listening' : 'Reading'}
+                  </span>
+                  <span className="glass-pill text-[11px] font-semibold uppercase">
+                    {report.exerciseCode}
+                  </span>
+                </>
+              ) : (
+                <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full bg-zinc-900 px-2.5 py-0.5 text-xs font-bold uppercase tracking-wide text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]">
+                  {report.exerciseCode}
+                </span>
+              )}
               {report.paperGradingResult && (
                 <span className="glass-pill text-[11px] font-semibold">
                   {report.paperGradingResult.selectedExerciseCodes
@@ -623,6 +653,9 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
             </h1>
             <p className="text-sm text-zinc-600">
               {report.studentClass || report.studentSchool || 'General'}
+              {report.interactiveReport && report.exerciseTitle
+                ? ` · ${report.exerciseTitle}`
+                : ''}
             </p>
           </div>
           {report.isPreview && (
@@ -657,6 +690,15 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
 
       {report.paperGradingResult ? (
         <PaperReportBreakdown result={report.paperGradingResult} />
+      ) : report.interactiveReport ? (
+        <InteractiveComprehensionReportBreakdown
+          report={report.interactiveReport}
+          exerciseCode={report.exerciseCode}
+          isPreview={report.isPreview}
+          canResume={Boolean(
+            user && (user.role === 'ADMIN' || user.id === report.studentId)
+          )}
+        />
       ) : (
         <>
           {/* Marks Overview (3 Cards) */}
@@ -785,90 +827,101 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
 
       {/* Modular Academic Integrity Audit Card (ADMIN / INSTRUCTOR ONLY — NEVER shown to Students) */}
       {isStaff &&
-        (report.paperGradingResult?.skill !== 'READING' ||
-          Boolean(report.aiDetection) ||
-          Boolean(report.integrityLog)) && (() => {
-        const log = report.integrityLog ?? null;
-        const ai = report.aiDetection ?? null;
-        const aiResult = ai?.result ?? null;
-        const totalFlags = countTelemetryFlags(log);
-        const telemetryClean = totalFlags === 0;
-        const probability = ai?.score ?? aiResult?.overallProbability ?? 0;
-        const threshold = ai?.threshold ?? 65;
+        (() => {
+          const isNonWritingAssessment =
+            Boolean(report.interactiveReport) ||
+            report.paperGradingResult?.skill === 'READING' ||
+            report.paperGradingResult?.skill === 'LISTENING';
+          const hasAnyIntegrity =
+            Boolean(report.aiDetection) || Boolean(report.integrityLog);
+          if (isNonWritingAssessment && !hasAnyIntegrity) {
+            return null;
+          }
 
-        const barColorClass = ai?.flagged
-          ? 'bg-rose-500'
-          : aiResult?.verdict === 'MIXED_SIGNALS'
-            ? 'bg-amber-500'
-            : 'bg-emerald-500';
+          const log = report.integrityLog ?? null;
+          const ai = report.aiDetection ?? null;
+          const aiResult = ai?.result ?? null;
+          const totalFlags = countTelemetryFlags(log);
+          const telemetryClean = totalFlags === 0;
+          const probability = ai?.score ?? aiResult?.overallProbability ?? 0;
+          const threshold = ai?.threshold ?? 65;
 
-        return (
-          <section
-            aria-label="Academic Integrity Audit"
-            className="glass-panel overflow-hidden p-6 print:hidden"
-          >
-            {/* Card Header */}
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-900/[0.06] pb-3.5">
-              <div className="flex items-center gap-2.5">
-                <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-zinc-900 text-white shadow-sm">
-                  <ShieldCheck className="h-4 w-4" />
-                </span>
-                <div>
-                  <h2 className="text-base font-bold text-zinc-950">Academic Integrity Audit</h2>
-                  <p className="text-xs text-zinc-500">
-                    Staff-only AI content screening &amp; browser exam telemetry (hidden from
-                    students)
-                  </p>
-                </div>
-              </div>
+          const barColorClass = ai?.flagged
+            ? 'bg-rose-500'
+            : aiResult?.verdict === 'MIXED_SIGNALS'
+              ? 'bg-amber-500'
+              : 'bg-emerald-500';
 
-              <div className="flex flex-wrap items-center gap-2">
-                {(ai || log) && <IntegrityAuditBadge aiDetection={ai} integrityLog={log} />}
-                {user?.role === 'INSTRUCTOR' && (
-                  <span className="rounded-full border border-amber-200/80 bg-amber-50/85 px-2.5 py-0.5 text-[10px] font-semibold text-amber-900">
-                    Uses instructor credits
+          return (
+            <section
+              aria-label="Academic Integrity Audit"
+              className="glass-panel overflow-hidden p-6 print:hidden"
+            >
+              {/* Card Header */}
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-900/[0.06] pb-3.5">
+                <div className="flex items-center gap-2.5">
+                  <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-zinc-900 text-white shadow-sm">
+                    <ShieldCheck className="h-4 w-4" />
                   </span>
-                )}
-                <button
-                  type="button"
-                  disabled={
-                    isRescanningAi || ai?.status === 'PENDING' || ai?.status === 'PROCESSING'
-                  }
-                  onClick={() => void handleRescanAiDetection()}
-                  className="glass-btn-secondary !rounded-xl !px-3 !py-1.5 !text-xs"
-                >
-                  {isRescanningAi ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <RefreshCw className="h-3.5 w-3.5" />
+                  <div>
+                    <h2 className="text-base font-bold text-zinc-950">Academic Integrity Audit</h2>
+                    <p className="text-xs text-zinc-500">
+                      {isNonWritingAssessment
+                        ? 'Staff-only browser exam telemetry (hidden from students)'
+                        : 'Staff-only AI content screening & browser exam telemetry (hidden from students)'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {(ai || log) && <IntegrityAuditBadge aiDetection={ai} integrityLog={log} />}
+                  {!isNonWritingAssessment && user?.role === 'INSTRUCTOR' && (
+                    <span className="rounded-full border border-amber-200/80 bg-amber-50/85 px-2.5 py-0.5 text-[10px] font-semibold text-amber-900">
+                      Uses instructor credits
+                    </span>
                   )}
-                  <span>{isRescanningAi ? 'Scanning...' : ai ? 'Re-Scan' : 'Run AI Scan'}</span>
-                </button>
-              </div>
-            </div>
-
-            {aiRescanError && (
-              <div
-                role="alert"
-                className="mt-4 flex items-center gap-2 rounded-xl border border-rose-200/80 bg-rose-50/85 px-3.5 py-2.5 text-xs font-medium text-rose-800"
-              >
-                <AlertCircle className="h-4 w-4 shrink-0" />
-                <span>{aiRescanError}</span>
-              </div>
-            )}
-
-            {/* Empty State when report predates M2 or screening was disabled at submission */}
-            {!ai && (
-              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-zinc-900/[0.06] bg-white/65 px-4 py-3.5 text-xs text-zinc-600">
-                <div className="flex items-center gap-2">
-                  <ScanSearch className="h-4 w-4 text-zinc-500" />
-                  <span>
-                    Not yet screened — click <strong className="text-zinc-900">Run AI Scan</strong>{' '}
-                    to analyze stylometric, burstiness, and perplexity signals.
-                  </span>
+                  {(!isNonWritingAssessment || Boolean(ai)) && (
+                    <button
+                      type="button"
+                      disabled={
+                        isRescanningAi || ai?.status === 'PENDING' || ai?.status === 'PROCESSING'
+                      }
+                      onClick={() => void handleRescanAiDetection()}
+                      className="glass-btn-secondary !rounded-xl !px-3 !py-1.5 !text-xs"
+                    >
+                      {isRescanningAi ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <RefreshCw className="h-3.5 w-3.5" />
+                      )}
+                      <span>{isRescanningAi ? 'Scanning...' : ai ? 'Re-Scan' : 'Run AI Scan'}</span>
+                    </button>
+                  )}
                 </div>
               </div>
-            )}
+
+              {aiRescanError && (
+                <div
+                  role="alert"
+                  className="mt-4 flex items-center gap-2 rounded-xl border border-rose-200/80 bg-rose-50/85 px-3.5 py-2.5 text-xs font-medium text-rose-800"
+                >
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  <span>{aiRescanError}</span>
+                </div>
+              )}
+
+              {/* Empty State when Writing report predates M2 or screening was disabled at submission */}
+              {!ai && !isNonWritingAssessment && (
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-zinc-900/[0.06] bg-white/65 px-4 py-3.5 text-xs text-zinc-600">
+                  <div className="flex items-center gap-2">
+                    <ScanSearch className="h-4 w-4 text-zinc-500" />
+                    <span>
+                      Not yet screened — click <strong className="text-zinc-900">Run AI Scan</strong>{' '}
+                      to analyze stylometric, burstiness, and perplexity signals.
+                    </span>
+                  </div>
+                </div>
+              )}
 
             {/* Sub-Card 1: AI Content Screening */}
             {ai && (
@@ -1238,7 +1291,7 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
           aria-controls="report-audit-panel"
           className="flex w-full items-center justify-between px-6 py-4 text-left text-sm font-semibold text-zinc-950 transition-colors duration-200 hover:bg-white/60"
         >
-          <span>Task Prompt &amp; Submitted Text</span>
+          <span>{report.interactiveReport ? 'Raw Submission Audit' : 'Task Prompt & Submitted Text'}</span>
           <motion.span
             animate={{ rotate: showAuditText ? 180 : 0 }}
             transition={SPRING_SNAPPY}

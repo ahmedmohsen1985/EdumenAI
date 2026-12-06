@@ -5,6 +5,7 @@ import type {
   InteractiveAttemptResponse,
   InteractiveQuestionState
 } from '../schemas/comprehension.schema.js';
+import type { IntegrityLog } from '../schemas/credits.schema.js';
 import type { ExerciseSkill } from '../schemas/template.schema.js';
 
 type RgbTuple = readonly [number, number, number];
@@ -18,6 +19,8 @@ export interface InteractiveReportPdfInput {
   studentDate?: string;
   state: InteractiveAttemptResponse;
   sections: ComprehensionSectionProps[];
+  integrityLog?: IntegrityLog | null;
+  includeIntegrity?: boolean;
 }
 
 export interface BuiltInteractiveReportPdf {
@@ -114,7 +117,9 @@ export function buildInteractiveReportPdf(
     studentClass,
     studentDate,
     state,
-    sections
+    sections,
+    integrityLog,
+    includeIntegrity
   } = input;
 
   const doc = new jsPDF({
@@ -507,6 +512,55 @@ export function buildInteractiveReportPdf(
         y += 4;
       }
     }
+  }
+
+  // --- STAFF-ONLY BROWSER EXAM TELEMETRY (never included for students) ---
+  if (includeIntegrity && integrityLog) {
+    const totalFlags =
+      integrityLog.totalViolations ||
+      integrityLog.tabSwitchCount +
+        integrityLog.windowBlurCount +
+        integrityLog.pasteBlockedCount +
+        integrityLog.copyBlockedCount +
+        integrityLog.rightClickBlockedCount;
+    const isClean = totalFlags === 0;
+
+    checkPageBreak(26);
+    const cardBg = isClean ? colours.emeraldBg : colours.amberBg;
+    const cardInk = isClean ? colours.emeraldInk : colours.amberInk;
+    doc.setFillColor(...cardBg);
+    doc.setDrawColor(...colours.border);
+    doc.setLineWidth(0.3);
+    doc.roundedRect(margin.left, y, contentWidth, 21, 2, 2, 'FD');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.5);
+    doc.setTextColor(...cardInk);
+    doc.text(
+      isClean
+        ? 'Browser Telemetry: Clean Session (0 Integrity Events Recorded)'
+        : `Browser Telemetry: ${totalFlags} Integrity Event${totalFlags === 1 ? '' : 's'} Flagged`,
+      margin.left + 4,
+      y + 5.5
+    );
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.8);
+    doc.setTextColor(...colours.ink);
+    doc.text(
+      `Tab Switches: ${integrityLog.tabSwitchCount}   |   Window Blurs: ${integrityLog.windowBlurCount}   |   Paste Blocked: ${integrityLog.pasteBlockedCount}   |   Copy Blocked: ${integrityLog.copyBlockedCount}   |   Right-Click Blocked: ${integrityLog.rightClickBlockedCount}`,
+      margin.left + 4,
+      y + 11.5
+    );
+
+    doc.setFontSize(7);
+    doc.setTextColor(...colours.muted);
+    doc.text(
+      'Note: Staff-only browser exam telemetry captured during assessment; review in context alongside student work.',
+      margin.left + 4,
+      y + 17.5
+    );
+    y += 26;
   }
 
   // --- PAGE NUMBERS FOOTER ---

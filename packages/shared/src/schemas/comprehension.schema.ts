@@ -183,3 +183,18 @@ export const InteractiveAttemptResponseSchema = z.object({
   openInferenceCount: z.number().int().min(0)
 });
 export type InteractiveAttemptResponse = z.infer<typeof InteractiveAttemptResponseSchema>;
+
+export const InteractivePersistedReportSchema = z.object({
+  skill: ExerciseSkillSchema,
+  stage: z.enum(['correcting', 'finished']),
+  examMark: z.number().int().min(0),
+  totalMarks: z.number().int().min(1),
+  percentage: z.number().min(0).max(100),
+  sectionScores: z.record(InteractiveSectionScoreSchema),
+  questions: z.record(InteractiveQuestionStateSchema),
+  correctedCount: z.number().int().min(0),
+  inferenceNeededCount: z.number().int().min(0),
+  openInferenceCount: z.number().int().min(0),
+  sections: z.array(ComprehensionSectionPropsSchema).default([])
+});
+export type InteractivePersistedReport = z.infer<typeof InteractivePersistedReportSchema>;

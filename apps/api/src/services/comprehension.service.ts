@@ -1075,16 +1075,30 @@ function buildMarkingReportForStorage(params: {
   const safeTotal = Math.max(1, params.totalMarks);
   const pct = Math.round((params.examMark / safeTotal) * 100);
   const counts = computeSummaryCounts(params.questionStates);
-  const sectionLines = Object.values(params.sectionScores).map(
-    (s) => `${s.title}: ${s.earned}/${s.max}`
-  );
+  const sectionLines = Object.entries(params.sectionScores)
+    .sort(([aKey], [bKey]) => {
+      const numA = Number(aKey);
+      const numB = Number(bKey);
+      if (Number.isFinite(numA) && Number.isFinite(numB)) {
+        return numA - numB;
+      }
+      return aKey.localeCompare(bKey);
+    })
+    .map(([, s]) => `${s.title}: ${s.earned}/${s.max}`);
   const skillLabel = params.skill === 'LISTENING' ? 'Listening' : 'Reading';
+
+  const orderedQuestionLines: string[] = [];
+  for (const { question: q } of flattenQuestions(params.sections)) {
+    const qState = params.questionStates[q.id];
+    if (!qState) continue;
+    orderedQuestionLines.push(
+      `Q${qState.num} (${qState.type}): Exam mark ${qState.firstEarned}/${qState.marks} [${qState.status}]`
+    );
+  }
 
   const contentFeedback: string[] = [
     ...sectionLines,
-    ...Object.values(params.questionStates).map(
-      (q) => `Q${q.num} (${q.type}): Exam mark ${q.firstEarned}/${q.marks} [${q.status}]`
-    )
+    ...orderedQuestionLines
   ];
 
   const modelLines: string[] = [];

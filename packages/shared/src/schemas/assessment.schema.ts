@@ -1,8 +1,10 @@
 import { z } from 'zod';
+import { InteractivePersistedReportSchema } from './comprehension.schema.js';
 import { IntegrityLogSchema } from './credits.schema.js';
 import { AiDetectionReportViewSchema } from './integrity.schema.js';
 import { MarkingReportSchema } from './marking-report.schema.js';
 import { UniversalPaperGradingResultSchema } from './paper-grader.schema.js';
+import { ExerciseSkillSchema } from './template.schema.js';
 import { TranscriptionSchema } from './transcription.schema.js';
 
 /**
@@ -109,6 +111,7 @@ export const PersistedReportSchema = z.object({
   exerciseOwnerId: z.string().nullable().optional(),
   exerciseCode: z.string(),
   exerciseTitle: z.string().optional(),
+  exerciseSkill: ExerciseSkillSchema.optional(),
   promptVersion: z.number().int(),
   studentName: z.string(),
   studentClass: z.string().nullable(),
@@ -127,6 +130,7 @@ export const PersistedReportSchema = z.object({
   errors: MarkingReportSchema.shape.errors,
   contentFeedback: z.array(z.string()),
   correctedVersion: z.string(),
+  interactiveReport: InteractivePersistedReportSchema.nullable().optional(),
   paperGradingResult: UniversalPaperGradingResultSchema.nullable().optional(),
   hasMarkedPdf: z.boolean().optional(),
   provider: z.string().nullable(),

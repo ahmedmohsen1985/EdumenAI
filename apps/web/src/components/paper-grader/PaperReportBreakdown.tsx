@@ -8,6 +8,7 @@ import {
   BookOpen,
   ChevronDown,
   FileCheck2,
+  Headphones,
   PenTool,
   Target
 } from 'lucide-react';
@@ -363,10 +364,18 @@ export function PaperReportBreakdown({
             <div className="mt-2 flex items-center gap-1.5 text-sm font-bold text-zinc-950">
               {isWriting ? (
                 <PenTool className="h-4 w-4 text-zinc-700" />
+              ) : result.skill === 'LISTENING' ? (
+                <Headphones className="h-4 w-4 text-zinc-700" />
               ) : (
                 <BookOpen className="h-4 w-4 text-zinc-700" />
               )}
-              <span>{isWriting ? 'Oxford AQA 9280/W Writing' : 'Oxford AQA 9280/R Reading'}</span>
+              <span>
+                {isWriting
+                  ? 'Oxford AQA 9280/W Writing'
+                  : result.skill === 'LISTENING'
+                    ? 'Oxford AQA 9280/L Listening'
+                    : 'Oxford AQA 9280/R Reading'}
+              </span>
             </div>
           </div>
           <div className="mt-2 space-y-1 text-xs text-zinc-600">
@@ -490,8 +499,12 @@ export function PaperReportBreakdown({
         <div className="flex flex-col gap-3 border-b border-zinc-900/[0.06] pb-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h2 className="text-base font-bold tracking-tight text-zinc-950">
-              {isWriting ? 'Writing Tasks Editorial Breakdown' : 'Reading Questions Breakdown'} (
-              {filteredQuestions.length})
+              {isWriting
+                ? 'Writing Tasks Editorial Breakdown'
+                : result.skill === 'LISTENING'
+                  ? 'Listening Questions Breakdown'
+                  : 'Reading Questions Breakdown'}{' '}
+              ({filteredQuestions.length})
             </h2>
             <p className="mt-0.5 text-xs text-zinc-500">
               {isWriting

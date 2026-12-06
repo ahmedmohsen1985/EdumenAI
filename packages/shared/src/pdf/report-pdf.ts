@@ -1,6 +1,7 @@
 import { jsPDF } from 'jspdf';
 import type { PersistedReport } from '../schemas/assessment.schema.js';
 import { SOW_AI_DETECTION_DISCLAIMER } from '../schemas/integrity.schema.js';
+import { buildInteractiveReportPdf } from './interactive-report-pdf.js';
 
 type RgbTuple = readonly [number, number, number];
 type HighlightKind = 'correction' | 'suggestion' | false;
@@ -160,6 +161,34 @@ export function buildReportPdfDocument(
   const shouldIncludeIntegrity = Boolean(
     options?.includeIntegrity === true && audience !== 'student'
   );
+
+  if (report.interactiveReport && report.interactiveReport.sections.length > 0) {
+    return buildInteractiveReportPdf({
+      exerciseTitle: report.exerciseTitle || report.exerciseCode,
+      skill: report.interactiveReport.skill,
+      paperLabel: report.exerciseCode.toUpperCase(),
+      studentName: report.studentName,
+      studentClass: report.studentClass || report.studentSchool || undefined,
+      studentDate: report.createdAt.slice(0, 10),
+      state: {
+        submissionId: report.submissionId,
+        reportId: report.id,
+        stage: report.interactiveReport.stage,
+        skill: report.interactiveReport.skill,
+        examMark: report.interactiveReport.examMark,
+        totalMarks: report.interactiveReport.totalMarks,
+        percentage: report.interactiveReport.percentage,
+        sectionScores: report.interactiveReport.sectionScores,
+        questions: report.interactiveReport.questions,
+        correctedCount: report.interactiveReport.correctedCount,
+        inferenceNeededCount: report.interactiveReport.inferenceNeededCount,
+        openInferenceCount: report.interactiveReport.openInferenceCount
+      },
+      sections: report.interactiveReport.sections,
+      integrityLog: shouldIncludeIntegrity ? (report.integrityLog ?? null) : null,
+      includeIntegrity: shouldIncludeIntegrity
+    });
+  }
 
   const doc = new jsPDF({
     orientation: 'portrait',

@@ -2,15 +2,24 @@ import { Prisma, type User } from '@prisma/client';
 import {
   AiDetectionResultSchema,
   IntegrityLogSchema,
+  InteractiveQuestionStateSchema,
+  InteractiveSectionScoreSchema,
   MediaAttachmentSchema,
+  TemplateSchema,
   type AiDetectionReportView,
+  type ComprehensionQuestion,
+  type ComprehensionSectionProps,
   type ErrorItem,
   type IntegrityLog,
+  type InteractivePersistedReport,
+  type InteractiveQuestionState,
+  type InteractiveSectionScore,
   type Justification,
   type MarkingReport,
   type MediaAttachment,
   type PersistedReport,
   type StudentInfo,
+  type TemplateConfig,
   type TranscriptionMeta,
   UniversalPaperGradingResultSchema,
   type UniversalPaperGradingResult
@@ -18,6 +27,7 @@ import {
 import { appCache } from '../lib/cache.js';
 import { prisma, TX_OPTIONS } from '../lib/prisma.js';
 import { getIntegrityConfig } from './ai-detector.service.js';
+import { extractComprehensionSections } from './comprehension.service.js';
 import { HttpError } from './exercise.service.js';
 
 export interface EvaluationUsageMetrics {
@@ -122,6 +132,7 @@ const REPORT_INCLUDE = {
           parentPhone: true
         }
       },
+      interactiveState: true,
       paperAsset: {
         select: {
           id: true
@@ -135,12 +146,119 @@ type ReportWithRelations = Prisma.EvaluationReportGetPayload<{
   include: typeof REPORT_INCLUDE;
 }>;
 
+function sanitizeReportQuestion(
+  question: ComprehensionQuestion,
+  qState: InteractiveQuestionState | undefined
+): ComprehensionQuestion {
+  const { leakBan: _leakBan, guide: _guide, ...baseQuestion } = question;
+  if (qState?.status === 'open') {
+    const {
+      answer: _answer,
+      ms: _ms,
+      msText: _msText,
+      teacherMs: _teacherMs,
+      ideas: _ideas,
+      model: _model,
+      reveal: _reveal,
+      why: _why,
+      ...openSafeQuestion
+    } = baseQuestion;
+    return openSafeQuestion;
+  }
+  return baseQuestion;
+}
+
+function buildInteractivePersistedReport(
+  record: ReportWithRelations,
+  includeSections: boolean
+): InteractivePersistedReport | null {
+  const state = record.submission.interactiveState;
+  if (!state) return null;
+
+  const questionStates: Record<string, InteractiveQuestionState> = {};
+  if (state.questionStates && typeof state.questionStates === 'object' && !Array.isArray(state.questionStates)) {
+    for (const [key, rawVal] of Object.entries(state.questionStates as Record<string, unknown>)) {
+      const parsed = InteractiveQuestionStateSchema.safeParse(rawVal);
+      if (parsed.success) {
+        questionStates[key] = parsed.data;
+      }
+    }
+  }
+
+  const sectionScores: Record<string, InteractiveSectionScore> = {};
+  if (state.sectionScores && typeof state.sectionScores === 'object' && !Array.isArray(state.sectionScores)) {
+    for (const [key, rawVal] of Object.entries(state.sectionScores as Record<string, unknown>)) {
+      const parsed = InteractiveSectionScoreSchema.safeParse(rawVal);
+      if (parsed.success) {
+        sectionScores[key] = parsed.data;
+      }
+    }
+  }
+
+  let correctedCount = 0;
+  let inferenceNeededCount = 0;
+  let openInferenceCount = 0;
+  for (const qState of Object.values(questionStates)) {
+    if (qState.type === 'explain' && qState.firstEarned < qState.marks) {
+      inferenceNeededCount += 1;
+      if (qState.status === 'corrected') {
+        correctedCount += 1;
+      } else if (qState.status === 'open') {
+        openInferenceCount += 1;
+      }
+    }
+  }
+
+  let sections: ComprehensionSectionProps[] = [];
+  if (includeSections) {
+    const rawTemplate = record.submission.promptVersion.templateSchema;
+    const parsedTemplate = TemplateSchema.safeParse(rawTemplate);
+    const templateForExtract: TemplateConfig | null = parsedTemplate.success
+      ? parsedTemplate.data
+      : rawTemplate &&
+          typeof rawTemplate === 'object' &&
+          !Array.isArray(rawTemplate) &&
+          Array.isArray((rawTemplate as { blocks?: unknown }).blocks)
+        ? (rawTemplate as TemplateConfig)
+        : null;
+
+    if (templateForExtract) {
+      sections = extractComprehensionSections(templateForExtract).map((sec) => ({
+        ...sec,
+        transcriptHidden: false,
+        parts: sec.parts.map((part) => ({
+          ...part,
+          questions: part.questions.map((q) => sanitizeReportQuestion(q, questionStates[q.id]))
+        }))
+      }));
+    }
+  }
+
+  const safeTotal = Math.max(1, state.totalMarks);
+  const percentage = Math.min(100, Math.max(0, Math.round((state.examMark / safeTotal) * 100)));
+
+  return {
+    skill: state.skill,
+    stage: state.stage === 'finished' ? 'finished' : 'correcting',
+    examMark: state.examMark,
+    totalMarks: safeTotal,
+    percentage,
+    sectionScores,
+    questions: questionStates,
+    correctedCount,
+    inferenceNeededCount,
+    openInferenceCount,
+    sections
+  };
+}
+
 function mapReportToPersisted(
   record: ReportWithRelations,
   options?: {
     includeIntegrity?: boolean;
     includeAiScreeningInPdf?: boolean;
     includeInternalAiMeta?: boolean;
+    includeInteractiveSections?: boolean;
   }
 ): PersistedReport {
   const includeInternalAiMeta = Boolean(options?.includeInternalAiMeta);
@@ -240,6 +358,11 @@ function mapReportToPersisted(
       ? UniversalPaperGradingResultSchema.safeParse(record.paperGradingResult)
       : null;
 
+  const interactiveReport = buildInteractivePersistedReport(
+    record,
+    options?.includeInteractiveSections !== false
+  );
+
   return {
     id: record.id,
     submissionId: submission.id,
@@ -249,6 +372,7 @@ function mapReportToPersisted(
     exerciseOwnerId: submission.exercise.ownerId ?? null,
     exerciseCode: submission.exercise.code,
     exerciseTitle: submission.exercise.title,
+    exerciseSkill: submission.exercise.skill,
     promptVersion: submission.promptVersion.version,
     studentName: submission.studentName,
     studentClass: submission.studentClass,
@@ -276,6 +400,7 @@ function mapReportToPersisted(
       ? (record.contentFeedback as string[])
       : [],
     correctedVersion: record.correctedVersion,
+    interactiveReport,
     paperGradingResult: parsedPaperResult?.success ? parsedPaperResult.data : null,
     hasMarkedPdf: Boolean(submission.paperAsset?.id),
     provider: includeInternalAiMeta ? record.provider : null,
@@ -485,7 +610,8 @@ export async function listReports(params: ListReportsParams = {}): Promise<ListR
       mapReportToPersisted(row, {
         includeIntegrity,
         includeAiScreeningInPdf,
-        includeInternalAiMeta
+        includeInternalAiMeta,
+        includeInteractiveSections: false
       })
     ),
     total

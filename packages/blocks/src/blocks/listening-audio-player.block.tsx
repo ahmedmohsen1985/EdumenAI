@@ -130,7 +130,11 @@ function ListeningAudioPlayerRuntime({
   const title = props.title || block.label || 'Listening Recording';
 
   return (
-    <div className="sticky top-3 z-20 rounded-2xl border border-zinc-800/90 bg-zinc-900/95 px-4 py-3.5 text-white shadow-glass-lg ring-1 ring-white/10 backdrop-blur-xl sm:px-5 sm:py-4">
+    <div
+      className={`${
+        ctx.isPreview ? '' : 'sticky top-[76px] z-20 '
+      }rounded-2xl border border-zinc-800/90 bg-zinc-900/95 px-4 py-3.5 text-white shadow-glass-lg ring-1 ring-white/10 backdrop-blur-xl sm:px-5 sm:py-4`}
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2.5">
           <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-white/10 text-zinc-100 ring-1 ring-white/15">

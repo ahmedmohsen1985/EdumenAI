@@ -60,7 +60,7 @@ function ActionButtonBlockRuntime({
     }
 
     return (
-      <div className={isSticky ? 'sticky bottom-4 z-30 mt-6' : 'mt-6'}>
+      <div className={isSticky ? 'sticky bottom-4 z-30' : undefined}>
         <div className="glass-panel-strong border border-zinc-300/90 px-4 py-3.5 shadow-glass-lg sm:px-5">
           {ctx.confirmInteractiveSubmit ? (
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">

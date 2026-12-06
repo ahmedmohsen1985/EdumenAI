@@ -25,6 +25,7 @@ import {
 import { checkCreditEligibility, deductCreditsForAiUsage } from './credits.service.js';
 import { HttpError } from './exercise.service.js';
 import { resolveInstructorModelOverride } from './instructor-ai.service.js';
+import { dispatchReportToTelegramById } from './report-telegram-dispatch.service.js';
 import {
   createEvaluatedSubmission,
   recordReportCreditCharge
@@ -1275,12 +1276,25 @@ async function runPaperGradingPipeline(
     logger.warn({ err: billingErr, reportId: persisted.reportId }, 'Paper grader credit deduction failed');
   }
 
-  // Trigger Academic Integrity AI Content Screening ONLY for WRITING (never READING)
-  if (skill === 'WRITING' && systemExercise.integrityEnabled !== false) {
-    void triggerBackgroundAiScreening(persisted.reportId).catch((bgErr: unknown) => {
-      logger.warn({ err: bgErr, reportId: persisted.reportId }, 'Background AI screening trigger failed for Writing paper');
-    });
-  }
+  // Trigger Academic Integrity AI Content Screening (WRITING only) and dispatch Marked PDF to Telegram
+  void (async () => {
+    try {
+      if (skill === 'WRITING' && systemExercise.integrityEnabled !== false) {
+        await triggerBackgroundAiScreening(persisted.reportId).catch((bgErr: unknown) => {
+          logger.warn(
+            { err: bgErr, reportId: persisted.reportId },
+            'Background AI screening trigger failed for Writing paper'
+          );
+        });
+      }
+      await dispatchReportToTelegramById({
+        reportId: persisted.reportId,
+        respectTemplateDisable: false
+      });
+    } catch (notifyErr: unknown) {
+      logger.warn({ err: notifyErr, reportId: persisted.reportId }, 'Full paper Telegram PDF dispatch failed');
+    }
+  })();
 
   return {
     kind: 'persisted',

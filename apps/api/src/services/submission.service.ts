@@ -99,9 +99,12 @@ export interface ReportAccessContext {
   report: PersistedReport;
   studentTelegramId: string | null;
   parentTelegramId: string | null;
+  studentRole: User['role'] | null;
   submissionInstructorId: string | null;
   exerciseOwnerId: string | null;
   submissionStudentId: string | null;
+  templateEnableTelegramSend: boolean;
+  templateTelegramTargetIds: string[] | undefined;
 }
 
 export interface InstructorOverviewStats {
@@ -127,6 +130,7 @@ const REPORT_INCLUDE = {
       student: {
         select: {
           id: true,
+          role: true,
           telegramId: true,
           parentTelegramId: true,
           parentPhone: true
@@ -145,6 +149,36 @@ const REPORT_INCLUDE = {
 type ReportWithRelations = Prisma.EvaluationReportGetPayload<{
   include: typeof REPORT_INCLUDE;
 }>;
+
+function extractTelegramSettingsFromTemplate(rawTemplate: unknown): {
+  enableTelegramSend: boolean;
+  targetIds: string[] | undefined;
+} {
+  if (!rawTemplate || typeof rawTemplate !== 'object' || Array.isArray(rawTemplate)) {
+    return { enableTelegramSend: true, targetIds: undefined };
+  }
+  const blocks = (rawTemplate as { blocks?: unknown }).blocks;
+  if (!Array.isArray(blocks)) {
+    return { enableTelegramSend: true, targetIds: undefined };
+  }
+  const evalBlock = blocks.find(
+    (b): b is { type?: unknown; bindings?: unknown } =>
+      Boolean(b && typeof b === 'object' && (b as { type?: unknown }).type === 'examiner_evaluation')
+  );
+  const bindings =
+    evalBlock?.bindings && typeof evalBlock.bindings === 'object' && !Array.isArray(evalBlock.bindings)
+      ? (evalBlock.bindings as Record<string, unknown>)
+      : null;
+  const enableTelegramSend = bindings?.enableTelegramSend !== false;
+  const rawIds = bindings?.telegramTargetIds;
+  const cleaned = Array.isArray(rawIds)
+    ? rawIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+    : [];
+  return {
+    enableTelegramSend,
+    targetIds: cleaned.length > 0 ? cleaned : undefined
+  };
+}
 
 function sanitizeReportQuestion(
   question: ComprehensionQuestion,
@@ -660,6 +694,10 @@ export async function getReportAccessContext(
   const integrityCfg = includeIntegrity ? await getIntegrityConfig().catch(() => null) : null;
   const includeAiScreeningInPdf = integrityCfg?.includeInInstructorPdf ?? true;
 
+  const telegramSettings = extractTelegramSettingsFromTemplate(
+    record.submission.promptVersion.templateSchema
+  );
+
   return {
     report: mapReportToPersisted(record, {
       includeIntegrity,
@@ -668,9 +706,12 @@ export async function getReportAccessContext(
     }),
     studentTelegramId: record.submission.student?.telegramId ?? null,
     parentTelegramId: record.submission.student?.parentTelegramId ?? null,
+    studentRole: record.submission.student?.role ?? null,
     submissionInstructorId: record.submission.instructorId,
     exerciseOwnerId: record.submission.exercise.ownerId,
-    submissionStudentId: record.submission.studentId
+    submissionStudentId: record.submission.studentId,
+    templateEnableTelegramSend: telegramSettings.enableTelegramSend,
+    templateTelegramTargetIds: telegramSettings.targetIds
   };
 }
 

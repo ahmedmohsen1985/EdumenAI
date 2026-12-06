@@ -740,7 +740,7 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
         });
 
         void refreshAuth();
-        router.push(`/reports/${encodeURIComponent(result.reportId)}?autoDispatch=1`);
+        router.push(`/reports/${encodeURIComponent(result.reportId)}`);
       } catch (err: unknown) {
         const isQuota = err instanceof ApiError && Boolean(err.isQuotaError || err.status === 429);
         const message =

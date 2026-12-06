@@ -39,10 +39,8 @@ import { isAdminAuthorized } from '../middleware/admin-auth.middleware.js';
 import { prisma } from '../lib/prisma.js';
 import { evaluateAssessment, runDynamicOcr } from '../ai-gateway/evaluation.pipeline.js';
 import { AiServiceError, type AiFilePayload } from '../ai-gateway/index.js';
+import { dispatchReportToTelegramById } from '../services/report-telegram-dispatch.service.js';
 import {
-  notifyParent,
-  notifyStudent,
-  sendTeacherAudit,
   sendTeacherError,
   sendTeacherQuotaAlert
 } from '../services/telegram.service.js';
@@ -788,49 +786,25 @@ router.post(
         }
       }
 
-      if (!isPreview && resolved.exercise.integrityEnabled !== false) {
-        void triggerBackgroundAiScreening(persisted.reportId).catch((bgErr: unknown) => {
-          logger.warn({ err: bgErr, reportId: persisted.reportId }, 'Failed triggering background AI screening');
-        });
-      }
-
       if (!isPreview) {
         void (async () => {
           try {
-            if (resolvedStudent.telegram) {
-              await notifyStudent(
-                resolvedStudent.telegram,
-                resolvedStudent.name,
-                evaluationResult.report,
-                resolved.exercise.title
-              );
+            if (resolved.exercise.integrityEnabled !== false) {
+              await triggerBackgroundAiScreening(persisted.reportId).catch((bgErr: unknown) => {
+                logger.warn(
+                  { err: bgErr, reportId: persisted.reportId },
+                  'Failed triggering background AI screening'
+                );
+              });
             }
-            const parentTg = authUser?.parentTelegramId?.trim();
-            if (parentTg && parentTg !== resolvedStudent.telegram?.trim()) {
-              await notifyParent(
-                parentTg,
-                resolvedStudent.name || 'Student',
-                evaluationResult.report,
-                resolved.exercise.title,
-                {
-                  className: resolvedStudent.className,
-                  school: resolvedStudent.school,
-                  integrityLog: parsedBody.integrityLog ?? null
-                }
-              );
-            }
-            await sendTeacherAudit(
-              resolvedStudent,
-              parsedBody.rawText ?? '',
-              parsedBody.finalText,
-              evaluationResult.report,
-              parsedBody.telegramTargetIds,
-              resolved.exercise.title,
-              resolvedInstructorId,
-              parsedBody.integrityLog ?? null
-            );
+            await dispatchReportToTelegramById({
+              reportId: persisted.reportId,
+              studentTelegramOverride: resolvedStudent.telegram,
+              targetIdsOverride: parsedBody.telegramTargetIds,
+              respectTemplateDisable: true
+            });
           } catch (notifyErr: unknown) {
-            logger.error({ err: notifyErr, code }, 'Post-evaluation Telegram notification failed');
+            logger.error({ err: notifyErr, code }, 'Post-evaluation Telegram PDF dispatch failed');
           }
         })();
       }

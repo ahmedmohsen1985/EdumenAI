@@ -21,7 +21,7 @@ import { checkCreditEligibility, deductCreditsForAiUsage } from './credits.servi
 import { HttpError, resolveVersionForExecution } from './exercise.service.js';
 import { resolveInstructorModelOverride } from './instructor-ai.service.js';
 import { recordReportCreditCharge } from './submission.service.js';
-import { notifyParent, notifyStudent, sendTeacherAudit } from './telegram.service.js';
+import { dispatchReportToTelegramById } from './report-telegram-dispatch.service.js';
 
 export const MAX_INFERENCE_TRIES = 2;
 
@@ -1170,61 +1170,13 @@ function resolveInteractiveExaminerConfig(
   };
 }
 
-function dispatchFinishTelegramNotifications(params: {
-  studentUser: User | null;
-  studentName: string;
-  studentClass: string | null;
-  studentSchool: string | null;
-  exerciseTitle: string;
-  exerciseOwnerId: string | null;
-  templateSchema: TemplateConfig;
-  promptEntries: PromptEntry[];
-  report: MarkingReport;
-  finalText: string;
-  integrityLog: IntegrityLog | null;
-}): void {
-  const config = resolveInteractiveExaminerConfig(params.templateSchema, params.promptEntries);
-  if (!config.enableTelegramSend) {
-    return;
-  }
-  const targetIds = config.telegramTargetIds;
-  const studentTg = params.studentUser?.telegramId?.trim() || undefined;
-  const parentTg = params.studentUser?.parentTelegramId?.trim() || undefined;
-
-  void (async () => {
-    try {
-      if (studentTg) {
-        await notifyStudent(studentTg, params.studentName, params.report, params.exerciseTitle);
-      }
-      if (parentTg && parentTg !== studentTg) {
-        await notifyParent(parentTg, params.studentName, params.report, params.exerciseTitle, {
-          className: params.studentClass ?? undefined,
-          school: params.studentSchool ?? undefined,
-          integrityLog: params.integrityLog
-        });
-      }
-      await sendTeacherAudit(
-        {
-          name: params.studentName,
-          ...(params.studentClass ? { className: params.studentClass } : {}),
-          ...(params.studentSchool ? { school: params.studentSchool } : {}),
-          ...(studentTg ? { telegram: studentTg } : {})
-        },
-        params.finalText,
-        params.finalText,
-        params.report,
-        targetIds,
-        params.exerciseTitle,
-        params.exerciseOwnerId,
-        params.integrityLog
-      );
-    } catch (err: unknown) {
-      logger.warn(
-        { err, exerciseTitle: params.exerciseTitle },
-        'Non-blocking Telegram notification on interactive finish failed'
-      );
-    }
-  })();
+function triggerInteractiveTelegramPdfDispatch(reportId: string): void {
+  void dispatchReportToTelegramById({
+    reportId,
+    respectTemplateDisable: true
+  }).catch((err: unknown) => {
+    logger.warn({ err, reportId }, 'Non-blocking Telegram PDF dispatch on interactive finish failed');
+  });
 }
 
 export async function submitInteractiveComprehension(params: {
@@ -1564,19 +1516,7 @@ export async function submitInteractiveComprehension(params: {
   }
 
   if (stage === 'finished' && !isPreview && examinerConfig.enableTelegramSend) {
-    dispatchFinishTelegramNotifications({
-      studentUser: params.user,
-      studentName: params.user?.name?.trim() || 'Student',
-      studentClass: params.user?.className ?? null,
-      studentSchool: params.user?.school ?? null,
-      exerciseTitle: resolved.exercise.title,
-      exerciseOwnerId: resolved.exercise.ownerId,
-      templateSchema: resolved.templateSchema,
-      promptEntries: resolved.promptEntries,
-      report: markingReport,
-      finalText: summaryText,
-      integrityLog: params.integrityLog ?? null
-    });
+    triggerInteractiveTelegramPdfDispatch(persisted.reportId);
   }
 
   return buildInteractiveResponse({
@@ -1886,20 +1826,8 @@ export async function retryInteractiveInference(params: {
     }
   }
 
-  if (nextStage === 'finished' && !ctx.submission.isPreview && examinerConfig.enableTelegramSend) {
-    dispatchFinishTelegramNotifications({
-      studentUser: ctx.submission.student ?? params.user,
-      studentName: ctx.submission.studentName,
-      studentClass: ctx.submission.studentClass,
-      studentSchool: ctx.submission.studentSchool,
-      exerciseTitle: ctx.submission.exercise.title,
-      exerciseOwnerId: ctx.submission.exercise.ownerId,
-      templateSchema: ctx.resolved.templateSchema,
-      promptEntries: ctx.resolved.promptEntries,
-      report: updatedReportData,
-      finalText: ctx.submission.finalText,
-      integrityLog: (ctx.submission.integrityLog as IntegrityLog | null) ?? null
-    });
+  if (nextStage === 'finished' && !ctx.submission.isPreview && examinerConfig.enableTelegramSend && ctx.submission.report?.id) {
+    triggerInteractiveTelegramPdfDispatch(ctx.submission.report.id);
   }
 
   return buildInteractiveResponse({
@@ -1988,20 +1916,8 @@ export async function finishInteractiveAttempt(params: {
       }
     }, TX_OPTIONS);
 
-    if (!ctx.submission.isPreview) {
-      dispatchFinishTelegramNotifications({
-        studentUser: ctx.submission.student ?? params.user,
-        studentName: ctx.submission.studentName,
-        studentClass: ctx.submission.studentClass,
-        studentSchool: ctx.submission.studentSchool,
-        exerciseTitle: ctx.submission.exercise.title,
-        exerciseOwnerId: ctx.submission.exercise.ownerId,
-        templateSchema: ctx.resolved.templateSchema,
-        promptEntries: ctx.resolved.promptEntries,
-        report: updatedReportData,
-        finalText: ctx.submission.finalText,
-        integrityLog: (ctx.submission.integrityLog as IntegrityLog | null) ?? null
-      });
+    if (!ctx.submission.isPreview && ctx.submission.report?.id) {
+      triggerInteractiveTelegramPdfDispatch(ctx.submission.report.id);
     }
   }
 

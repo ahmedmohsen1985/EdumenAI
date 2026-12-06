@@ -195,7 +195,7 @@ export function PaperGraderRunner({ skill }: PaperGraderRunnerProps): React.Reac
           skill === 'READING' || skill === 'LISTENING' ? selectedMarkSchemeId || null : null
       });
       void refreshAuth();
-      router.push(`/reports/${encodeURIComponent(result.reportId)}?autoDispatch=1`);
+      router.push(`/reports/${encodeURIComponent(result.reportId)}`);
     } catch (err: unknown) {
       setSubmitError(
         err instanceof Error

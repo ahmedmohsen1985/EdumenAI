@@ -263,15 +263,7 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
 
     const runAutoDispatch = async (): Promise<void> => {
       try {
-        const result = report.hasMarkedPdf
-          ? await sendReportToTelegram(report.id, {})
-          : await (() => {
-              const { blob, fileName } = generateReportPdf(report);
-              return sendReportToTelegram(report.id, {
-                pdfBlob: blob,
-                fileName
-              });
-            })();
+        const result = await sendReportToTelegram(report.id, {});
         if (!cancelled) {
           setTelegramStatus(buildDispatchStatus(result, true));
         }
@@ -372,15 +364,7 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
     setIsSendingTelegram(true);
     setTelegramStatus(null);
     try {
-      const result = report.hasMarkedPdf
-        ? await sendReportToTelegram(report.id, {})
-        : await (() => {
-            const { blob, fileName } = generateReportPdf(report);
-            return sendReportToTelegram(report.id, {
-              pdfBlob: blob,
-              fileName
-            });
-          })();
+      const result = await sendReportToTelegram(report.id, {});
       setTelegramStatus(buildDispatchStatus(result, false));
     } catch (err: unknown) {
       setTelegramStatus({

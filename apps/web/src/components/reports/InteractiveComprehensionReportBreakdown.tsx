@@ -474,38 +474,44 @@ export function InteractiveComprehensionReportBreakdown({
 
       {/* 3. Question-by-Question Section Breakdown */}
       <section className="glass-panel p-5 sm:p-6">
-        <div className="flex flex-col gap-3 border-b border-zinc-900/[0.06] pb-4 lg:flex-row lg:items-center lg:justify-between">
-          <div>
-            <h2 className="text-base font-bold tracking-tight text-zinc-950">
-              {isListening ? 'Listening Questions Breakdown' : 'Reading Questions Breakdown'} (
-              {stats.totalQuestions})
-            </h2>
-            <p className="mt-0.5 text-xs text-zinc-500">
-              Ordered section by section with your responses, examiner feedback, and official mark
-              schemes.
-            </p>
-          </div>
+        <div className="border-b border-zinc-900/[0.06] pb-4">
+          <h2 className="text-base font-bold tracking-tight text-zinc-950">
+            {isListening ? 'Listening Questions Breakdown' : 'Reading Questions Breakdown'} (
+            {stats.totalQuestions})
+          </h2>
+          <p className="mt-0.5 text-xs text-zinc-500">
+            Ordered section by section with your responses, examiner feedback, and official mark
+            schemes.
+          </p>
+        </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
+        <div className="mt-4">
+          <div
+            role="tablist"
+            aria-label="Filter questions by marking outcome"
+            className="inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-full border border-zinc-900/[0.08] bg-zinc-100/80 p-1"
+          >
             {(
               [
-                { id: 'all', label: `All (${stats.totalQuestions})` },
-                { id: 'lost', label: `Lost Marks (${stats.partialCount + stats.zeroCount})` },
-                { id: 'full', label: `Full Marks (${stats.fullCount})` },
+                { id: 'all', label: 'All', count: stats.totalQuestions },
+                { id: 'lost', label: 'Lost Marks', count: stats.partialCount + stats.zeroCount },
+                { id: 'full', label: 'Full Marks', count: stats.fullCount },
                 ...(stats.explainCount > 0
-                  ? [{ id: 'explain', label: `Inference (${stats.explainCount})` }]
+                  ? [{ id: 'explain', label: 'Inference', count: stats.explainCount }]
                   : [])
-              ] as Array<{ id: StatusFilter; label: string }>
+              ] as Array<{ id: StatusFilter; label: string; count: number }>
             ).map((tab) => (
               <SlidingTabButton
                 key={tab.id}
                 layoutId="interactive-report-status-filter"
                 isActive={statusFilter === tab.id}
                 onClick={() => setStatusFilter(tab.id)}
+                asTab
                 pillClassName="rounded-full bg-zinc-900 shadow-sm"
-                className="!rounded-full !px-3 !py-1.5 !text-xs border border-zinc-200/80 bg-white/75"
+                className="!shrink-0 !whitespace-nowrap !rounded-full !px-3.5 !py-1.5 !text-xs"
               >
-                {tab.label}
+                <span>{tab.label}</span>
+                <span className="tabular-nums opacity-70">{tab.count}</span>
               </SlidingTabButton>
             ))}
           </div>

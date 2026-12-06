@@ -23,8 +23,9 @@ import { partnerKeysRouter, partnerV1Router } from './routes/partner-api.routes.
 import assistantRoutes from './routes/assistant.routes.js';
 
 function resolveCorsOptions(): cors.CorsOptions {
+  const exposedHeaders = ['Content-Range', 'Accept-Ranges', 'Content-Length'];
   if (!env.corsOrigin || env.corsOrigin === '*') {
-    return { origin: true, credentials: true };
+    return { origin: true, credentials: true, exposedHeaders };
   }
   const origins = env.corsOrigin
     .split(',')
@@ -32,7 +33,8 @@ function resolveCorsOptions(): cors.CorsOptions {
     .filter((o) => o.length > 0);
   return {
     origin: origins.length === 1 ? origins[0] : origins,
-    credentials: true
+    credentials: true,
+    exposedHeaders
   };
 }
 
@@ -40,7 +42,11 @@ export function createApp(): Express {
   const app = express();
 
   app.set('trust proxy', 1);
-  app.use(helmet());
+  app.use(
+    helmet({
+      crossOriginResourcePolicy: { policy: 'cross-origin' }
+    })
+  );
   app.use(cors(resolveCorsOptions()));
   app.use(express.json({ limit: '10mb' }));
   app.use(express.urlencoded({ extended: true, limit: '10mb' }));

@@ -299,10 +299,19 @@ async function ensureDefaultProfilesExist(): Promise<
       });
     }, TX_OPTIONS);
 
-    const rlProfile = await prisma.assistantProfile.findUnique({
-      where: { slug: 'reading-listening' },
-      select: { id: true }
-    });
+    const [writingProfile, rlProfile] = await Promise.all([
+      prisma.assistantProfile.findUnique({
+        where: { slug: 'writing' },
+        select: { id: true }
+      }),
+      prisma.assistantProfile.findUnique({
+        where: { slug: 'reading-listening' },
+        select: { id: true }
+      })
+    ]);
+    if (writingProfile) {
+      await seedDefaultKnowledgeForProfile(writingProfile.id, 'writing');
+    }
     if (rlProfile) {
       await seedDefaultKnowledgeForProfile(rlProfile.id, 'reading-listening');
     }

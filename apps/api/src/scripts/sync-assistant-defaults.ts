@@ -104,20 +104,25 @@ async function main(): Promise<void> {
     return [w, rl] as const;
   }, TX_OPTIONS);
 
-  // 3. Upsert Knowledge Base entries for Reading & Listening (preserving any custom admin entries)
-  const seededCount = await seedDefaultKnowledgeForProfile(rlProfile.id, 'reading-listening', {
-    upsertExisting: true
-  });
-  const totalKbCount = await prisma.assistantKnowledgeEntry.count({
-    where: { profileId: rlProfile.id }
-  });
+  // 3. Upsert Knowledge Base entries for both Writing and Reading & Listening (preserving custom admin entries)
+  const [seededWritingCount, seededRlCount] = await Promise.all([
+    seedDefaultKnowledgeForProfile(writingProfile.id, 'writing', { upsertExisting: true }),
+    seedDefaultKnowledgeForProfile(rlProfile.id, 'reading-listening', { upsertExisting: true })
+  ]);
+  const [totalWritingKb, totalRlKb] = await Promise.all([
+    prisma.assistantKnowledgeEntry.count({ where: { profileId: writingProfile.id } }),
+    prisma.assistantKnowledgeEntry.count({ where: { profileId: rlProfile.id } })
+  ]);
 
   appCache.delPrefix('assistant:');
 
   console.log('=== Ask EdumenAI Sync Complete ===');
-  console.log(`Writing (${writingProfile.id}): ${writingProfile.systemPrompt.length} chars`);
-  console.log(`Reading & Listening (${rlProfile.id}): ${rlProfile.systemPrompt.length} chars`);
-  console.log(`Knowledge Base entries upserted=${seededCount}, total on R&L=${totalKbCount}`);
+  console.log(
+    `Writing (${writingProfile.id}): ${writingProfile.systemPrompt.length} chars, KB upserted=${seededWritingCount}, total=${totalWritingKb}`
+  );
+  console.log(
+    `Reading & Listening (${rlProfile.id}): ${rlProfile.systemPrompt.length} chars, KB upserted=${seededRlCount}, total=${totalRlKb}`
+  );
 }
 
 main()

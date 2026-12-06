@@ -134,6 +134,10 @@ export const AssistantKnowledgeCategorySchema = z.enum([
   'reading_session',
   'listening_session',
   'inference_bank',
+  'writing_grammar',
+  'writing_technique',
+  'writing_exam_bank',
+  'writing_vocab',
   'custom'
 ]);
 export type AssistantKnowledgeCategory = z.infer<typeof AssistantKnowledgeCategorySchema>;

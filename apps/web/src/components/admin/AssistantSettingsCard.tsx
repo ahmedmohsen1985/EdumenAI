@@ -81,8 +81,41 @@ const KB_CATEGORY_LABELS: Record<AssistantKnowledgeCategory, string> = {
   reading_session: 'Reading Session',
   listening_session: 'Listening Session',
   inference_bank: 'Inference Bank',
+  writing_grammar: 'Grammar & Rules',
+  writing_technique: 'Techniques & Structure',
+  writing_exam_bank: 'Themes & Mark Scheme',
+  writing_vocab: 'Vocab & Calibration',
   custom: 'Custom'
 };
+
+function getCategoriesForProfile(
+  profile: AssistantProfileAdmin | undefined,
+  entries: AssistantKnowledgeEntry[]
+): AssistantKnowledgeCategory[] {
+  let base: AssistantKnowledgeCategory[];
+  if (profile?.skill === 'WRITING' || profile?.slug === 'writing') {
+    base = [
+      'writing_grammar',
+      'writing_technique',
+      'writing_exam_bank',
+      'writing_vocab',
+      'custom'
+    ];
+  } else if (
+    profile?.skill === 'READING' ||
+    profile?.skill === 'LISTENING' ||
+    profile?.slug === 'reading-listening'
+  ) {
+    base = ['reading_session', 'listening_session', 'inference_bank', 'custom'];
+  } else {
+    base = ['custom'];
+  }
+
+  const extra = entries
+    .map((e) => e.category)
+    .filter((c, idx, arr) => !base.includes(c) && arr.indexOf(c) === idx);
+  return [...base, ...extra];
+}
 
 const EMPTY_NEW_FORM: ProfileFormState = {
   slug: '',
@@ -250,13 +283,18 @@ export function AssistantSettingsCard(): React.ReactElement {
     setProfiles(refreshed);
   };
 
+  const activeProfile = profiles.find((p) => p.id === selectedId);
+  const availableKbCategories = getCategoriesForProfile(activeProfile, kbEntries);
+
   const handleOpenKbNew = (): void => {
     setKbExpanded(true);
     setKbError(null);
     setKbSuccess(null);
     setKbEditingId('NEW');
+    const defaultCat = availableKbCategories[0] ?? 'custom';
     setKbForm({
       ...EMPTY_KNOWLEDGE_FORM,
+      category: defaultCat,
       sortOrder: String((kbEntries.length + 1) * 10)
     });
   };
@@ -911,8 +949,13 @@ export function AssistantSettingsCard(): React.ReactElement {
                           </span>
                         </div>
                         <p className="text-[11px] text-zinc-500">
-                          Matching past-paper mark schemes, transcripts, and inference banks are
-                          injected only when relevant — cutting token usage up to 90%.
+                          {activeProfile?.skill === 'WRITING' || activeProfile?.slug === 'writing'
+                            ? 'Matching grammar rules, PILAR/TITCHY techniques, report templates, and vocab banks are injected only when relevant — cutting first-turn tokens ~70%.'
+                            : activeProfile?.skill === 'READING' ||
+                                activeProfile?.skill === 'LISTENING' ||
+                                activeProfile?.slug === 'reading-listening'
+                              ? 'Matching past-paper mark schemes, transcripts, and inference banks are injected only when relevant — cutting token usage up to 90%.'
+                              : 'Matching reference modules and custom rules are injected dynamically only when relevant to the student question.'}
                         </p>
                       </div>
                       {kbExpanded ? (
@@ -995,10 +1038,11 @@ export function AssistantSettingsCard(): React.ReactElement {
                                 }
                                 className="glass-input !py-1.5 !text-xs"
                               >
-                                <option value="reading_session">Reading Session</option>
-                                <option value="listening_session">Listening Session</option>
-                                <option value="inference_bank">Inference Bank</option>
-                                <option value="custom">Custom</option>
+                                {availableKbCategories.map((cat) => (
+                                  <option key={cat} value={cat}>
+                                    {KB_CATEGORY_LABELS[cat]}
+                                  </option>
+                                ))}
                               </select>
                             </div>
 
@@ -1125,26 +1169,29 @@ export function AssistantSettingsCard(): React.ReactElement {
                         </div>
 
                         <div className="flex flex-wrap items-center gap-1.5">
-                          {(
-                            [
-                              ['all', 'All'],
-                              ['reading_session', 'Reading Sessions'],
-                              ['listening_session', 'Listening Sessions'],
-                              ['inference_bank', 'Inference Bank'],
-                              ['custom', 'Custom']
-                            ] as const
-                          ).map(([val, label]) => (
+                          <button
+                            type="button"
+                            onClick={() => setKbCategoryFilter('all')}
+                            className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                              kbCategoryFilter === 'all'
+                                ? 'bg-zinc-900 text-white'
+                                : 'border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-100'
+                            }`}
+                          >
+                            All
+                          </button>
+                          {availableKbCategories.map((cat) => (
                             <button
-                              key={val}
+                              key={cat}
                               type="button"
-                              onClick={() => setKbCategoryFilter(val)}
+                              onClick={() => setKbCategoryFilter(cat)}
                               className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors ${
-                                kbCategoryFilter === val
+                                kbCategoryFilter === cat
                                   ? 'bg-zinc-900 text-white'
                                   : 'border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-100'
                               }`}
                             >
-                              {label}
+                              {KB_CATEGORY_LABELS[cat]}
                             </button>
                           ))}
                         </div>

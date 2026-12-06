@@ -1,6 +1,8 @@
+import type { AssistantKnowledgeCategory } from '@edumenai/shared';
+
 // Verified Reading & Listening Past Papers (16+16 sessions) and 252 Inference Bank entries
 export interface SeedAssistantKnowledgeEntry {
-  category: 'reading_session' | 'listening_session' | 'inference_bank' | 'custom';
+  category: AssistantKnowledgeCategory;
   code: string;
   title: string;
   keywords: string[];

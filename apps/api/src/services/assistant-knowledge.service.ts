@@ -6,7 +6,11 @@ import type {
   CreateAssistantKnowledgeEntry,
   UpdateAssistantKnowledgeEntry
 } from '@edumenai/shared';
-import { DEFAULT_READING_LISTENING_KNOWLEDGE_ENTRIES } from '../data/assistant-defaults/reading-listening-knowledge.js';
+import {
+  DEFAULT_READING_LISTENING_KNOWLEDGE_ENTRIES,
+  type SeedAssistantKnowledgeEntry
+} from '../data/assistant-defaults/reading-listening-knowledge.js';
+import { DEFAULT_WRITING_KNOWLEDGE_ENTRIES } from '../data/assistant-defaults/writing-knowledge.js';
 import { appCache } from '../lib/cache.js';
 import { logger } from '../lib/logger.js';
 import { prisma, TX_OPTIONS } from '../lib/prisma.js';
@@ -150,6 +154,10 @@ function toKnowledgeView(row: PrismaKnowledgeRow): AssistantKnowledgeEntry {
     'reading_session',
     'listening_session',
     'inference_bank',
+    'writing_grammar',
+    'writing_technique',
+    'writing_exam_bank',
+    'writing_vocab',
     'custom'
   ];
   const category = validCategories.includes(row.category as AssistantKnowledgeCategory)
@@ -300,7 +308,14 @@ export async function seedDefaultKnowledgeForProfile(
   slug: string,
   options?: { upsertExisting?: boolean }
 ): Promise<number> {
-  if (slug !== 'reading-listening') {
+  const seedList: readonly SeedAssistantKnowledgeEntry[] =
+    slug === 'reading-listening'
+      ? DEFAULT_READING_LISTENING_KNOWLEDGE_ENTRIES
+      : slug === 'writing'
+        ? DEFAULT_WRITING_KNOWLEDGE_ENTRIES
+        : [];
+
+  if (seedList.length === 0) {
     return 0;
   }
 
@@ -310,7 +325,7 @@ export async function seedDefaultKnowledgeForProfile(
   }
 
   await prisma.$transaction(async (tx) => {
-    for (const item of DEFAULT_READING_LISTENING_KNOWLEDGE_ENTRIES) {
+    for (const item of seedList) {
       await tx.assistantKnowledgeEntry.upsert({
         where: { profileId_code: { profileId, code: item.code } },
         create: {
@@ -335,7 +350,7 @@ export async function seedDefaultKnowledgeForProfile(
   }, TX_OPTIONS);
 
   appCache.delPrefix('assistant:');
-  return DEFAULT_READING_LISTENING_KNOWLEDGE_ENTRIES.length;
+  return seedList.length;
 }
 
 export interface RetrievedKnowledgeResult {
@@ -379,13 +394,18 @@ export async function retrieveAssistantKnowledge(
   const mentionsEmolSet =
     /\b(?:emol|practice\s*set|external\s*reading|worksheet)\b/i.test(latestText) ||
     /\b(?:set|worksheet)\s*0?(?:[1-9]|1[0-3])\b/i.test(latestText);
+  const looksLikeWritingGrammarCheck =
+    /\b(is this|check my|fix my|grammatically|punctuation|comma|semicolon|apostrophe|tense|correct or wrong|what'?s wrong with)\b/i.test(
+      latestText
+    ) || /"[^"]{15,}"/.test(latestUserMsg);
 
   const scored = enabled
     .map((entry) => {
       let score = 0;
       const codeLower = entry.code.toLowerCase();
+      const isWritingEntry = entry.category.startsWith('writing_');
 
-      // 1. Direct entry code match (e.g. R-Jun22, L-Nov25, INF-EMOL-SETS)
+      // 1. Direct entry code match (e.g. R-Jun22, L-Nov25, W-PILAR, INF-EMOL-SETS)
       if (containsWholePhrase(latestText, codeLower)) {
         score += 220;
       } else if (containsWholePhrase(historyText, codeLower)) {
@@ -393,7 +413,7 @@ export async function retrieveAssistantKnowledge(
       }
 
       // 2. Exam session matching
-      if (sessions.length > 0) {
+      if (sessions.length > 0 && !isWritingEntry) {
         const entrySessionCode = entry.code.replace(/^(?:R-|L-|INF-)/i, '');
         const matchedSession = sessions.find(
           (s) =>
@@ -426,6 +446,11 @@ export async function retrieveAssistantKnowledge(
         score += 175;
       }
 
+      // 3b. Writing sentence-check / punctuation heuristic for W-GRAMMAR
+      if (entry.code === 'W-GRAMMAR' && looksLikeWritingGrammarCheck) {
+        score += 80;
+      }
+
       // 4. Title phrase match (strip bracket code)
       const cleanTitle = entry.title.replace(/\[[^\]]+\]/g, '').trim().toLowerCase();
       if (cleanTitle.length >= 6 && cleanTitle.includes(' ') && containsWholePhrase(latestText, cleanTitle)) {
@@ -433,9 +458,11 @@ export async function retrieveAssistantKnowledge(
       }
 
       // 5. Tested words / text titles / topic keywords matching
+      const minKwLen = isWritingEntry ? 3 : 4;
       for (const rawKw of entry.keywords) {
         const kw = rawKw.trim().toLowerCase();
-        if (kw.length < 4 || GENERIC_STOP_KEYWORDS.has(kw)) continue;
+        if (kw.length < minKwLen) continue;
+        if (GENERIC_STOP_KEYWORDS.has(kw) && !(isWritingEntry && kw === 'email')) continue;
         // Skip bare session aliases here since step 2 handles skill-aware session scoring
         if (/^(?:spec(?:imen)?|may|jun(?:e)?|nov(?:ember)?)\s*(?:18|19|20|21|22|23|24|25|26|20\d{2})$/i.test(kw)) {
           continue;
@@ -447,8 +474,8 @@ export async function retrieveAssistantKnowledge(
         const isMultiWord = kw.includes(' ');
         if (containsWholePhrase(latestText, kw)) {
           score += isMultiWord ? 95 : 55;
-        } else if (isMultiWord && containsWholePhrase(historyText, kw)) {
-          score += 35;
+        } else if ((isMultiWord || isWritingEntry) && containsWholePhrase(historyText, kw)) {
+          score += isMultiWord ? 35 : 25;
         }
       }
 
@@ -462,7 +489,7 @@ export async function retrieveAssistantKnowledge(
   }
 
   const MAX_ENTRIES = 3;
-  const MAX_CHARS = 32_000;
+  const MAX_CHARS = 42_000;
   const selected: AssistantKnowledgeEntry[] = [];
   let usedChars = 0;
 

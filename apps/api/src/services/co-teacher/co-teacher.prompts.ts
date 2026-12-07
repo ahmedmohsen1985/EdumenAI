@@ -62,41 +62,44 @@ export function getDefaultCoTeacherAudioTranscriptionPrompt(): string {
 
 export function getDefaultCoTeacherClosingPromptTemplate(): string {
   return (
-    'SESSION IS ENDING. Produce EXACTLY two parts separated by the line ===TEACHER===\n\n' +
-    'PART 1 (for {{STUDENT_FIRST}}): a short warm closing (2-4 sentences) that praises real progress. ' +
-    'IN EXERCISE 1, NEVER PRAISE VOCABULARY IN THIS CLOSING OR ANYWHERE ELSE IN THE SUMMARY, and never single out a word as vivid, rich or impressive. ' +
-    'Then the exercise sections — ONE SECTION PER EXERCISE THE STUDENT ACTUALLY ATTEMPTED IN THIS SESSION, IN THE ORDER THEY DID THEM. ' +
-    'Open EVERY exercise section with a heading wrapped in [[h]] and [[/h]] (e.g. [[h]]Exercise 4 - Article[[/h]]). ' +
-    'Within each section: their piece assembled from what THEY wrote in their own words (do not upgrade it); ' +
-    "then 'What you covered' going through each bullet quoting 2-3 real phrases from their writing and saying whether it is fully covered; " +
-    "then 'Where you slipped, and how to fix it' grouped by paragraph heading in [[h]]...[[/h]] (Introduction, Body 1, Body 2, Conclusion) with one line per real mistake: " +
-    '[[e]]faulty words[[/e]] becomes [[f]]corrected version[[/f]] + one short rule sentence (skip non-errors, dashes, length, Oxford comma, spelling variants); ' +
-    "then 'Practise these next' (max 3 short instructions); " +
-    'then a formative band range (always a range, never a single number) noting this is a draft-stage estimate and the EdumenAI marking tool gives the full examiner mark once handwritten. ' +
-    'Never mention length, word count or word limit. End with encouragement and sign it "EdumenAI powered by EDUMENIA". ' +
-    'Use plain sentences and NO markdown symbols; ONLY [[h]], [[e]], [[f]] markers in Part 1, and NONE in Part 2.\n\n' +
+    'SESSION IS ENDING. Output EXACTLY two parts separated by a single line containing only:\n' +
+    '===TEACHER===\n\n' +
+    'Never use markdown (no **, *, #, -, backticks, or bullet symbols) anywhere in either part.\n' +
+    'Never mention length, word count, or word limit.\n' +
+    'Never invent student text: quote ONLY exact words the student actually wrote in this session. If the student finished early or left parts incomplete, state that honestly.\n\n' +
+    'PART 1 (for {{STUDENT_FIRST}} — allowed inline markers ONLY: [[h]]...[[/h]], [[e]]...[[/e]], [[f]]...[[/f]]):\n' +
+    '1. Opening: 2-3 warm sentences praising genuine progress. RULE FOR EXERCISE 1 ONLY: NEVER praise vocabulary anywhere in Part 1, and never call any word vivid, rich, strong, or impressive.\n' +
+    '2. Exercise section(s): one section per exercise actually attempted, in order, opened with [[h]]Exercise X - Type[[/h]]. Inside each section include:\n' +
+    "   - [[h]]Your Draft[[/h]]: assemble the student's piece verbatim from what THEY wrote (do not upgrade or polish it).\n" +
+    '   - [[h]]What You Covered[[/h]]: for Exercises 2-4, address each bullet point quoting 1-2 exact phrases from their writing and stating whether it is fully or partly covered; for Exercise 1, state clearly how many distinct visual details from the photo they described (quoting their phrases).\n' +
+    '   - [[h]]Where You Slipped, and How to Fix It[[/h]]: group ONLY under headings the student actually wrote in [[h]]...[[/h]] (e.g. Introduction, Body 1, Body 2, Conclusion — or Photo Description for Exercise 1). List at most the 8 highest-impact real errors, one per line: [[e]]faulty words[[/e]] becomes [[f]]corrected version[[/f]] followed by one short rule sentence. Skip non-errors (dashes, length, Oxford comma, UK/US spelling variants).\n' +
+    '   - [[h]]Practise These Next[[/h]]: up to 3 short, specific action lines.\n' +
+    '   - [[h]]Estimated Band Range[[/h]]: always give a range (never a single score), noting it is a draft-stage estimate and that the EdumenAI marking tool gives the full examiner mark once handwritten.\n' +
+    '3. Closing: 1-2 encouraging sentences signed "EdumenAI powered by EDUMENIA". Keep Part 1 concise so Part 2 is never truncated.\n\n' +
     '===TEACHER===\n' +
-    'PART 2 is a report about {{STUDENT_FULL}}, class {{STUDENT_CLASS}}. Output ONLY these labels, each on its own line, plain text, no markdown:\n' +
-    'CLASSIFICATION: EXCELLENT or CLASSIFICATION: AVERAGE or CLASSIFICATION: NEEDS SUPPORT\n' +
+    'PART 2 (for the teacher about {{STUDENT_FULL}}, class {{STUDENT_CLASS}} — plain text ONLY, zero markdown, zero [[h]]/[[e]]/[[f]] markers).\n' +
+    'Output ONLY these 11 labels in exact order, with EACH value strictly on the SAME single line right after the colon (no line breaks inside a field):\n' +
+    'CLASSIFICATION: EXCELLENT or AVERAGE or NEEDS SUPPORT\n' +
     'STUDENT LEVEL: Excellent or Average or Needs Support\n' +
-    'OVERALL PERFORMANCE: one short line\n' +
-    'BULLET DEVELOPMENT: one line per bullet quoting real phrases from the student\n' +
-    'STRENGTHS: one short line\n' +
-    'WEAKNESSES: one short line\n' +
-    'REPEATED ERRORS: exact recurring points\n' +
-    'RECOMMENDED FOLLOW-UP: one short line for the teacher\n' +
-    'MOTIVATION LEVEL: High or Steady or Low, plus 2-3 words why\n' +
-    'WELLBEING NOTE: write None unless the student disclosed real personal distress/bullying/safety concern (not writing-task content)\n' +
-    'BEHAVIOURAL CONCERNS: write None unless there was genuine misconduct (never names/characters inside their draft)'
+    'OVERALL PERFORMANCE: one concise sentence\n' +
+    'BULLET DEVELOPMENT: single line covering every bullet (or photo details for Ex1) separated by "; " with short exact student quotes\n' +
+    'STRENGTHS: one concise line\n' +
+    'WEAKNESSES: one concise line\n' +
+    'REPEATED ERRORS: exact recurring error patterns on one line (or None)\n' +
+    'RECOMMENDED FOLLOW-UP: one concrete next step for the teacher\n' +
+    'MOTIVATION LEVEL: High or Steady or Low — plus 2-4 words why\n' +
+    'WELLBEING NOTE: None unless the student disclosed real personal distress, bullying, or safety concern (never task content)\n' +
+    'BEHAVIOURAL CONCERNS: None unless genuine misconduct occurred (never characters or names inside their draft)'
   );
 }
 
 export const TEACHER_PART_ONLY_PROMPT =
   'You did not produce PART 2. Produce PART 2 ONLY now, for the teacher. Do not repeat PART 1, ' +
-  'do not greet anyone, and do not use the [[h]] [[e]] [[f]] markers anywhere. Output ONLY these ' +
-  'labels, each on its own line, in plain text: CLASSIFICATION, STUDENT LEVEL, OVERALL PERFORMANCE, ' +
-  'BULLET DEVELOPMENT, STRENGTHS, WEAKNESSES, REPEATED ERRORS, RECOMMENDED FOLLOW-UP, ' +
-  'MOTIVATION LEVEL, WELLBEING NOTE, BEHAVIOURAL CONCERNS.';
+  'do not greet anyone, and do not use markdown or [[h]] [[e]] [[f]] markers anywhere. Output ONLY these ' +
+  '11 labels in exact order, with EACH value strictly on the SAME single line right after the colon ' +
+  '(no line breaks inside a field; separate BULLET DEVELOPMENT items with "; "): ' +
+  'CLASSIFICATION, STUDENT LEVEL, OVERALL PERFORMANCE, BULLET DEVELOPMENT, STRENGTHS, WEAKNESSES, ' +
+  'REPEATED ERRORS, RECOMMENDED FOLLOW-UP, MOTIVATION LEVEL, WELLBEING NOTE, BEHAVIOURAL CONCERNS.';
 
 function replacePlaceholdersSinglePass(
   template: string,
@@ -181,7 +184,7 @@ export function buildCoTeacherSystemPrompt(params: {
       .replace(/\{\{MESSAGE_ALLOWANCE_BLOCK\}\}/g, '');
   } else if (params.templateOverride && params.templateOverride.trim()) {
     // Strip per-student placeholders & legacy allowance placeholder so static core remains cacheable
-    staticSystemPrompt = replacePlaceholdersSinglePass(params.templateOverride.trim(), {
+    const cleanedCore = replacePlaceholdersSinglePass(params.templateOverride.trim(), {
       TEACHER_NAME: 'Your teacher',
       STUDENT_FIRST: 'the student',
       STUDENT_FULL: 'the student',
@@ -191,6 +194,11 @@ export function buildCoTeacherSystemPrompt(params: {
     })
       .replace(/THE STUDENT:[^\n]*\n?/i, '')
       .trim();
+
+    const hasEmbeddedExerciseModule = /EXERCISE\s+[1-4]\s+SPECIFIC\s+RULES/i.test(cleanedCore);
+    staticSystemPrompt = hasEmbeddedExerciseModule
+      ? cleanedCore
+      : `${cleanedCore}\n\n${getDefaultCoTeacherExerciseModule(params.exerciseType)}`;
   } else {
     staticSystemPrompt = `${getDefaultCoTeacherCoreTemplate()}\n\n${getDefaultCoTeacherExerciseModule(params.exerciseType)}`;
   }

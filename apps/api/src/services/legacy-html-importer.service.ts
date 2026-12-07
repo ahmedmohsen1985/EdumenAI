@@ -598,8 +598,8 @@ export async function parseLegacyComprehensionHtml(
       taskType: 'evaluation',
       content:
         skill === 'LISTENING'
-          ? 'Apply Oxford AQA IGCSE ESL (9280/L) Listening standardisation strictly. Judge open-response spelling phonetically when the intended word is unambiguous and not another real English word. Keep transcripts hidden until first marking is complete, and enforce 2-try guided inference correction without leaking target synonyms.'
-          : 'Apply Oxford AQA IGCSE ESL (9280/R) Reading standardisation strictly. Award marks for demonstrated semantic and pragmatic understanding in the student’s own words rather than surface keyword overlap, and enforce 2-try guided inference correction without leaking target synonyms.'
+          ? 'Apply Oxford AQA IGCSE ESL (9280/L) Listening standardisation: read each full task recording before marking, watch for speaker self-corrections and distractors, accept unambiguous phonetic spellings that are not another real English word, and in feedback always refer to "the speaker" / "the recording" (never "the text" or "paragraph"). For inference items, enforce 2-try guided feedback without leaking target synonyms.'
+          : 'Apply Oxford AQA IGCSE ESL (9280/R) Reading standardisation: award marks for contextual semantic and pragmatic equivalence in the student’s own words (never root/word-family repeats), treat harmless true detail charitably while rejecting contradictions, and keep 2-try inference feedback strictly leak-free.'
     }
   ];
 

@@ -276,6 +276,59 @@ CREATE TABLE IF NOT EXISTS "CoTeacherPastPaperExtract" (
     CONSTRAINT "CoTeacherPastPaperExtract_pkey" PRIMARY KEY ("id")
 );
 
+-- Converge pre-existing Co-Teacher tables from earlier branch schemas (safe no-op on fresh DBs)
+ALTER TABLE "CoTeacherConfig"
+    ADD COLUMN IF NOT EXISTS "enableWriting" BOOLEAN NOT NULL DEFAULT true,
+    ADD COLUMN IF NOT EXISTS "enableReading" BOOLEAN NOT NULL DEFAULT true,
+    ADD COLUMN IF NOT EXISTS "enableListening" BOOLEAN NOT NULL DEFAULT true,
+    ADD COLUMN IF NOT EXISTS "audioTranscriptionPrompt" TEXT,
+    ADD COLUMN IF NOT EXISTS "ocrProviderOverride" TEXT,
+    ADD COLUMN IF NOT EXISTS "ocrModelOverride" TEXT,
+    ADD COLUMN IF NOT EXISTS "rlMaxMessagesPerQuestion" INTEGER,
+    ADD COLUMN IF NOT EXISTS "rlMaxMessagesPerDay" INTEGER,
+    ADD COLUMN IF NOT EXISTS "rlSystemPromptCore" TEXT,
+    ADD COLUMN IF NOT EXISTS "rlSummaryPrompt" TEXT,
+    ADD COLUMN IF NOT EXISTS "rlProviderOverride" TEXT,
+    ADD COLUMN IF NOT EXISTS "rlModelOverride" TEXT,
+    ADD COLUMN IF NOT EXISTS "rlTelegramTargetIds" JSONB,
+    ALTER COLUMN "defaultDailyMessageLimit" DROP DEFAULT,
+    ALTER COLUMN "sendLeaveNoticeToTelegram" SET DEFAULT false,
+    ALTER COLUMN "rlMaxMessagesPerQuestion" DROP NOT NULL,
+    ALTER COLUMN "rlMaxMessagesPerQuestion" DROP DEFAULT,
+    ALTER COLUMN "rlMaxMessagesPerDay" DROP NOT NULL,
+    ALTER COLUMN "rlMaxMessagesPerDay" DROP DEFAULT;
+
+ALTER TABLE "CoTeacherTask"
+    ADD COLUMN IF NOT EXISTS "presetId" TEXT,
+    ADD COLUMN IF NOT EXISTS "presetSlug" TEXT,
+    ADD COLUMN IF NOT EXISTS "audioAssetId" TEXT,
+    ADD COLUMN IF NOT EXISTS "audioTranscript" TEXT;
+
+ALTER TABLE "CoTeacherPaper"
+    ADD COLUMN IF NOT EXISTS "audioAssetId" TEXT,
+    ADD COLUMN IF NOT EXISTS "audioCuesJson" JSONB,
+    ADD COLUMN IF NOT EXISTS "audioNote" TEXT;
+
+ALTER TABLE "CoTeacherSession"
+    ADD COLUMN IF NOT EXISTS "sessionMode" "CoTeacherSessionMode" NOT NULL DEFAULT 'WRITING_TASK',
+    ADD COLUMN IF NOT EXISTS "paperQuestionId" TEXT,
+    ADD COLUMN IF NOT EXISTS "rlConcern" TEXT,
+    ADD COLUMN IF NOT EXISTS "rlInitialAnswer" TEXT,
+    ADD COLUMN IF NOT EXISTS "rlInitialMark" TEXT,
+    ADD COLUMN IF NOT EXISTS "rlTargetWord" TEXT,
+    ADD COLUMN IF NOT EXISTS "rlStudentNote" TEXT,
+    ADD COLUMN IF NOT EXISTS "rlNeedsMarkReview" BOOLEAN NOT NULL DEFAULT false,
+    ADD COLUMN IF NOT EXISTS "rlOutcome" TEXT,
+    ADD COLUMN IF NOT EXISTS "rlReteachNote" TEXT,
+    ALTER COLUMN "taskId" DROP NOT NULL;
+
+UPDATE "CoTeacherConfig"
+  SET "defaultDailyMessageLimit" = NULL,
+      "rlMaxMessagesPerQuestion" = NULL,
+      "rlMaxMessagesPerDay" = NULL,
+      "sendLeaveNoticeToTelegram" = false
+WHERE "key" = 'default';
+
 -- Indexes
 CREATE UNIQUE INDEX IF NOT EXISTS "CoTeacherPreset_slug_key" ON "CoTeacherPreset"("slug");
 CREATE INDEX IF NOT EXISTS "CoTeacherPreset_isActive_sortOrder_idx" ON "CoTeacherPreset"("isActive", "sortOrder");

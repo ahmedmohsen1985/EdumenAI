@@ -75,6 +75,36 @@ export class ApiError extends Error {
   }
 }
 
+export const CREDITS_UPDATED_EVENT = 'edumenai:credits-updated';
+
+const CREDIT_REFRESH_PREFIXES = [
+  '/api/co-teacher/',
+  '/api/exercises/',
+  '/api/assistant/',
+  '/api/paper-grader/',
+  '/api/reports/',
+  '/api/admin/users/',
+  '/api/credits/',
+  '/api/audio/',
+  '/api/comprehension/',
+  '/api/ai-detection/'
+] as const;
+
+export function notifyCreditsUpdated(): void {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(new CustomEvent(CREDITS_UPDATED_EVENT));
+}
+
+function shouldRefreshCreditsForRequest(path: string, method?: string): boolean {
+  const normalizedMethod = (method || 'GET').toUpperCase();
+  if (normalizedMethod === 'GET' || normalizedMethod === 'HEAD' || normalizedMethod === 'OPTIONS') {
+    return false;
+  }
+  const cleanPath = (path.split('?')[0] || '').trim();
+  const normalizedPath = cleanPath.startsWith('/') ? cleanPath : `/${cleanPath}`;
+  return CREDIT_REFRESH_PREFIXES.some((prefix) => normalizedPath.startsWith(prefix));
+}
+
 export async function apiFetch<T>(
   path: string,
   options: RequestInit & { timeoutMs?: number } = {}
@@ -142,12 +172,19 @@ export async function apiFetch<T>(
   } | null;
 
   if (!res.ok) {
+    if (res.status === 402) {
+      notifyCreditsUpdated();
+    }
     throw new ApiError(
       data?.error || `API request failed: ${res.status}`,
       res.status,
       data?.code,
       data?.isQuotaError
     );
+  }
+
+  if (shouldRefreshCreditsForRequest(path, fetchOptions.method)) {
+    notifyCreditsUpdated();
   }
 
   return data as T;
@@ -418,7 +455,7 @@ export interface AdminUsersPayload {
 }
 
 export async function fetchAuthSession(): Promise<AuthSessionPayload> {
-  const res = await apiFetch<unknown>('/api/auth/me');
+  const res = await apiFetch<unknown>('/api/auth/me', { cache: 'no-store' });
   const data = unwrapData<Partial<AuthSessionPayload>>(res);
   return {
     user: data.user ?? null,

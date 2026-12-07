@@ -11,6 +11,7 @@ import React, {
 } from 'react';
 import type { AuthUserView, PublicInstructorView, RegisterRequest } from '@edumenai/shared';
 import {
+  CREDITS_UPDATED_EVENT,
   fetchAuthSession,
   loginAccount,
   logoutAccount,
@@ -56,6 +57,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
   const [session, setSession] = useState<AuthSessionPayload>(EMPTY_SESSION);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const mountedRef = useRef<boolean>(true);
+  const hasUserRef = useRef<boolean>(false);
+  const syncInFlightRef = useRef<boolean>(false);
+  const syncQueuedRef = useRef<boolean>(false);
+  const lastFocusSyncRef = useRef<number>(0);
+
+  hasUserRef.current = Boolean(session.user);
 
   const refreshAuth = useCallback(async (): Promise<AuthUserView | null> => {
     try {
@@ -70,6 +77,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
     }
   }, []);
 
+  const syncAuthSession = useCallback(async (): Promise<void> => {
+    if (syncInFlightRef.current) {
+      syncQueuedRef.current = true;
+      return;
+    }
+    syncInFlightRef.current = true;
+    try {
+      const next = await fetchAuthSession();
+      if (mountedRef.current) {
+        setSession(next);
+      }
+    } catch {
+      // Preserve current session state on transient sync errors
+    } finally {
+      syncInFlightRef.current = false;
+      if (syncQueuedRef.current && mountedRef.current) {
+        syncQueuedRef.current = false;
+        void syncAuthSession();
+      }
+    }
+  }, []);
+
   useEffect(() => {
     mountedRef.current = true;
     void refreshAuth();
@@ -77,6 +106,35 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
       mountedRef.current = false;
     };
   }, [refreshAuth]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+
+    const handleCreditsUpdated = (): void => {
+      if (!hasUserRef.current) return;
+      void syncAuthSession();
+    };
+
+    const handleVisibilityOrFocus = (): void => {
+      if (!hasUserRef.current) return;
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
+        return;
+      }
+      const now = Date.now();
+      if (now - lastFocusSyncRef.current < 10_000) return;
+      lastFocusSyncRef.current = now;
+      void syncAuthSession();
+    };
+
+    window.addEventListener(CREDITS_UPDATED_EVENT, handleCreditsUpdated);
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    return () => {
+      window.removeEventListener(CREDITS_UPDATED_EVENT, handleCreditsUpdated);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+    };
+  }, [syncAuthSession]);
 
   const completeAuthSession = useCallback(
     (user: AuthUserView): void => {

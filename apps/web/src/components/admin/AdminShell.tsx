@@ -315,7 +315,6 @@ export function AdminShell({ children }: { children: React.ReactNode }): React.R
 
   const isOpenDev = authState.mode === 'open_dev';
   const isSession = authState.mode === 'session';
-  const badgeLabel = isSession ? 'Admin Session' : isOpenDev ? 'Dev Open Mode' : 'Key Active';
 
   return (
     <StudioSidebarShell
@@ -327,30 +326,21 @@ export function AdminShell({ children }: { children: React.ReactNode }): React.R
       navAriaLabel="Admin studio navigation"
       footer={(collapsed) => (
         <div className={collapsed ? 'flex flex-col items-center gap-2' : 'space-y-2.5'}>
-          {collapsed ? (
-            <span
-              title={badgeLabel}
-              aria-label={badgeLabel}
-              className={`inline-flex h-8 w-8 items-center justify-center rounded-xl border ${
-                isOpenDev
-                  ? 'border-amber-200/90 bg-amber-50/90 text-amber-800'
-                  : 'border-emerald-200/90 bg-emerald-50/90 text-emerald-800'
-              }`}
-            >
-              <ShieldCheck className="h-4 w-4" />
-            </span>
-          ) : (
-            <div
-              className={`flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold ${
-                isOpenDev
-                  ? 'border-amber-200/90 bg-amber-50/85 text-amber-800'
-                  : 'border-emerald-200/90 bg-emerald-50/85 text-emerald-800'
-              }`}
-            >
-              <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate">{badgeLabel}</span>
-            </div>
-          )}
+          {isOpenDev &&
+            (collapsed ? (
+              <span
+                title="Dev Open Mode"
+                aria-label="Dev Open Mode"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-amber-200/90 bg-amber-50/90 text-amber-800"
+              >
+                <ShieldCheck className="h-4 w-4" />
+              </span>
+            ) : (
+              <div className="flex items-center gap-2 rounded-xl border border-amber-200/90 bg-amber-50/85 px-3 py-1.5 text-xs font-semibold text-amber-800">
+                <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">Dev Open Mode</span>
+              </div>
+            ))}
 
           {isSession ? (
             <button

@@ -7,7 +7,6 @@ import {
   ArrowLeft,
   Camera,
   CheckCircle2,
-  Coins,
   Download,
   FileText,
   Loader2,
@@ -257,12 +256,6 @@ function CoTeacherWritingSessionWorkspace({ initialSession }: Props): React.Reac
           <span className="rounded-full bg-zinc-100 px-3 py-1 text-xs font-bold text-zinc-900">
             {session.exerciseLabel}
           </span>
-          {user && user.role !== 'ADMIN' && (
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-bold text-amber-900">
-              <Coins className="h-3.5 w-3.5 text-amber-600" />
-              Credits: {user.creditBalance}
-            </span>
-          )}
         </div>
       </div>
 

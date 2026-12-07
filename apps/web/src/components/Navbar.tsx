@@ -10,6 +10,7 @@ import {
   BookOpen,
   CheckCheck,
   ChevronDown,
+  Coins,
   FileText,
   GraduationCap,
   Loader2,
@@ -101,6 +102,7 @@ export function Navbar(): React.ReactElement {
   const {
     user,
     isLoading: authLoading,
+    isLowCredit,
     unreadNotificationCount,
     setUnreadNotificationCount,
     logout
@@ -113,9 +115,34 @@ export function Navbar(): React.ReactElement {
   const [notifError, setNotifError] = useState<string | null>(null);
   const [markingAll, setMarkingAll] = useState<boolean>(false);
   const [signingOut, setSigningOut] = useState<boolean>(false);
+  const [creditDelta, setCreditDelta] = useState<{ amount: number; key: number } | null>(null);
 
   const notifRef = useRef<HTMLDivElement | null>(null);
   const accountRef = useRef<HTMLDivElement | null>(null);
+  const prevBalanceRef = useRef<{ userId: string; balance: number } | null>(null);
+
+  useEffect(() => {
+    if (!user) {
+      prevBalanceRef.current = null;
+      setCreditDelta(null);
+      return;
+    }
+
+    const prev = prevBalanceRef.current;
+    prevBalanceRef.current = { userId: user.id, balance: user.creditBalance };
+
+    if (prev && prev.userId === user.id && prev.balance !== user.creditBalance) {
+      const delta = user.creditBalance - prev.balance;
+      setCreditDelta({ amount: delta, key: Date.now() });
+      const timer = setTimeout(() => {
+        setCreditDelta(null);
+      }, 2600);
+      return () => {
+        clearTimeout(timer);
+      };
+    }
+    return undefined;
+  }, [user]);
 
   const isActiveInstructor =
     user?.role === 'INSTRUCTOR' && user.accountStatus === 'ACTIVE';
@@ -302,6 +329,62 @@ export function Navbar(): React.ReactElement {
             </>
           ) : (
             <>
+              {/* Live Credit Balance Pill */}
+              <Link
+                href="/profile"
+                title={`Credit balance: ${user.creditBalance.toLocaleString()} credits`}
+                aria-label={`Credit balance: ${user.creditBalance.toLocaleString()} credits`}
+                className={`relative flex h-9 items-center gap-1.5 rounded-xl border px-2.5 text-xs backdrop-blur-md transition-all duration-200 focus:outline-none focus-visible:ring-4 focus-visible:ring-zinc-900/15 ${
+                  creditDelta && creditDelta.amount > 0
+                    ? 'border-emerald-200 bg-emerald-50/95 text-emerald-900 ring-2 ring-emerald-500/20'
+                    : creditDelta && creditDelta.amount < 0
+                      ? 'border-zinc-300 bg-zinc-100/95 text-zinc-950 ring-2 ring-zinc-900/20'
+                      : isLowCredit && user.role !== 'ADMIN'
+                        ? user.creditBalance === 0
+                          ? 'border-rose-200 bg-rose-50/90 text-rose-900 ring-1 ring-rose-500/20 hover:bg-rose-50'
+                          : 'border-amber-200 bg-amber-50/90 text-amber-900 ring-1 ring-amber-500/20 hover:bg-amber-50'
+                        : 'border-white/90 bg-white/75 text-zinc-800 ring-1 ring-zinc-900/[0.08] hover:bg-white/95 hover:text-zinc-950'
+                }`}
+              >
+                <Coins
+                  className={`h-3.5 w-3.5 shrink-0 ${
+                    creditDelta && creditDelta.amount > 0
+                      ? 'text-emerald-600'
+                      : isLowCredit && user.role !== 'ADMIN'
+                        ? user.creditBalance === 0
+                          ? 'text-rose-600'
+                          : 'text-amber-600'
+                        : 'text-zinc-600'
+                  }`}
+                />
+                <span className="font-bold tabular-nums">
+                  {user.creditBalance.toLocaleString()}
+                </span>
+                <span className="hidden text-[11px] font-medium text-zinc-500 md:inline">
+                  credits
+                </span>
+                <AnimatePresence>
+                  {creditDelta && (
+                    <motion.span
+                      key={creditDelta.key}
+                      initial={{ opacity: 0, y: -4, scale: 0.9 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: 4, scale: 0.9 }}
+                      transition={SPRING_SNAPPY}
+                      className={`ml-0.5 rounded-md border px-1.5 py-0.5 text-[10px] font-bold tabular-nums leading-none ${
+                        creditDelta.amount > 0
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                          : 'border-rose-200 bg-rose-50 text-rose-700'
+                      }`}
+                    >
+                      {creditDelta.amount > 0
+                        ? `+${creditDelta.amount.toLocaleString()}`
+                        : creditDelta.amount.toLocaleString()}
+                    </motion.span>
+                  )}
+                </AnimatePresence>
+              </Link>
+
               {/* Notification Bell */}
               <div ref={notifRef} className="relative">
                 <button
@@ -481,6 +564,15 @@ export function Navbar(): React.ReactElement {
                         {user.email && (
                           <p className="mt-0.5 truncate text-xs text-zinc-500">{user.email}</p>
                         )}
+                        <div className="mt-2 flex items-center justify-between rounded-lg border border-zinc-200/70 bg-zinc-50/80 px-2.5 py-1.5 text-xs">
+                          <span className="inline-flex items-center gap-1.5 font-medium text-zinc-600">
+                            <Coins className="h-3.5 w-3.5 text-zinc-500" />
+                            Credits
+                          </span>
+                          <span className="font-bold tabular-nums text-zinc-950">
+                            {user.creditBalance.toLocaleString()}
+                          </span>
+                        </div>
                         {user.accountStatus === 'PENDING_APPROVAL' && (
                           <span className="mt-2 inline-flex shrink-0 whitespace-nowrap rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
                             Pending Admin Approval

@@ -12,7 +12,6 @@ import {
   ArrowRight,
   BookOpen,
   Clock,
-  Coins,
   Headphones,
   Loader2,
   LogIn,
@@ -186,11 +185,6 @@ export default function CoTeacherHubPage(): React.ReactElement {
               <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-zinc-100">
                 <Sparkles className="h-3.5 w-3.5" /> One-to-One AI Study Coach
               </span>
-              {user.role !== 'ADMIN' && (
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-400/20 px-3 py-1 text-xs font-bold text-amber-100">
-                  <Coins className="h-3.5 w-3.5" /> Credits: {user.creditBalance}
-                </span>
-              )}
             </div>
             <h1 className="mt-3 text-2xl font-extrabold tracking-tight sm:text-3xl">
               EdumenAI CO-TEACHER

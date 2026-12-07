@@ -9,7 +9,6 @@ import {
   ArrowLeft,
   BookOpen,
   CheckCircle2,
-  Coins,
   Copy,
   Download,
   Headphones,
@@ -294,11 +293,6 @@ export function CoTeacherRLSessionWorkspace({ initialSession }: Props): React.Re
             >
               <Download className="h-3.5 w-3.5" /> PDF
             </a>
-          )}
-          {user && user.role !== 'ADMIN' && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-amber-400/20 px-3 py-1 text-xs font-bold text-amber-100">
-              <Coins className="h-3.5 w-3.5" /> {user.creditBalance}
-            </span>
           )}
         </div>
       </div>

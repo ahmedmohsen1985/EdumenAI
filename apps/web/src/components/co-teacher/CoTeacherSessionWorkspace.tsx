@@ -489,7 +489,7 @@ function CoTeacherWritingSessionWorkspace({ initialSession }: Props): React.Reac
                   type="button"
                   disabled={busy || finishing || !inputText.trim() || !session.canSendMessage || outOfCredits}
                   onClick={() => handleSend()}
-                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-indigo-900 to-violet-900 px-5 py-3 text-sm font-semibold text-white transition hover:opacity-95 disabled:opacity-50 sm:self-end"
+                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-zinc-950 px-5 py-3 text-sm font-semibold text-white transition hover:bg-zinc-800 disabled:opacity-50 sm:self-end"
                 >
                   {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
                   Send

@@ -328,9 +328,6 @@ export default function CoTeacherHubPage(): React.ReactElement {
                     <span className="rounded-full bg-zinc-900/10 px-2.5 py-0.5 text-[11px] font-bold text-zinc-900">
                       {t.exerciseLabel}
                     </span>
-                    <span className="text-[11px] font-medium text-zinc-500">
-                      Credit metered
-                    </span>
                   </div>
                   <h3 className="mt-2 text-sm font-bold text-zinc-900">{t.title}</h3>
                   {t.ownerName && (
@@ -383,7 +380,6 @@ export default function CoTeacherHubPage(): React.ReactElement {
                     </span>
                   </div>
                   <h3 className="mt-2 text-sm font-bold text-zinc-900">{t.title}</h3>
-                  <p className="mt-0.5 text-[11px] font-medium text-zinc-500">Credit metered</p>
                 </div>
                 <button
                   type="button"

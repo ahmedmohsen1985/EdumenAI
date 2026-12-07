@@ -7,7 +7,7 @@ import type {
   CreateCoTeacherTaskInput,
   TelegramTargetView
 } from '@edumenai/shared';
-import { ChevronDown, ImagePlus, Loader2, Plus, Sparkles, Trash2 } from 'lucide-react';
+import { ImagePlus, Loader2, Plus, Sparkles, Trash2 } from 'lucide-react';
 import {
   createAdminPlatformTaskApi,
   createCoTeacherTaskApi,
@@ -72,6 +72,20 @@ function compressImageFile(
   });
 }
 
+function getQuestionPlaceholder(preset: CoTeacherPresetPublicView | null): string {
+  const key = `${preset?.slug || ''} ${preset?.label || ''}`.toLowerCase();
+  if (key.includes('ex2') || key.includes('email') || key.includes('letter')) {
+    return 'Write an email to your friend telling them about a memorable weekend you had recently.';
+  }
+  if (key.includes('blog') || key.includes('diary') || key.includes('informal')) {
+    return 'Write a blog post for young people about how you spend your free time.';
+  }
+  if (key.includes('report')) {
+    return 'Write a short report for your headteacher about the sports facilities at your school.';
+  }
+  return "Write an article in which you argue that education is the best and most important part of a young person's life.";
+}
+
 export function CoTeacherTaskBuilderForm({
   mode,
   onTaskCreated
@@ -98,7 +112,7 @@ export function CoTeacherTaskBuilderForm({
   } | null>(null);
 
   const [submitting, setSubmitting] = useState<'start' | 'preview' | 'save' | null>(null);
-  const [showPaperWording, setShowPaperWording] = useState(false);
+  const [questionEntryMode, setQuestionEntryMode] = useState<'type' | 'screenshot'>('type');
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -165,7 +179,7 @@ export function CoTeacherTaskBuilderForm({
     setSelectedPresetId(nextId);
     setError(null);
     setImageData(null);
-    setShowPaperWording(false);
+    setQuestionEntryMode('type');
     const p = presets.find((item) => item.id === nextId);
     if (!p) return;
     setRubric(p.defaultRubric || '');
@@ -205,32 +219,47 @@ export function CoTeacherTaskBuilderForm({
       setError('Please upload the photograph first.');
       return;
     }
-    if (inputMode === 'TEXT_AND_BULLETS' && !questionText.trim() && !imageData) {
-      setError('Type the question or upload a screenshot of the printed question.');
+    if (inputMode === 'TEXT_AND_BULLETS' && questionEntryMode === 'screenshot' && !imageData) {
+      setError('Please upload a screenshot of the printed question.');
       return;
     }
-    if (inputMode === 'TEXT_AND_BULLETS' && !imageData && cleanBullets.length === 0) {
-      setError('Add at least one bullet point, or upload a screenshot of the printed question.');
-      return;
+    if (inputMode === 'TEXT_AND_BULLETS' && questionEntryMode === 'type') {
+      if (!questionText.trim()) {
+        setError('Please enter the exam question first.');
+        return;
+      }
+      if (cleanBullets.length === 0) {
+        setError('Please add at least one bullet point.');
+        return;
+      }
     }
+
+    const useShot =
+      inputMode === 'PHOTO_STIMULUS' ||
+      (inputMode === 'TEXT_AND_BULLETS' && questionEntryMode === 'screenshot');
 
     const payload: CreateCoTeacherTaskInput = {
       presetId: selectedPreset.id,
       presetSlug: selectedPreset.slug,
       title: title.trim() || undefined,
       rubric: rubric.trim() || null,
-      questionText: inputMode === 'PHOTO_STIMULUS' ? null : questionText.trim() || null,
-      introLine: inputMode === 'TEXT_AND_BULLETS' ? introLine.trim() || null : null,
-      bullets: inputMode === 'TEXT_AND_BULLETS' ? cleanBullets : null,
+      questionText: useShot ? null : questionText.trim() || null,
+      introLine:
+        inputMode === 'TEXT_AND_BULLETS' && questionEntryMode === 'type'
+          ? introLine.trim() || null
+          : null,
+      bullets:
+        inputMode === 'TEXT_AND_BULLETS' && questionEntryMode === 'type' ? cleanBullets : null,
       wordTarget: wordTarget.trim() || null,
       customExtract: mode !== 'student' ? customExtract.trim() || null : null,
-      stimulusImageBase64: imageData ? imageData.base64 : null,
-      stimulusImageMime: imageData ? imageData.mime : null,
-      stimulusKind: imageData
-        ? inputMode === 'PHOTO_STIMULUS'
-          ? 'PHOTO'
-          : 'QUESTION_SHOT'
-        : null,
+      stimulusImageBase64: useShot && imageData ? imageData.base64 : null,
+      stimulusImageMime: useShot && imageData ? imageData.mime : null,
+      stimulusKind:
+        useShot && imageData
+          ? inputMode === 'PHOTO_STIMULUS'
+            ? 'PHOTO'
+            : 'QUESTION_SHOT'
+          : null,
       telegramTargetIds:
         mode === 'instructor' && selectedTelegramIds.length > 0 ? selectedTelegramIds : null,
       isPublished: mode !== 'student'
@@ -325,9 +354,6 @@ export function CoTeacherTaskBuilderForm({
             ))}
           </div>
         )}
-        {selectedPreset?.description && (
-          <p className="mt-2 text-xs text-zinc-500">{selectedPreset.description}</p>
-        )}
       </div>
 
       {mode !== 'student' && selectedPreset && (
@@ -392,58 +418,48 @@ export function CoTeacherTaskBuilderForm({
       {/* TEXT_AND_BULLETS mode (Writing Ex2/Ex3/Ex4) */}
       {inputMode === 'TEXT_AND_BULLETS' && (
         <div className="space-y-4">
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-zinc-700">
-              Type or paste the exam question
-            </label>
-            <textarea
-              rows={3}
-              value={questionText}
-              onChange={(e) => setQuestionText(e.target.value)}
-              placeholder="Write an article in which you argue that education is the best and most important part of a young person's life."
-              className="w-full rounded-xl border border-zinc-200 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-indigo-700"
-            />
+          <div className="inline-flex rounded-xl border border-zinc-200 bg-zinc-100/80 p-1">
+            <button
+              type="button"
+              onClick={() => setQuestionEntryMode('type')}
+              className={`rounded-lg px-3.5 py-1.5 text-xs font-bold transition ${
+                questionEntryMode === 'type'
+                  ? 'bg-zinc-900 text-white shadow-xs'
+                  : 'text-zinc-600 hover:text-zinc-900'
+              }`}
+            >
+              Type Question &amp; Bullets
+            </button>
+            <button
+              type="button"
+              onClick={() => setQuestionEntryMode('screenshot')}
+              className={`rounded-lg px-3.5 py-1.5 text-xs font-bold transition ${
+                questionEntryMode === 'screenshot'
+                  ? 'bg-zinc-900 text-white shadow-xs'
+                  : 'text-zinc-600 hover:text-zinc-900'
+              }`}
+            >
+              Upload Question Screenshot
+            </button>
           </div>
 
-          {mode !== 'student' ? (
-            <div className="grid gap-3 sm:grid-cols-2">
+          {questionEntryMode === 'type' ? (
+            <>
               <div>
                 <label className="mb-1 block text-xs font-semibold text-zinc-700">
-                  Line before the bullet points
+                  Type or paste the exam question
                 </label>
-                <input
-                  type="text"
-                  value={introLine}
-                  onChange={(e) => setIntroLine(e.target.value)}
-                  className="w-full rounded-xl border border-zinc-200 bg-white px-3.5 py-2 text-sm outline-none focus:border-zinc-900"
+                <textarea
+                  rows={3}
+                  value={questionText}
+                  onChange={(e) => setQuestionText(e.target.value)}
+                  placeholder={getQuestionPlaceholder(selectedPreset)}
+                  className="w-full rounded-xl border border-zinc-200 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-zinc-900"
                 />
               </div>
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-zinc-700">
-                  Word-count line on the paper
-                </label>
-                <input
-                  type="text"
-                  value={wordTarget}
-                  onChange={(e) => setWordTarget(e.target.value)}
-                  className="w-full rounded-xl border border-zinc-200 bg-white px-3.5 py-2 text-sm outline-none focus:border-zinc-900"
-                />
-              </div>
-            </div>
-          ) : (
-            <div className="rounded-xl border border-zinc-200 bg-zinc-50/60 px-3.5 py-2.5">
-              <button
-                type="button"
-                onClick={() => setShowPaperWording((v) => !v)}
-                className="flex w-full items-center justify-between text-xs font-semibold text-zinc-600 hover:text-zinc-900"
-              >
-                <span>Customize paper wording (optional)</span>
-                <ChevronDown
-                  className={`h-4 w-4 transition-transform ${showPaperWording ? 'rotate-180' : ''}`}
-                />
-              </button>
-              {showPaperWording && (
-                <div className="mt-3 grid gap-3 sm:grid-cols-2">
+
+              {mode !== 'student' && (
+                <div className="grid gap-3 sm:grid-cols-2">
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-zinc-700">
                       Line before the bullet points
@@ -468,75 +484,75 @@ export function CoTeacherTaskBuilderForm({
                   </div>
                 </div>
               )}
-            </div>
-          )}
 
-          <div>
-            <label className="mb-1.5 block text-xs font-semibold text-zinc-700">Bullet points</label>
-            <div className="space-y-2">
-              {bullets.map((b, idx) => (
-                <div key={idx} className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    value={b}
-                    onChange={(e) => {
-                      const copy = [...bullets];
-                      copy[idx] = e.target.value;
-                      setBullets(copy);
-                    }}
-                    placeholder={`Bullet point ${idx + 1}`}
-                    className="flex-1 rounded-xl border border-zinc-200 bg-white px-3.5 py-2 text-sm outline-none focus:border-indigo-700"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setBullets(bullets.filter((_, i) => i !== idx))}
-                    className="rounded-lg p-2 text-zinc-400 hover:bg-red-50 hover:text-red-600"
-                    title="Remove bullet"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-zinc-700">Bullet points</label>
+                <div className="space-y-2">
+                  {bullets.map((b, idx) => (
+                    <div key={idx} className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={b}
+                        onChange={(e) => {
+                          const copy = [...bullets];
+                          copy[idx] = e.target.value;
+                          setBullets(copy);
+                        }}
+                        placeholder={`Bullet point ${idx + 1}`}
+                        className="flex-1 rounded-xl border border-zinc-200 bg-white px-3.5 py-2 text-sm outline-none focus:border-zinc-900"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setBullets(bullets.filter((_, i) => i !== idx))}
+                        className="rounded-lg p-2 text-zinc-400 hover:bg-red-50 hover:text-red-600"
+                        title="Remove bullet"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
-            <button
-              type="button"
-              onClick={() => setBullets([...bullets, ''])}
-              className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-dashed border-indigo-400 bg-indigo-50/60 px-3 py-1.5 text-xs font-semibold text-indigo-800 hover:bg-indigo-100/70"
-            >
-              <Plus className="h-3.5 w-3.5" /> Add bullet
-            </button>
-          </div>
-
-          <div className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-4">
-            <p className="text-xs font-bold text-zinc-800">
-              Or upload a screenshot of the printed question
-            </p>
-            <div className="mt-2.5 flex items-center gap-3">
-              <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-zinc-300 bg-white px-3.5 py-2 text-xs font-semibold text-zinc-800 hover:bg-zinc-50">
-                <ImagePlus className="h-4 w-4 text-indigo-700" />
-                {imageData ? 'Change screenshot' : 'Upload question screenshot'}
+                <button
+                  type="button"
+                  onClick={() => setBullets([...bullets, ''])}
+                  className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-dashed border-zinc-300 bg-white px-3 py-1.5 text-xs font-semibold text-zinc-700 transition hover:border-zinc-500 hover:bg-zinc-50"
+                >
+                  <Plus className="h-3.5 w-3.5" /> Add bullet
+                </button>
+              </div>
+            </>
+          ) : (
+            <div className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-4">
+              <label className="mb-1.5 block text-xs font-semibold text-zinc-700">
+                Upload a screenshot of the printed question
+              </label>
+              <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border-2 border-dashed border-zinc-300 bg-white px-4 py-4 text-sm font-semibold text-zinc-700 transition hover:border-zinc-500 hover:bg-zinc-50">
+                <ImagePlus className="h-4 w-4 text-zinc-600" />
+                {imageData ? 'Change screenshot' : 'Choose printed question screenshot'}
                 <input type="file" accept="image/*" onChange={handleImagePick} className="hidden" />
               </label>
               {imageData && (
-                <button
-                  type="button"
-                  onClick={() => setImageData(null)}
-                  className="text-xs font-medium text-red-600 hover:underline"
-                >
-                  Remove
-                </button>
+                <div className="mt-2 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setImageData(null)}
+                    className="text-xs font-medium text-red-600 hover:underline"
+                  >
+                    Remove
+                  </button>
+                </div>
+              )}
+              {imageData?.previewUrl && (
+                <div className="mt-2 overflow-hidden rounded-xl border border-zinc-200 bg-white p-2 text-center">
+                  <img
+                    src={imageData.previewUrl}
+                    alt="Question screenshot preview"
+                    className="mx-auto max-h-56 rounded-lg object-contain"
+                  />
+                </div>
               )}
             </div>
-            {imageData?.previewUrl && (
-              <div className="mt-3 overflow-hidden rounded-xl border border-zinc-200 bg-white p-2 text-center">
-                <img
-                  src={imageData.previewUrl}
-                  alt="Question screenshot preview"
-                  className="mx-auto max-h-56 rounded-lg object-contain"
-                />
-              </div>
-            )}
-          </div>
+          )}
         </div>
       )}
 
@@ -616,7 +632,7 @@ export function CoTeacherTaskBuilderForm({
             type="button"
             disabled={submitting !== null || !selectedPreset}
             onClick={() => handleSubmit('start')}
-            className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-indigo-900 to-violet-900 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:opacity-95 disabled:opacity-50"
+            className="inline-flex items-center gap-2 rounded-xl bg-zinc-950 px-5 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-zinc-800 disabled:opacity-50"
           >
             {submitting === 'start' ? (
               <Loader2 className="h-4 w-4 animate-spin" />
@@ -631,7 +647,7 @@ export function CoTeacherTaskBuilderForm({
               type="button"
               disabled={submitting !== null || !selectedPreset}
               onClick={() => handleSubmit('save')}
-              className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-indigo-900 to-violet-900 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:opacity-95 disabled:opacity-50"
+              className="inline-flex items-center gap-2 rounded-xl bg-zinc-950 px-5 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-zinc-800 disabled:opacity-50"
             >
               {submitting === 'save' ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -644,7 +660,7 @@ export function CoTeacherTaskBuilderForm({
               type="button"
               disabled={submitting !== null || !selectedPreset}
               onClick={() => handleSubmit('preview')}
-              className="inline-flex items-center gap-2 rounded-xl border border-indigo-900/30 bg-white px-4 py-2.5 text-sm font-semibold text-indigo-900 transition hover:bg-indigo-50 disabled:opacity-50"
+              className="inline-flex items-center gap-2 rounded-xl border border-zinc-300 bg-white px-4 py-2.5 text-sm font-semibold text-zinc-800 transition hover:bg-zinc-50 disabled:opacity-50"
             >
               {submitting === 'preview' && <Loader2 className="h-4 w-4 animate-spin" />}
               Preview as a student

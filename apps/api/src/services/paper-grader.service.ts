@@ -15,7 +15,12 @@ import {
   type UniversalPromptExerciseView
 } from '@edumenai/shared';
 import { extractAndParseJson } from '../ai-gateway/evaluation.pipeline.js';
-import { invokeAiModel } from '../ai-gateway/index.js';
+import {
+  AiServiceError,
+  invokeAiModel,
+  type InvokeAiModelParams,
+  type InvokeAiModelResult
+} from '../ai-gateway/index.js';
 import { logger } from '../lib/logger.js';
 import { prisma } from '../lib/prisma.js';
 import {
@@ -103,6 +108,44 @@ function addUsage(
   if (usage.latencyMs !== null) {
     acc.latencyMs += usage.latencyMs;
   }
+}
+
+async function invokePaperGraderJson(
+  params: InvokeAiModelParams,
+  usageAcc: TokenAccumulator
+): Promise<{ parsed: Record<string, unknown>; res: InvokeAiModelResult }> {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const isRetry = attempt > 0;
+    const effectiveParams: InvokeAiModelParams = isRetry
+      ? {
+          ...params,
+          temperature: 0,
+          userPrompt: params.userPrompt
+            ? `${params.userPrompt}\n\nCRITICAL: Return ONLY one valid RFC-8259 JSON object with all newlines and quotes inside strings properly escaped, and no markdown code fences.`
+            : params.userPrompt
+        }
+      : params;
+
+    const res = await invokeAiModel(effectiveParams);
+    addUsage(usageAcc, res.provider, res.model, res.usage);
+
+    try {
+      const parsed = extractAndParseJson(res.text, res.provider, res.model);
+      return { parsed, res };
+    } catch (err: unknown) {
+      const isRetryableJson =
+        err instanceof AiServiceError &&
+        (err.code === 'INVALID_AI_JSON' || err.code === 'EMPTY_AI_RESPONSE');
+      if (!isRetryableJson || attempt === 1) {
+        throw err;
+      }
+      logger.warn(
+        { operationName: params.operationName, provider: res.provider, model: res.model },
+        '[PaperGrader] Invalid/empty AI JSON on first attempt; retrying once with strict JSON reminder'
+      );
+    }
+  }
+  throw new Error('Unreachable invokePaperGraderJson retry exit');
 }
 
 async function runWithConcurrency<T, R>(
@@ -594,26 +637,25 @@ async function runPaperGradingPipeline(
       '}'
     ].join('\n');
 
-    const res = await invokeAiModel({
-      taskType: 'vision',
-      operationName: `Paper Grader OCR (${skill})`,
-      systemPrompt: chunkSystemPrompt,
-      userPrompt: chunkUserPrompt,
-      files: [
-        {
-          base64: chunkBuffer.toString('base64'),
-          mimeType: 'application/pdf',
-          filename: fileName || 'exam-script.pdf'
-        }
-      ],
-      temperature: 0.1,
-      maxOutputTokens: 8192,
-      routeOverride: visionOverride
-    });
-
-    addUsage(ocrUsageAcc, res.provider, res.model, res.usage);
-
-    const parsed = extractAndParseJson(res.text, res.provider, res.model);
+    const { parsed } = await invokePaperGraderJson(
+      {
+        taskType: 'vision',
+        operationName: `Paper Grader OCR (${skill})`,
+        systemPrompt: chunkSystemPrompt,
+        userPrompt: chunkUserPrompt,
+        files: [
+          {
+            base64: chunkBuffer.toString('base64'),
+            mimeType: 'application/pdf',
+            filename: fileName || 'exam-script.pdf'
+          }
+        ],
+        temperature: 0.1,
+        maxOutputTokens: 8192,
+        routeOverride: visionOverride
+      },
+      ocrUsageAcc
+    );
     if (!detectedPaperCode && typeof parsed.detectedPaperCode === 'string' && parsed.detectedPaperCode.trim()) {
       detectedPaperCode = parsed.detectedPaperCode.trim();
     }
@@ -789,19 +831,19 @@ async function runPaperGradingPipeline(
           '}'
         ].join('\n');
 
-        const evalRes = await invokeAiModel({
-          taskType: 'evaluation',
-          operationName: `Paper Grader Eval (${skill} ${exercise.code})`,
-          systemPrompt: writingSystemPrompt,
-          userPrompt: writingUserPrompt,
-          ...(filesToAttach ? { files: filesToAttach } : {}),
-          temperature: 0.15,
-          maxOutputTokens: 6144,
-          routeOverride: evalOverride
-        });
-
-        addUsage(evalUsageAcc, evalRes.provider, evalRes.model, evalRes.usage);
-        const parsed = extractAndParseJson(evalRes.text, evalRes.provider, evalRes.model);
+        const { parsed } = await invokePaperGraderJson(
+          {
+            taskType: 'evaluation',
+            operationName: `Paper Grader Eval (${skill} ${exercise.code})`,
+            systemPrompt: writingSystemPrompt,
+            userPrompt: writingUserPrompt,
+            ...(filesToAttach ? { files: filesToAttach } : {}),
+            temperature: 0.15,
+            maxOutputTokens: 6144,
+            routeOverride: evalOverride
+          },
+          evalUsageAcc
+        );
 
         const contentMarks = clampInt(parsed.contentMarks, 0, contentMax);
         const languageMarks = clampInt(parsed.languageMarks, 0, languageMax);
@@ -927,18 +969,18 @@ async function runPaperGradingPipeline(
         '}'
       ].join('\n');
 
-      const evalRes = await invokeAiModel({
-        taskType: 'evaluation',
-        operationName: `Paper Grader Eval (${skill} ${exercise.code})`,
-        systemPrompt: readingSystemPrompt,
-        userPrompt: readingUserPrompt,
-        temperature: 0.1,
-        maxOutputTokens: 8192,
-        routeOverride: evalOverride
-      });
-
-      addUsage(evalUsageAcc, evalRes.provider, evalRes.model, evalRes.usage);
-      const parsed = extractAndParseJson(evalRes.text, evalRes.provider, evalRes.model);
+      const { parsed } = await invokePaperGraderJson(
+        {
+          taskType: 'evaluation',
+          operationName: `Paper Grader Eval (${skill} ${exercise.code})`,
+          systemPrompt: readingSystemPrompt,
+          userPrompt: readingUserPrompt,
+          temperature: 0.1,
+          maxOutputTokens: 8192,
+          routeOverride: evalOverride
+        },
+        evalUsageAcc
+      );
       const rawItems = Array.isArray(parsed.items) ? parsed.items : [];
 
       const qResults: PaperQuestionResult[] = [];

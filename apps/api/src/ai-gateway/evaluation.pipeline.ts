@@ -50,7 +50,77 @@ function mergeUsageMetrics(a: AiUsageMetrics, b: AiUsageMetrics): AiUsageMetrics
 }
 
 /**
- * Parses JSON output defensively (strips markdown code fences if emitted by non-strict models).
+ * Repairs common minor JSON glitches emitted by LLM providers (unescaped newlines/tabs
+ * inside JSON string literals and trailing commas before } or ]).
+ */
+function repairCommonJsonGlitches(input: string): string {
+  let out = '';
+  let inString = false;
+  let escaped = false;
+
+  for (let i = 0; i < input.length; i += 1) {
+    const ch = input[i]!;
+    if (inString) {
+      if (escaped) {
+        out += ch;
+        escaped = false;
+        continue;
+      }
+      if (ch === '\\') {
+        out += ch;
+        escaped = true;
+        continue;
+      }
+      if (ch === '"') {
+        out += ch;
+        inString = false;
+        continue;
+      }
+      if (ch === '\n') {
+        out += '\\n';
+        continue;
+      }
+      if (ch === '\r') {
+        out += '\\r';
+        continue;
+      }
+      if (ch === '\t') {
+        out += '\\t';
+        continue;
+      }
+      if (ch.charCodeAt(0) < 0x20) {
+        continue;
+      }
+      out += ch;
+    } else {
+      if (ch === '"') {
+        inString = true;
+      }
+      out += ch;
+    }
+  }
+
+  return out.replace(/,\s*([}\]])/g, '$1');
+}
+
+function tryParseJsonObject(candidate: string): Record<string, unknown> | null {
+  const attempts = [candidate, repairCommonJsonGlitches(candidate)];
+  for (const text of attempts) {
+    try {
+      const parsed = JSON.parse(text) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {
+      // try next form
+    }
+  }
+  return null;
+}
+
+/**
+ * Parses JSON output defensively (strips markdown code fences, repairs common
+ * control-character/trailing-comma glitches, and extracts outermost object if wrapped).
  */
 export function extractAndParseJson(
   rawText: string,
@@ -72,30 +142,32 @@ export function extractAndParseJson(
     });
   }
 
-  try {
-    return JSON.parse(cleaned) as Record<string, unknown>;
-  } catch {
-    // try fence / brace recovery
-  }
+  const direct = tryParseJsonObject(cleaned);
+  if (direct) return direct;
 
   const fenceMatch = cleaned.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
   if (fenceMatch?.[1]) {
-    try {
-      return JSON.parse(fenceMatch[1].trim()) as Record<string, unknown>;
-    } catch {
-      // continue
-    }
+    const fenced = tryParseJsonObject(fenceMatch[1].trim());
+    if (fenced) return fenced;
   }
 
   const firstBrace = cleaned.indexOf('{');
   const lastBrace = cleaned.lastIndexOf('}');
   if (firstBrace !== -1 && lastBrace > firstBrace) {
-    try {
-      return JSON.parse(cleaned.slice(firstBrace, lastBrace + 1)) as Record<string, unknown>;
-    } catch {
-      // continue
-    }
+    const sliced = tryParseJsonObject(cleaned.slice(firstBrace, lastBrace + 1));
+    if (sliced) return sliced;
   }
+
+  logger.warn(
+    {
+      provider,
+      model,
+      length: cleaned.length,
+      head: cleaned.slice(0, 200),
+      tail: cleaned.slice(-200)
+    },
+    '[extractAndParseJson] Failed to parse AI JSON response'
+  );
 
   throw new AiServiceError({
     message: `Invalid JSON report format returned by ${providerLabel} (${model}).`,

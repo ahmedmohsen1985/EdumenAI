@@ -708,6 +708,144 @@ const OFFICIAL_JUNE_2026_READING_MS: UpsertReadingMarkScheme = {
   ]
 };
 
+const OFFICIAL_JUNE_2026_LISTENING_MS: UpsertReadingMarkScheme = {
+  title: 'Oxford AQA 9280/L — June 2026 Listening',
+  paperCode: 'Jun26/9280/L',
+  examSession: 'June 2026',
+  totalMarks: 40,
+  isActive: true,
+  sections: [
+    {
+      exerciseCode: 'task1',
+      title: 'Task 1 — Four short statements',
+      textTitle: 'Task 1 Four short statements',
+      maxMarks: 8,
+      questions: [
+        { qNum: '01.1', marks: 1, topic: 'Club Preference', questionType: 'mcq', acceptedAnswers: ['B (Dance club)'], markingGuidance: '1 mark for B ("I\'d like to join a dance club"). Reject A (already Wednesday) & C (already Tuesday).' },
+        { qNum: '01.2', marks: 1, topic: 'Availability', questionType: 'mcq', acceptedAnswers: ['C (Thursday evening)'], markingGuidance: '1 mark for C ("I\'m free every Thursday evening").' },
+        { qNum: '02.1', marks: 1, topic: 'Shopping Companion', questionType: 'mcq', acceptedAnswers: ['A (Her brother)'], markingGuidance: '1 mark for A ("so I went with my brother"). Reject B (gift recipient) & C (busy).' },
+        { qNum: '02.2', marks: 1, topic: 'Gift Purchased', questionType: 'mcq', acceptedAnswers: ['B (A baseball cap)'], markingGuidance: '1 mark for B ("I only bought a baseball cap"). Reject A & C (brother bought shoes and watch).' },
+        { qNum: '03.1', marks: 1, topic: 'Classroom Change', questionType: 'mcq', acceptedAnswers: ['B (Room 36)'], markingGuidance: '1 mark for B ("Mr Wu\'s class will move from room 44 to room 36"). Reject C (old room 44).' },
+        { qNum: '03.2', marks: 1, topic: 'Group Meeting in Gym', questionType: 'mcq', acceptedAnswers: ['C (The drama group)'], markingGuidance: '1 mark for C ("Mrs Wong\'s drama group will move to the gym").' },
+        { qNum: '04.1', marks: 1, topic: 'Holiday Duration', questionType: 'mcq', acceptedAnswers: ['C (Two weeks)'], markingGuidance: '1 mark for C ("we\'re going for two weeks"). Reject B (ten days is usual, not this time).' },
+        { qNum: '04.2', marks: 1, topic: 'Speaker Activity Choice', questionType: 'mcq', acceptedAnswers: ['A (A night market)'], markingGuidance: '1 mark for A ("I want to visit a night market"). Reject B (sister) & C (parents).' }
+      ]
+    },
+    {
+      exerciseCode: 'task2',
+      title: 'Task 2 — Planning a charity event',
+      textTitle: 'Task 2 Planning a charity event',
+      maxMarks: 8,
+      questions: [
+        {
+          qNum: '05',
+          marks: 2,
+          topic: 'Charitable Causes Mentioned',
+          questionType: 'list',
+          acceptedAnswers: ['Madalina: Animal(s) / animal welfare / help animals', 'Ramin: People in poverty / poor people'],
+          markingGuidance: 'Box 1 (Madalina): animal(s), animal welfare, help animals = 1. Box 2 (Ramin): people in poverty, poor people, people in poverties = 1; reject "poverty" alone or "help people" (too vague). "Raise money" / "organise an event" = 0.'
+        },
+        {
+          qNum: '06',
+          marks: 2,
+          topic: 'Fun Run Advantage & Disadvantage',
+          questionType: 'short_answer',
+          acceptedAnswers: ['Advantage: (It\'s a) healthy (activity) / easy to organise', 'Disadvantage: It might/could rain / some people don\'t like (or dislike) running'],
+          markingGuidance: 'Box 1 = Advantage; Box 2 = Disadvantage. Reject spellings "healty" / "healt". Reject "many people dislike running" (wrong quantifier). Misspellings of optional "(activity)" ignored.'
+        },
+        {
+          qNum: '07',
+          marks: 2,
+          topic: 'Talent Show Activities (Any 2, Verb Required)',
+          questionType: 'list',
+          acceptedAnswers: ['Compete for a prize', 'Sing (a song)', 'Play a (musical) instrument', 'Tell (some) jokes', 'Read a story', 'Share/Show a piece of art'],
+          markingGuidance: 'MUST include a verb/gerund (bare nouns like "songs"/"jokes"/"a piece of art" = 0). One activity per box. Reject "compete for a price", "tell a story" (merged), "share art", "share a peace of art".'
+        },
+        {
+          qNum: '08',
+          marks: 2,
+          topic: 'People Asked for Help',
+          questionType: 'list',
+          acceptedAnswers: ['Headteacher (head teacher / head)', 'Classmates (their class / people in their class)'],
+          markingGuidance: 'WHO they ask, one per box. Reject "teacher" alone (not headteacher). Reject answers stating actions ("send email", "create a poster") instead of WHO.'
+        }
+      ]
+    },
+    {
+      exerciseCode: 'task3',
+      title: 'Task 3 — A university open day',
+      textTitle: 'Task 3 A university open day',
+      maxMarks: 8,
+      questions: [
+        { qNum: '09', marks: 1, topic: 'Gap Fill: Choices After School', questionType: 'short_answer', acceptedAnswers: ['Options'], markingGuidance: 'Accept "options", "option", "opptions", "different options". Reject "opitions", "information".' },
+        { qNum: '10', marks: 2, topic: 'Gap Fill: At the Open Day', questionType: 'list', acceptedAnswers: ['Gap 1: Campus', 'Gap 2: Coursework'], markingGuidance: 'Gap 1 = Campus (accept "campos", "campuss"; reject "compos", "campas", "campuse", "campers"). Gap 2 = Coursework (accept "courswork", "course-work", "cousework"; reject "causework", "cost work", "classwork").' },
+        { qNum: '11', marks: 3, topic: 'Gap Fill: During the Day', questionType: 'list', acceptedAnswers: ['Gap 1: Lecture', 'Gap 2: Apartment', 'Gap 3: Explore'], markingGuidance: 'Gap 1 = Lecture (accept "lectur"; reject "lecter", "liecture", "leacture", "licture"). Gap 2 = Apartment (accept "appartment", "apartments", "appartments", "apartement"; reject "apartrooms", "department"). Gap 3 = Explore (reject "explode", "look around", "discover").' },
+        { qNum: '12', marks: 2, topic: 'Gap Fill: Thoughts on the Day', questionType: 'list', acceptedAnswers: ['Gap 1: Decision', 'Gap 2: Subjects'], markingGuidance: 'Gap 1 = Decision (accept "desision", "dicision", "decission"; reject "decsion", "dessicin", "desiction"). Gap 2 = Subjects (accept "subject", "subjects they offer"; reject "subjets", "sujects").' }
+      ]
+    },
+    {
+      exerciseCode: 'task4',
+      title: 'Task 4 — Padel',
+      textTitle: 'Task 4 Padel',
+      maxMarks: 8,
+      questions: [
+        { qNum: '13', marks: 1, topic: 'Why Sara Started Padel', questionType: 'short_answer', acceptedAnswers: ['She wanted a new challenge'], markingGuidance: 'Accept spellings "chalenge", "chalange". Reject "she wanted a challenge" ("new" needed), "new change", "enjoys doing sports", "played tennis since childhood", or a multi-reason scattergun list.' },
+        { qNum: '14', marks: 1, topic: 'Typical Match Duration', questionType: 'short_answer', acceptedAnswers: ['Ninety minutes / 90 minutes / an hour and a half / three sets'], markingGuidance: 'Reject "ninty minutes", "ninety minuets" (different real word), "nineteen minutes", "31 hours", or bare "ninety" without unit.' },
+        {
+          qNum: '15',
+          marks: 3,
+          topic: 'Padel vs Tennis Differences (Any 3)',
+          questionType: 'list',
+          acceptedAnswers: ['(Usually) played indoors', 'Different equipment / padel ball is smaller', 'Smaller court / size of the court / don\'t have to run as much', 'Matches are (often) shorter'],
+          markingGuidance: 'Only 4 valid points exist; credit first 3 answers max (1 mark per distinct point). "Smaller court", "size of the court", and "don\'t have to run as much" are ALL the SAME point (max 1 mark). Accept "different equipments", "size of course", "paddle". Strictly REJECT "courth" (= 0).'
+        },
+        {
+          qNum: '16',
+          marks: 3,
+          topic: 'Reasons Sara Recommends Padel (Any 3)',
+          questionType: 'list',
+          acceptedAnswers: ['Easy to learn / learn the rules in (about) half an hour', 'Usually play padel with a partner', 'Social sport / good way to get to know people', '(Quite) a safe sport / unusual to get injured', 'It\'s (a lot of) fun'],
+          markingGuidance: 'Credit first 3 distinct points (1 mark each). "Social sport and a good way to meet people" in one box or split across boxes counts as ONE point (1 mark total).'
+        }
+      ]
+    },
+    {
+      exerciseCode: 'task5',
+      title: 'Task 5 — Responsible tourism',
+      textTitle: 'Task 5 Responsible tourism',
+      maxMarks: 8,
+      questions: [
+        { qNum: '17', marks: 1, topic: 'Example of Responsible Tourism', questionType: 'mcq', acceptedAnswers: ['C (Travelling without harming the environment)'], markingGuidance: '1 mark for C.' },
+        {
+          qNum: '18',
+          marks: 2,
+          topic: 'Own Words ("do your homework")',
+          questionType: 'inference',
+          acceptedAnswers: ['Research / find out / look for / prepare (Idea 1) + ways to travel responsibly / eco-friendly places to stay / travel without harming environment (Idea 2)'],
+          markingGuidance: '2 marks: both ideas in own words. 1 mark: one idea or partial both (e.g. "do research about your trip", repeating "enjoyable and sustainable trip"). 0 marks: literal school/household tasks or repeating "homework".'
+        },
+        {
+          qNum: '19',
+          marks: 2,
+          topic: 'Table: Behaving Responsibly',
+          questionType: 'list',
+          acceptedAnswers: ['Travelling: Use public transport', 'Shopping: Buy souvenirs from local artists'],
+          markingGuidance: 'All parts of each column required. Travelling: "use public transport" = 1; reject "use transport", "public transport" (no verb), "bublic"/"puplic". Shopping: "buy souvenirs from local artists" = 1 (accept "souvoniers", "suveniers", "souveiners"; reject "sovieners", "souvounires", "solvners", "souvenours", "local shops", "local markets", "items").'
+        },
+        {
+          qNum: '20',
+          marks: 2,
+          topic: 'Own Words ("a picture is worth a thousand words")',
+          questionType: 'inference',
+          acceptedAnswers: ['A photograph / an image (Idea 1) + says more than words can / has a powerful impact / inspires or teaches others to travel responsibly (Idea 2)'],
+          markingGuidance: '2 marks: both ideas in own words. 1 mark: one idea or partial both (e.g. synonym for picture without "more than words/inspire/impact", or keeps "picture" + gives Idea 2). Reject keeping "picture" for Idea 1 or "worth" for Idea 2.'
+        },
+        { qNum: '21', marks: 1, topic: 'Overall Message', questionType: 'mcq', acceptedAnswers: ['A (It\'s not difficult to travel more responsibly)'], markingGuidance: '1 mark for A.' }
+      ]
+    }
+  ]
+};
+
 function toPromptExerciseView(row: {
   id: string;
   skill: 'WRITING' | 'READING' | 'LISTENING' | 'SPEAKING';
@@ -924,7 +1062,8 @@ async function runEnsureUniversalPaperSeeded(): Promise<UniversalSeedResult> {
     writingCount,
     readingCount,
     listeningCount,
-    officialMsCount
+    officialMsCount,
+    officialListeningJun26
   ] = await Promise.all([
     ensureSystemExercise('WRITING'),
     ensureSystemExercise('READING'),
@@ -932,7 +1071,14 @@ async function runEnsureUniversalPaperSeeded(): Promise<UniversalSeedResult> {
     prisma.universalPromptExercise.count({ where: { skill: 'WRITING' } }),
     prisma.universalPromptExercise.count({ where: { skill: 'READING' } }),
     prisma.universalPromptExercise.count({ where: { skill: 'LISTENING' } }),
-    prisma.readingMarkScheme.count({ where: { ownerId: null } })
+    prisma.readingMarkScheme.count({ where: { ownerId: null } }),
+    prisma.readingMarkScheme.findFirst({
+      where: {
+        ownerId: null,
+        paperCode: OFFICIAL_JUNE_2026_LISTENING_MS.paperCode
+      },
+      select: { id: true }
+    })
   ]);
 
   if (writingCount === 0) {
@@ -1014,6 +1160,20 @@ async function runEnsureUniversalPaperSeeded(): Promise<UniversalSeedResult> {
         totalMarks: OFFICIAL_JUNE_2026_READING_MS.totalMarks,
         isActive: true,
         sections: OFFICIAL_JUNE_2026_READING_MS.sections as unknown as Prisma.InputJsonValue
+      }
+    });
+  }
+
+  if (!officialListeningJun26) {
+    await prisma.readingMarkScheme.create({
+      data: {
+        ownerId: null,
+        title: OFFICIAL_JUNE_2026_LISTENING_MS.title,
+        paperCode: OFFICIAL_JUNE_2026_LISTENING_MS.paperCode,
+        examSession: OFFICIAL_JUNE_2026_LISTENING_MS.examSession ?? null,
+        totalMarks: OFFICIAL_JUNE_2026_LISTENING_MS.totalMarks,
+        isActive: true,
+        sections: OFFICIAL_JUNE_2026_LISTENING_MS.sections as unknown as Prisma.InputJsonValue
       }
     });
   }
@@ -1222,37 +1382,38 @@ export async function deleteReadingMarkScheme(
 }
 
 /**
- * Use the Vision AI model to parse an uploaded Oxford AQA 9280/R Mark Scheme PDF
- * into structured ex1..ex4 sections & questions ready for saving.
+ * Use the Vision AI model to parse an uploaded Oxford AQA 9280/R (Reading) or
+ * 9280/L (Listening) Mark Scheme PDF into structured sections & questions.
  */
 export async function extractReadingMarkSchemeFromPdf(
   pdfBuffer: Buffer,
   fileName: string
 ): Promise<UpsertReadingMarkScheme> {
   const prompt = [
-    'You are an Oxford AQA International GCSE ESL (9280/R) Mark Scheme parser.',
-    'Extract ALL sections (Text 1 -> ex1, Text 2 -> ex2, Text 3 -> ex3, Text 4 -> ex4) and ALL questions (Q01–Q35 or equivalent) from this PDF Mark Scheme.',
-    'Return STRICT JSON matching this exact structure:',
+    'You are an Oxford AQA International GCSE ESL (9280/R Reading and 9280/L Listening) Mark Scheme parser.',
+    'Detect whether the PDF is a Listening paper (9280/L -> Tasks 1–5, exerciseCode "task1".."task5", ~40 marks, including sub-questions like "01.1") OR a Reading paper (9280/R -> Texts 1–4, exerciseCode "ex1".."ex4", ~60 marks).',
+    'Extract ALL sections and ALL questions from this PDF Mark Scheme verbatim, preserving accepted/rejected phonetic spellings, verb requirements, and level descriptors.',
+    'Return STRICT JSON matching this exact structure (no markdown code fences):',
     '{',
-    '  "title": "Oxford AQA 9280/R — <Session Year>",',
-    '  "paperCode": "<e.g. Jun25/9280/R or Jun26/9280/R or code found in header/footer>",',
-    '  "examSession": "<e.g. June 2025>",',
-    '  "totalMarks": 60,',
+    '  "title": "Oxford AQA 9280/L — <Session Year> Listening" or "Oxford AQA 9280/R — <Session Year>",',
+    '  "paperCode": "<e.g. Jun26/9280/L or Jun25/9280/R from header/footer>",',
+    '  "examSession": "<e.g. June 2026>",',
+    '  "totalMarks": 40,',
     '  "isActive": true,',
     '  "sections": [',
     '    {',
-    '      "exerciseCode": "ex1",',
-    '      "title": "Text 1",',
-    '      "textTitle": "Text 1 title",',
-    '      "maxMarks": 6,',
+    '      "exerciseCode": "task1", // use "task1".."task5" for 9280/L Listening, or "ex1".."ex4" for 9280/R Reading',
+    '      "title": "Task 1",',
+    '      "textTitle": "Task 1 title",',
+    '      "maxMarks": 8,',
     '      "questions": [',
     '        {',
-    '          "qNum": "01",',
+    '          "qNum": "01.1",',
     '          "marks": 1,',
-    '          "topic": "Reading Comprehension",',
+    '          "topic": "Short topic label",',
     '          "questionType": "mcq", // one of mcq | multi_mcq | short_answer | vocabulary | inference | list',
     '          "acceptedAnswers": ["..."],',
-    '          "markingGuidance": "Exact guidance / verb form / partial mark rules"',
+    '          "markingGuidance": "Exact guidance / phonetic spelling rulings / verb form / partial mark rules"',
     '        }',
     '      ]',
     '    }',
@@ -1262,9 +1423,9 @@ export async function extractReadingMarkSchemeFromPdf(
 
   const response = await invokeAiModel({
     taskType: 'vision',
-    operationName: 'Extract Reading Mark Scheme',
+    operationName: 'Extract Paper Mark Scheme',
     systemPrompt:
-      'Extract Reading Paper Mark Schemes accurately into clean JSON. Preserve every accepted answer option, synonym, and partial-mark instruction.',
+      'Extract Reading (9280/R) and Listening (9280/L) Mark Schemes accurately into clean JSON. Preserve every accepted answer option, phonetic spelling note, synonym, and partial-mark instruction.',
     userPrompt: prompt,
     files: [
       {

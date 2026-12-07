@@ -173,14 +173,23 @@ function detectSessionPaperMismatch(
   const msSession = schemeNorm.match(sessionRegex)?.[0];
 
   if (detSession && msSession && detSession !== msSession) {
+    if (skill === 'LISTENING') {
+      return `Uploaded Listening booklet header/footer code (${detectedPaperCode}) indicates session "${detSession}", which differs from selected Mark Scheme "${markScheme.title}" (${markScheme.paperCode}). Please select the matching 9280/L Mark Scheme for "${detSession}".`;
+    }
     return `Uploaded exam booklet header/footer code (${detectedPaperCode}) indicates session "${detSession}", which differs from selected Mark Scheme "${markScheme.title}" (${markScheme.paperCode}). Automatically switched to Universal AI ${fallbackSkillLabel} grading so your script is scored fairly against its printed text.`;
   }
 
   // Also check paper skill suffix mismatch (9280W vs 9280R / 9280L)
   if (detectedNorm.includes('9280W') && (schemeNorm.includes('9280R') || schemeNorm.includes('9280L'))) {
+    if (skill === 'LISTENING') {
+      return `Uploaded booklet code (${detectedPaperCode}) appears to be a Writing paper (9280/W) rather than Listening ${markScheme.paperCode}. Please upload a 9280/L Listening PDF.`;
+    }
     return `Uploaded booklet code (${detectedPaperCode}) appears to be a Writing paper (9280/W) rather than ${markScheme.paperCode}. Switched to Universal AI ${fallbackSkillLabel} fallback.`;
   }
   if (detectedNorm.includes('9280R') && (schemeNorm.includes('9280L') || skill === 'LISTENING')) {
+    if (skill === 'LISTENING') {
+      return `Uploaded booklet code (${detectedPaperCode}) appears to be a Reading paper (9280/R) rather than Listening ${markScheme.paperCode}. Please upload this PDF under Reading Paper Grader or upload a Listening PDF.`;
+    }
     return `Uploaded booklet code (${detectedPaperCode}) appears to be a Reading paper (9280/R) rather than Listening ${markScheme.paperCode}. Switched to Universal AI Listening fallback.`;
   }
   if (detectedNorm.includes('9280L') && (schemeNorm.includes('9280R') || skill === 'READING')) {
@@ -212,13 +221,49 @@ function normalizeQNum(raw: unknown, fallback = '1'): string {
   return cleaned || fallback;
 }
 
+function parseQNumParts(raw: string): number[] {
+  return String(raw || '')
+    .trim()
+    .split(/[^0-9]+/)
+    .filter(Boolean)
+    .map((part) => parseInt(part, 10))
+    .filter((n) => Number.isFinite(n));
+}
+
 function compareQNums(a: string, b: string): number {
-  const numA = parseInt(a.replace(/\D/g, ''), 10);
-  const numB = parseInt(b.replace(/\D/g, ''), 10);
-  if (Number.isFinite(numA) && Number.isFinite(numB) && numA !== numB) {
-    return numA - numB;
+  const partsA = parseQNumParts(a);
+  const partsB = parseQNumParts(b);
+  const len = Math.max(partsA.length, partsB.length);
+  if (len > 0) {
+    for (let i = 0; i < len; i += 1) {
+      const va = partsA[i] ?? 0;
+      const vb = partsB[i] ?? 0;
+      if (va !== vb) return va - vb;
+    }
+    return 0;
   }
   return a.localeCompare(b);
+}
+
+function findMarkSchemeSection(
+  sections: ReadingMarkSchemeSection[] | undefined,
+  exerciseCode: string
+): ReadingMarkSchemeSection | undefined {
+  if (!sections || sections.length === 0) return undefined;
+  const target = exerciseCode.trim().toLowerCase();
+  const exact = sections.find((s) => s.exerciseCode.trim().toLowerCase() === target);
+  if (exact) return exact;
+
+  // Match by trailing section/task number (e.g. task1 <-> ex1 / "Task 1")
+  const targetNum = target.match(/(\d+)$/)?.[1];
+  if (!targetNum) return undefined;
+  return sections.find((s) => {
+    const codeNorm = s.exerciseCode.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+    const codeNum = codeNorm.match(/(\d+)$/)?.[1];
+    if (codeNum === targetNum) return true;
+    const titleNum = s.title.toLowerCase().match(/(?:task|text|section|ex(?:ercise)?)\s*(\d+)/)?.[1];
+    return titleNum === targetNum;
+  });
 }
 
 const GENERIC_TOPIC_WRAPPER_RE =
@@ -450,6 +495,14 @@ async function runPaperGradingPipeline(
     selectedMarkScheme = ms;
   }
 
+  if (skill === 'LISTENING' && !selectedMarkScheme) {
+    throw new HttpError(
+      400,
+      'A matching Listening Mark Scheme (9280/L) is required to grade a Listening PDF because the audio recording is not printed on the exam paper. Please select a Listening Mark Scheme first.',
+      'LISTENING_MARK_SCHEME_REQUIRED'
+    );
+  }
+
   const overrideInstructorId =
     resolvedInstructorId ?? (user.role === 'INSTRUCTOR' ? user.id : null);
   const [visionOverride, evalOverride] = await Promise.all([
@@ -648,12 +701,15 @@ async function runPaperGradingPipeline(
   }
   const allOcrItems = Array.from(ocrItemMap.values());
 
-  // Check Reading/Listening Paper Code mismatch & fallback automatically if conflicted
+  // Check Reading/Listening Paper Code mismatch & fail safely on Listening or fallback on Reading
   let paperMismatchWarning: string | null = null;
   let activeMarkScheme: ReadingMarkSchemeView | null = selectedMarkScheme;
   if ((skill === 'READING' || skill === 'LISTENING') && selectedMarkScheme) {
     const warning = detectSessionPaperMismatch(detectedPaperCode, selectedMarkScheme, skill);
     if (warning) {
+      if (skill === 'LISTENING') {
+        throw new HttpError(400, warning, 'PAPER_MARK_SCHEME_MISMATCH');
+      }
       paperMismatchWarning = warning;
       activeMarkScheme = null;
     }
@@ -805,8 +861,9 @@ async function runPaperGradingPipeline(
       // READING & LISTENING EVALUATION
       const isListening = skill === 'LISTENING';
       const examCode = isListening ? '9280/L' : '9280/R';
-      const msSection: ReadingMarkSchemeSection | undefined = activeMarkScheme?.sections.find(
-        (s) => s.exerciseCode.toLowerCase() === exercise.code.toLowerCase()
+      const msSection: ReadingMarkSchemeSection | undefined = findMarkSchemeSection(
+        activeMarkScheme?.sections,
+        exercise.code
       );
 
       const listeningRules = isListening

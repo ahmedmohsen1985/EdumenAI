@@ -53,6 +53,15 @@ const PROGRESS_STAGES = [
   'Compiling 3-zone Marked PDF annotations & finalizing report...'
 ];
 
+function isListeningMarkScheme(ms: ReadingMarkSchemeView): boolean {
+  const code = ms.paperCode.toUpperCase();
+  const title = ms.title.toUpperCase();
+  if (code.includes('9280/L') || code.includes('9280L') || title.includes('LISTENING')) {
+    return true;
+  }
+  return ms.sections.some((s) => /^task\d+/i.test(s.exerciseCode));
+}
+
 export function PaperGraderRunner({ skill }: PaperGraderRunnerProps): React.ReactElement {
   const router = useRouter();
   const {
@@ -87,6 +96,16 @@ export function PaperGraderRunner({ skill }: PaperGraderRunnerProps): React.Reac
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  const filteredMarkSchemes = useMemo(() => {
+    if (skill === 'LISTENING') {
+      return markSchemes.filter(isListeningMarkScheme);
+    }
+    if (skill === 'READING') {
+      return markSchemes.filter((m) => !isListeningMarkScheme(m));
+    }
+    return [];
+  }, [markSchemes, skill]);
+
   const loadConfig = useCallback(async () => {
     setIsLoadingConfig(true);
     setConfigError(null);
@@ -103,19 +122,16 @@ export function PaperGraderRunner({ skill }: PaperGraderRunnerProps): React.Reac
       });
 
       if (skill === 'READING') {
+        const readingSchemes = cfg.markSchemes.filter((m) => !isListeningMarkScheme(m));
         setSelectedMarkSchemeId((prev) => {
-          if (prev && cfg.markSchemes.some((m) => m.id === prev)) return prev;
-          return cfg.markSchemes[0]?.id ?? '';
+          if (prev && readingSchemes.some((m) => m.id === prev)) return prev;
+          return readingSchemes[0]?.id ?? '';
         });
       } else if (skill === 'LISTENING') {
+        const listeningSchemes = cfg.markSchemes.filter(isListeningMarkScheme);
         setSelectedMarkSchemeId((prev) => {
-          if (prev && cfg.markSchemes.some((m) => m.id === prev)) return prev;
-          const listeningMatch = cfg.markSchemes.find(
-            (m) =>
-              m.paperCode.toUpperCase().includes('9280/L') ||
-              m.title.toUpperCase().includes('LISTENING')
-          );
-          return listeningMatch?.id ?? '';
+          if (prev && listeningSchemes.some((m) => m.id === prev)) return prev;
+          return listeningSchemes[0]?.id ?? '';
         });
       }
     } catch (err: unknown) {
@@ -180,6 +196,12 @@ export function PaperGraderRunner({ skill }: PaperGraderRunnerProps): React.Reac
   const handleSubmit = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault();
     if (!pdfFile || selectedCodes.length === 0 || isSubmitting) return;
+    if (skill === 'LISTENING' && !selectedMarkSchemeId) {
+      setSubmitError(
+        'Please select a Listening Mark Scheme (9280/L) first before grading a Listening PDF.'
+      );
+      return;
+    }
 
     setSubmitError(null);
     setIsSubmitting(true);
@@ -487,38 +509,46 @@ export function PaperGraderRunner({ skill }: PaperGraderRunnerProps): React.Reac
                 </h2>
                 <p className="mt-0.5 text-xs text-zinc-600">
                   {isListening
-                    ? 'Pair with a matching 9280/L Mark Scheme when available, or use Universal AI with Oxford AQA sound-based spelling & distractor rules.'
+                    ? 'Required: select the matching 9280/L Mark Scheme for this paper so answers are scored accurately.'
                     : 'Match your exam paper session for deterministic answer checking, or choose Universal AI.'}
                 </p>
               </div>
               <span className="glass-pill text-[11px] font-semibold">
-                {markSchemes.length} Available
+                {filteredMarkSchemes.length} Available
               </span>
             </div>
 
-            <select
-              value={selectedMarkSchemeId}
-              onChange={(e) => setSelectedMarkSchemeId(e.target.value)}
-              disabled={isLoadingConfig || isSubmitting}
-              className="w-full rounded-2xl border border-zinc-900/15 bg-white/90 px-4 py-3 text-sm font-semibold text-zinc-950 outline-none focus:border-zinc-950"
-            >
-              {markSchemes.map((ms) => (
-                <option key={ms.id} value={ms.id}>
-                  {ms.title} ({ms.paperCode} · {ms.totalMarks} marks)
-                  {ms.ownerId ? ' · Instructor Scheme' : ' · Official'}
-                </option>
-              ))}
-              <option value="">
-                {isListening
-                  ? 'Universal AI Listening (Oxford AQA 9280/L Rubrics — Sound-Based Spelling & Distractor Rules)'
-                  : 'Other / Custom Paper (Universal AI — Grade flexibly from question text)'}
-              </option>
-            </select>
+            {isListening && filteredMarkSchemes.length === 0 && !isLoadingConfig ? (
+              <div className="rounded-2xl border border-amber-200 bg-amber-50/90 px-4 py-3 text-xs font-medium text-amber-900">
+                No Listening Mark Scheme (9280/L) is published yet. Ask your administrator or
+                instructor to add one in the Mark Schemes Library before grading a Listening PDF.
+              </div>
+            ) : (
+              <select
+                value={selectedMarkSchemeId}
+                onChange={(e) => setSelectedMarkSchemeId(e.target.value)}
+                disabled={isLoadingConfig || isSubmitting}
+                required={isListening}
+                className="w-full rounded-2xl border border-zinc-900/15 bg-white/90 px-4 py-3 text-sm font-semibold text-zinc-950 outline-none focus:border-zinc-950"
+              >
+                {filteredMarkSchemes.map((ms) => (
+                  <option key={ms.id} value={ms.id}>
+                    {ms.title} ({ms.paperCode} · {ms.totalMarks} marks)
+                    {ms.ownerId ? ' · Instructor Scheme' : ' · Official'}
+                  </option>
+                ))}
+                {!isListening && (
+                  <option value="">
+                    Other / Custom Paper (Universal AI — Grade flexibly from question text)
+                  </option>
+                )}
+              </select>
+            )}
 
             <p className="mt-2 text-[11px] text-zinc-500">
-              Auto-Mismatch Guard: If the uploaded paper header/footer belongs to a different exam code
-              than the selected mark scheme, the grader automatically switches to Universal AI mode so
-              you are never marked against the wrong key.
+              {isListening
+                ? 'Listening PDFs do not contain the audio transcript, so a matching 9280/L Mark Scheme is required. Session mismatch is automatically blocked before grading to protect your credits.'
+                : 'Auto-Mismatch Guard: If the uploaded paper header/footer belongs to a different exam code than the selected mark scheme, the grader automatically switches to Universal AI mode so you are never marked against the wrong key.'}
             </p>
           </section>
         )}
@@ -774,7 +804,12 @@ export function PaperGraderRunner({ skill }: PaperGraderRunnerProps): React.Reac
             </p>
             <button
               type="submit"
-              disabled={!pdfFile || selectedCodes.length === 0 || isLoadingConfig}
+              disabled={
+                !pdfFile ||
+                selectedCodes.length === 0 ||
+                isLoadingConfig ||
+                (isListening && !selectedMarkSchemeId)
+              }
               className="glass-btn-primary inline-flex items-center gap-2 rounded-full px-7 py-3.5 text-sm font-bold shadow-md disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Sparkles className="h-4 w-4 text-emerald-400" />

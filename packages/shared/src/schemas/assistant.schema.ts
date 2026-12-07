@@ -2,12 +2,15 @@ import { z } from 'zod';
 import { AiProviderIdSchema } from './settings.schema.js';
 import { ExerciseSkillSchema } from './template.schema.js';
 
+export const MAX_ASSISTANT_USER_INPUT_CHARS = 4000;
+export const MAX_ASSISTANT_HISTORY_MESSAGE_CHARS = 12000;
+
 export const AssistantChatRoleSchema = z.enum(['user', 'assistant']);
 export type AssistantChatRole = z.infer<typeof AssistantChatRoleSchema>;
 
 export const AssistantChatMessageSchema = z.object({
   role: AssistantChatRoleSchema,
-  content: z.string().trim().min(1).max(4000)
+  content: z.string().trim().min(1).max(MAX_ASSISTANT_HISTORY_MESSAGE_CHARS)
 });
 export type AssistantChatMessage = z.infer<typeof AssistantChatMessageSchema>;
 
@@ -31,6 +34,14 @@ export const AssistantChatRequestSchema = z
         code: z.ZodIssueCode.custom,
         path: ['messages'],
         message: 'The latest message must be from the user.'
+      });
+      return;
+    }
+    if (last.content.length > MAX_ASSISTANT_USER_INPUT_CHARS) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['messages', data.messages.length - 1, 'content'],
+        message: 'Your message is too long. Please keep each question under 4,000 characters.'
       });
     }
   });

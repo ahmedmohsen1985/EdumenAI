@@ -564,6 +564,48 @@ export async function updateAssistantConfig(
   return toAdminConfigView(row);
 }
 
+const ASSISTANT_MAX_OUTPUT_TOKENS = 1600;
+const MAX_NORMALIZED_HISTORY_MSG_CHARS = 4000;
+const MAX_ASSISTANT_REPLY_CHARS = 6000;
+
+function clampText(text: string, maxChars: number): string {
+  const trimmed = text.trim();
+  if (trimmed.length <= maxChars) return trimmed;
+  return `${trimmed.slice(0, Math.max(0, maxChars - 3)).trimEnd()}...`;
+}
+
+export function sanitizeAssistantReply(raw: string): {
+  reply: string;
+  hadRepetitionLoop: boolean;
+} {
+  let text = raw.trim();
+  if (!text) {
+    return { reply: '', hadRepetitionLoop: false };
+  }
+
+  // Catch runaway LLM repetition loops (e.g. "The writer has seen this before." repeated 4+ times)
+  const loopRegex = /([^\s\n].{11,159}?)(?:[ \t\r\n]*\1){3,}/gs;
+  const match = loopRegex.exec(text);
+  let hadRepetitionLoop = false;
+
+  if (match && typeof match.index === 'number') {
+    hadRepetitionLoop = true;
+    const prefix = text.slice(0, match.index).trimEnd();
+    const singlePhrase = (match[1] ?? '').trim();
+    text = prefix
+      ? singlePhrase
+        ? `${prefix} ${singlePhrase}`.trim()
+        : prefix
+      : singlePhrase;
+  }
+
+  if (text.length > MAX_ASSISTANT_REPLY_CHARS) {
+    text = clampText(text, MAX_ASSISTANT_REPLY_CHARS);
+  }
+
+  return { reply: text, hadRepetitionLoop };
+}
+
 function normalizeConversationWindow(
   messages: readonly AssistantChatMessage[],
   maxMessages: number
@@ -577,11 +619,11 @@ function normalizeConversationWindow(
 
   const normalized: AssistantChatMessage[] = [];
   for (const msg of trimmed) {
-    const content = msg.content.trim();
+    const content = clampText(msg.content, MAX_NORMALIZED_HISTORY_MSG_CHARS);
     if (!content) continue;
     const prev = normalized[normalized.length - 1];
     if (prev && prev.role === msg.role) {
-      prev.content = `${prev.content}\n\n${content}`;
+      prev.content = clampText(`${prev.content}\n\n${content}`, MAX_NORMALIZED_HISTORY_MSG_CHARS);
     } else {
       normalized.push({ role: msg.role, content });
     }
@@ -674,7 +716,7 @@ export async function runAssistantChat(params: {
     );
   }
 
-  const aiResult = await invokeAiModel({
+  let aiResult = await invokeAiModel({
     taskType: 'chat',
     operationName: `AskEdumenAiChat:${selectedProfile.slug}`,
     systemPrompt: selectedProfile.systemPrompt,
@@ -683,10 +725,50 @@ export async function runAssistantChat(params: {
     messages: normalizedMessages,
     jsonSchema: null,
     temperature: 0.4,
+    maxOutputTokens: ASSISTANT_MAX_OUTPUT_TOKENS,
     routeOverride
   });
 
-  const reply = aiResult.text.trim();
+  let sanitized = sanitizeAssistantReply(aiResult.text);
+  if (sanitized.hadRepetitionLoop) {
+    logger.warn(
+      {
+        profileSlug: selectedProfile.slug,
+        rawLength: aiResult.text.length,
+        cleanedLength: sanitized.reply.length,
+        model: aiResult.model
+      },
+      '[Assistant] Detected LLM repetition loop in assistant reply'
+    );
+
+    if (sanitized.reply.length < 40) {
+      const retryResult = await invokeAiModel({
+        taskType: 'chat',
+        operationName: `AskEdumenAiChatRetry:${selectedProfile.slug}`,
+        systemPrompt: selectedProfile.systemPrompt,
+        dynamicSystemContext: kb.contextText,
+        userPrompt: latestUserMessage,
+        messages: normalizedMessages,
+        jsonSchema: null,
+        temperature: 0.6,
+        maxOutputTokens: ASSISTANT_MAX_OUTPUT_TOKENS,
+        routeOverride
+      });
+      const retrySanitized = sanitizeAssistantReply(retryResult.text);
+      if (retrySanitized.reply && (!retrySanitized.hadRepetitionLoop || retrySanitized.reply.length >= 40)) {
+        aiResult = retryResult;
+        sanitized = retrySanitized;
+      } else {
+        sanitized = {
+          reply:
+            'I hit a small hiccup generating that answer. Could you please rephrase your question or ask about one specific part?',
+          hadRepetitionLoop: true
+        };
+      }
+    }
+  }
+
+  const reply = sanitized.reply;
   if (!reply) {
     throw new HttpError(
       502,

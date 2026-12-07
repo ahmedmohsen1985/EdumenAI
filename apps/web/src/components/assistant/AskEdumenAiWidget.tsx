@@ -30,6 +30,13 @@ interface UiChatMessage extends AssistantChatMessage {
 }
 
 const AUTH_HIDDEN_PREFIXES = ['/login', '/register', '/forgot-password', '/reset-password'];
+const MAX_CHAT_INPUT_CHARS = 4000;
+
+function clampHistoryContent(content: string): string {
+  const trimmed = content.trim();
+  if (trimmed.length <= MAX_CHAT_INPUT_CHARS) return trimmed;
+  return `${trimmed.slice(0, MAX_CHAT_INPUT_CHARS - 3).trimEnd()}...`;
+}
 
 function isHiddenRoute(pathname: string | null): boolean {
   if (!pathname) return true;
@@ -205,6 +212,13 @@ export function AskEdumenAiWidget(): React.ReactElement | null {
       const text = (overrideText ?? input).trim();
       if (!text || isSending || !user || !activeProfile) return;
 
+      if (text.length > MAX_CHAT_INPUT_CHARS) {
+        setErrorMsg(
+          `Your question is too long (${text.length.toLocaleString()} characters). Please keep each message under ${MAX_CHAT_INPUT_CHARS.toLocaleString()} characters.`
+        );
+        return;
+      }
+
       setErrorMsg(null);
       const userTurn: UiChatMessage = {
         id: `u-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -213,9 +227,12 @@ export function AskEdumenAiWidget(): React.ReactElement | null {
         timestamp: formatNowTime()
       };
 
-      const nextMessages = [...messages, userTurn];
+      const priorMessages = messages;
+      const nextMessages = [...priorMessages, userTurn];
       setMessages(nextMessages);
-      setInput('');
+      if (!overrideText) {
+        setInput('');
+      }
       if (textareaRef.current) {
         textareaRef.current.style.height = 'auto';
       }
@@ -225,7 +242,8 @@ export function AskEdumenAiWidget(): React.ReactElement | null {
         const maxWindow = config?.maxHistoryMessages ?? 16;
         const payloadMessages: AssistantChatMessage[] = nextMessages
           .slice(-maxWindow)
-          .map((m) => ({ role: m.role, content: m.content }));
+          .map((m) => ({ role: m.role, content: clampHistoryContent(m.content) }))
+          .filter((m) => m.content.length > 0);
 
         const res = await sendAssistantChat({
           profileSlug: activeProfile.slug,
@@ -241,10 +259,20 @@ export function AskEdumenAiWidget(): React.ReactElement | null {
         setMessages((prev) => [...prev, assistantTurn]);
         void refreshAuth();
       } catch (err) {
+        // Roll back failed user bubble so dead turns do not pile up in chat history
+        setMessages(priorMessages);
+        if (!overrideText) {
+          setInput(text);
+        }
+
         if (err instanceof ApiError) {
           if (err.status === 402 || err.code === 'INSUFFICIENT_CREDITS') {
             setErrorMsg(
               'You do not have enough credits to send a message right now. Please top up your credits or contact your instructor.'
+            );
+          } else if (err.status === 400 || err.code === 'VALIDATION_ERROR') {
+            setErrorMsg(
+              'Your message could not be sent because it exceeded the allowed format or length. Please shorten your message or clear the chat and try again.'
             );
           } else {
             setErrorMsg(err.message);
@@ -513,6 +541,7 @@ export function AskEdumenAiWidget(): React.ReactElement | null {
                   <textarea
                     ref={textareaRef}
                     rows={1}
+                    maxLength={MAX_CHAT_INPUT_CHARS}
                     value={input}
                     disabled={isSending}
                     onChange={(e) => {
@@ -542,11 +571,22 @@ export function AskEdumenAiWidget(): React.ReactElement | null {
 
               <div className="mt-2 flex items-center justify-between text-[11px] text-zinc-500">
                 <span>Session-only chat · Not saved to database</span>
-                {user && user.role !== 'ADMIN' && (
-                  <span className="font-medium text-zinc-700">
-                    Credits: <strong>{user.creditBalance}</strong>
-                  </span>
-                )}
+                <div className="flex items-center gap-2.5">
+                  {input.length > 3200 && (
+                    <span
+                      className={`tabular-nums font-medium ${
+                        input.length >= MAX_CHAT_INPUT_CHARS ? 'text-rose-600' : 'text-amber-700'
+                      }`}
+                    >
+                      {input.length.toLocaleString()}/{MAX_CHAT_INPUT_CHARS.toLocaleString()}
+                    </span>
+                  )}
+                  {user && user.role !== 'ADMIN' && (
+                    <span className="font-medium text-zinc-700">
+                      Credits: <strong>{user.creditBalance}</strong>
+                    </span>
+                  )}
+                </div>
               </div>
             </div>
           </motion.section>

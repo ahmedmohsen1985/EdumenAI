@@ -1,47 +1,51 @@
 -- Consolidated, idempotent Co-Teacher module migration (Writing + Reading/Listening Bank + ExerciseAudioAsset links)
 
--- AlterEnum NotificationType
-DO $$ BEGIN
-  ALTER TYPE "NotificationType" ADD VALUE IF NOT EXISTS 'CO_TEACHER_CONDUCT_ALERT';
-  ALTER TYPE "NotificationType" ADD VALUE IF NOT EXISTS 'CO_TEACHER_WELLBEING_ALERT';
-  ALTER TYPE "NotificationType" ADD VALUE IF NOT EXISTS 'CO_TEACHER_REPORT';
-EXCEPTION WHEN duplicate_object THEN NULL;
-END $$;
+-- AlterEnum NotificationType (must be top-level; PostgreSQL forbids ALTER TYPE ADD VALUE inside DO $$ EXCEPTION subtransactions)
+ALTER TYPE "NotificationType" ADD VALUE IF NOT EXISTS 'CO_TEACHER_CONDUCT_ALERT';
+ALTER TYPE "NotificationType" ADD VALUE IF NOT EXISTS 'CO_TEACHER_WELLBEING_ALERT';
+ALTER TYPE "NotificationType" ADD VALUE IF NOT EXISTS 'CO_TEACHER_REPORT';
 
 -- CreateEnums
 DO $$ BEGIN
-  CREATE TYPE "CoTeacherExerciseType" AS ENUM ('EX1_PHOTO', 'EX2_EMAIL', 'EX3_BLOG', 'EX3_REPORT', 'EX4_ARTICLE');
-EXCEPTION WHEN duplicate_object THEN NULL;
+  IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'CoTeacherExerciseType') THEN
+    CREATE TYPE "CoTeacherExerciseType" AS ENUM ('EX1_PHOTO', 'EX2_EMAIL', 'EX3_BLOG', 'EX3_REPORT', 'EX4_ARTICLE');
+  END IF;
 END $$;
 
 DO $$ BEGIN
-  CREATE TYPE "CoTeacherSessionStatus" AS ENUM ('ACTIVE', 'COMPLETED', 'TERMINATED_CONDUCT', 'ABANDONED');
-EXCEPTION WHEN duplicate_object THEN NULL;
+  IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'CoTeacherSessionStatus') THEN
+    CREATE TYPE "CoTeacherSessionStatus" AS ENUM ('ACTIVE', 'COMPLETED', 'TERMINATED_CONDUCT', 'ABANDONED');
+  END IF;
 END $$;
 
 DO $$ BEGIN
-  CREATE TYPE "CoTeacherMessageOrigin" AS ENUM ('TYPED', 'HANDWRITING_SCAN', 'SYSTEM_OPENING', 'SYSTEM_FINISH');
-EXCEPTION WHEN duplicate_object THEN NULL;
+  IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'CoTeacherMessageOrigin') THEN
+    CREATE TYPE "CoTeacherMessageOrigin" AS ENUM ('TYPED', 'HANDWRITING_SCAN', 'SYSTEM_OPENING', 'SYSTEM_FINISH');
+  END IF;
 END $$;
 
 DO $$ BEGIN
-  CREATE TYPE "CoTeacherClassification" AS ENUM ('EXCELLENT', 'AVERAGE', 'NEEDS_SUPPORT');
-EXCEPTION WHEN duplicate_object THEN NULL;
+  IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'CoTeacherClassification') THEN
+    CREATE TYPE "CoTeacherClassification" AS ENUM ('EXCELLENT', 'AVERAGE', 'NEEDS_SUPPORT');
+  END IF;
 END $$;
 
 DO $$ BEGIN
-  CREATE TYPE "CoTeacherInputMode" AS ENUM ('PHOTO_STIMULUS', 'TEXT_AND_BULLETS', 'OPEN_STUDY', 'AUDIO_LISTENING');
-EXCEPTION WHEN duplicate_object THEN NULL;
+  IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'CoTeacherInputMode') THEN
+    CREATE TYPE "CoTeacherInputMode" AS ENUM ('PHOTO_STIMULUS', 'TEXT_AND_BULLETS', 'OPEN_STUDY', 'AUDIO_LISTENING');
+  END IF;
 END $$;
 
 DO $$ BEGIN
-  CREATE TYPE "CoTeacherSessionMode" AS ENUM ('WRITING_TASK', 'RL_QUESTION');
-EXCEPTION WHEN duplicate_object THEN NULL;
+  IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'CoTeacherSessionMode') THEN
+    CREATE TYPE "CoTeacherSessionMode" AS ENUM ('WRITING_TASK', 'RL_QUESTION');
+  END IF;
 END $$;
 
 DO $$ BEGIN
-  CREATE TYPE "CoTeacherRLQuestionType" AS ENUM ('MCQ', 'PICK', 'WRITTEN', 'EXPLAIN');
-EXCEPTION WHEN duplicate_object THEN NULL;
+  IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'CoTeacherRLQuestionType') THEN
+    CREATE TYPE "CoTeacherRLQuestionType" AS ENUM ('MCQ', 'PICK', 'WRITTEN', 'EXPLAIN');
+  END IF;
 END $$;
 
 -- CreateTable CoTeacherPreset

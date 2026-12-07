@@ -162,6 +162,13 @@ export default function AdminCoTeacherPage(): React.ReactElement {
   const [systemPromptCore, setSystemPromptCore] = useState('');
   const [transcriptionPrompt, setTranscriptionPrompt] = useState('');
   const [closingPromptTemplate, setClosingPromptTemplate] = useState('');
+  const [writingModules, setWritingModules] = useState<Record<CoTeacherExerciseType, string>>({
+    EX1_PHOTO: '',
+    EX2_EMAIL: '',
+    EX3_BLOG: '',
+    EX3_REPORT: '',
+    EX4_ARTICLE: ''
+  });
   const [rlSystemPromptCore, setRlSystemPromptCore] = useState('');
   const [rlSummaryPrompt, setRlSummaryPrompt] = useState('');
   const [modulesOpen, setModulesOpen] = useState(false);
@@ -197,6 +204,18 @@ export default function AdminCoTeacherPage(): React.ReactElement {
     setClosingPromptTemplate(
       cfg.closingPromptTemplate?.trim() ? cfg.closingPromptTemplate : defs.writingClosing
     );
+    setWritingModules({
+      EX1_PHOTO:
+        cfg.writingModuleOverrides?.EX1_PHOTO?.trim() || defs.writingModules.EX1_PHOTO || '',
+      EX2_EMAIL:
+        cfg.writingModuleOverrides?.EX2_EMAIL?.trim() || defs.writingModules.EX2_EMAIL || '',
+      EX3_BLOG:
+        cfg.writingModuleOverrides?.EX3_BLOG?.trim() || defs.writingModules.EX3_BLOG || '',
+      EX3_REPORT:
+        cfg.writingModuleOverrides?.EX3_REPORT?.trim() || defs.writingModules.EX3_REPORT || '',
+      EX4_ARTICLE:
+        cfg.writingModuleOverrides?.EX4_ARTICLE?.trim() || defs.writingModules.EX4_ARTICLE || ''
+    });
     setRlSystemPromptCore(
       cfg.rlSystemPromptCore?.trim() ? cfg.rlSystemPromptCore : defs.rlSystemPrompt
     );
@@ -248,6 +267,17 @@ export default function AdminCoTeacherPage(): React.ReactElement {
     setError(null);
     setMessage(null);
     try {
+      const moduleOverridesPayload: Partial<Record<CoTeacherExerciseType, string>> = {};
+      for (const mod of WRITING_MODULE_LABELS) {
+        const normalized = normalizePromptForSave(
+          writingModules[mod.key],
+          promptDefaults?.writingModules[mod.key]
+        );
+        if (normalized) {
+          moduleOverridesPayload[mod.key] = normalized;
+        }
+      }
+
       const updated = await updateCoTeacherAdminConfig({
         isEnabled,
         enableWriting,
@@ -281,7 +311,9 @@ export default function AdminCoTeacherPage(): React.ReactElement {
         closingPromptTemplate: normalizePromptForSave(
           closingPromptTemplate,
           promptDefaults?.writingClosing
-        )
+        ),
+        writingModuleOverrides:
+          Object.keys(moduleOverridesPayload).length > 0 ? moduleOverridesPayload : null
       });
       if (promptDefaults) {
         syncPromptFieldsFromConfig(updated, promptDefaults);
@@ -450,6 +482,7 @@ export default function AdminCoTeacherPage(): React.ReactElement {
           transcriptionPrompt: null,
           audioTranscriptionPrompt: null,
           closingPromptTemplate: null,
+          writingModuleOverrides: null,
           rlSystemPromptCore: null,
           rlSummaryPrompt: null,
           ocrProviderOverride: null,
@@ -1229,45 +1262,108 @@ export default function AdminCoTeacherPage(): React.ReactElement {
               );
             })}
 
-            {/* Collapsible Read-Only Reference Accordion for 5 Modular Exercise Files */}
-            {promptDefaults && (
-              <div className="rounded-xl border border-zinc-200 bg-zinc-50/70">
-                <button
-                  type="button"
-                  onClick={() => setModulesOpen((v) => !v)}
-                  className="flex w-full items-center justify-between px-4 py-3 text-left text-xs font-bold text-zinc-800 hover:bg-zinc-100/70"
-                >
-                  <span className="inline-flex items-center gap-2">
-                    <FileCode2 className="h-4 w-4 text-zinc-700" />
-                    Active Exercise Protocol Modules (Read-Only Reference — 5 Modules)
-                  </span>
-                  {modulesOpen ? (
-                    <ChevronDown className="h-4 w-4 text-zinc-500" />
-                  ) : (
-                    <ChevronRight className="h-4 w-4 text-zinc-500" />
-                  )}
-                </button>
-                {modulesOpen && (
-                  <div className="space-y-3 border-t border-zinc-200 p-4">
-                    <p className="text-xs text-zinc-500">
-                      These modular exercise instructions are appended dynamically to the Core
-                      Coaching Protocol depending on the selected Writing exercise.
-                    </p>
-                    {WRITING_MODULE_LABELS.map((mod) => (
-                      <div
-                        key={mod.key}
-                        className="rounded-xl border border-zinc-200 bg-white p-3.5"
+            {/* Collapsible Editable Accordion for 5 Modular Exercise Files */}
+            {promptDefaults && (() => {
+              const customModuleCount = WRITING_MODULE_LABELS.filter((mod) =>
+                isCustomPromptValue(writingModules[mod.key], promptDefaults.writingModules[mod.key])
+              ).length;
+              return (
+                <div className="rounded-xl border border-zinc-200 bg-zinc-50/70">
+                  <button
+                    type="button"
+                    onClick={() => setModulesOpen((v) => !v)}
+                    className="flex w-full items-center justify-between px-4 py-3 text-left text-xs font-bold text-zinc-800 hover:bg-zinc-100/70"
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <FileCode2 className="h-4 w-4 text-zinc-700" />
+                      <span>Exercise Protocol Modules (5 Modules — Editable)</span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                          customModuleCount > 0
+                            ? 'bg-amber-100 text-amber-900'
+                            : 'bg-emerald-100 text-emerald-800'
+                        }`}
                       >
-                        <p className="mb-1.5 text-xs font-bold text-zinc-950">{mod.title}</p>
-                        <pre className="max-h-48 overflow-y-auto whitespace-pre-wrap rounded-lg bg-zinc-50 p-2.5 font-mono text-[11px] leading-relaxed text-zinc-700">
-                          {promptDefaults.writingModules[mod.key]}
-                        </pre>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
+                        {customModuleCount > 0
+                          ? `${customModuleCount} Custom`
+                          : 'All Built-in Defaults'}
+                      </span>
+                    </span>
+                    {modulesOpen ? (
+                      <ChevronDown className="h-4 w-4 text-zinc-500" />
+                    ) : (
+                      <ChevronRight className="h-4 w-4 text-zinc-500" />
+                    )}
+                  </button>
+                  {modulesOpen && (
+                    <div className="space-y-4 border-t border-zinc-200 p-4">
+                      <p className="text-xs text-zinc-500">
+                        These per-exercise rules are automatically appended to the Core Coaching
+                        Protocol depending on the student&apos;s selected Writing exercise. Edit any
+                        module below and click Save Changes, or reset to its built-in default.
+                      </p>
+                      {WRITING_MODULE_LABELS.map((mod) => {
+                        const modValue = writingModules[mod.key];
+                        const modDefault = promptDefaults.writingModules[mod.key];
+                        const modIsCustom = isCustomPromptValue(modValue, modDefault);
+                        return (
+                          <div
+                            key={mod.key}
+                            className="space-y-1.5 rounded-xl border border-zinc-200 bg-white p-3.5"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-2">
+                                <label
+                                  htmlFor={`writing-mod-${mod.key}`}
+                                  className="text-xs font-bold text-zinc-950"
+                                >
+                                  {mod.title}
+                                </label>
+                                <span
+                                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                    modIsCustom
+                                      ? 'bg-amber-100 text-amber-900'
+                                      : 'bg-emerald-100 text-emerald-800'
+                                  }`}
+                                >
+                                  {modIsCustom ? 'Custom Override' : 'Built-in Default'}
+                                </span>
+                              </div>
+                              {modIsCustom && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setWritingModules((prev) => ({
+                                      ...prev,
+                                      [mod.key]: modDefault
+                                    }))
+                                  }
+                                  className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-zinc-700 hover:bg-zinc-50"
+                                >
+                                  <RotateCcw className="h-3 w-3" /> Reset to Default
+                                </button>
+                              )}
+                            </div>
+                            <textarea
+                              id={`writing-mod-${mod.key}`}
+                              rows={7}
+                              value={modValue}
+                              onChange={(e) =>
+                                setWritingModules((prev) => ({
+                                  ...prev,
+                                  [mod.key]: e.target.value
+                                }))
+                              }
+                              className="w-full rounded-xl border border-zinc-200 bg-zinc-50/40 px-3 py-2 font-mono text-[11px] leading-relaxed focus:border-zinc-900 focus:bg-white focus:outline-none"
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
           </div>
 
           {/* Section B: Reading & Listening Prompts */}

@@ -1,20 +1,21 @@
 import crypto from 'node:crypto';
-import type {
-  CoTeacherClassification,
-  CoTeacherConfig,
-  CoTeacherMessage,
-  CoTeacherPaper,
-  CoTeacherPaperQuestion,
-  CoTeacherPreset,
-  CoTeacherSession,
-  CoTeacherTask,
+import {
   Prisma,
-  User
+  type CoTeacherClassification,
+  type CoTeacherConfig,
+  type CoTeacherMessage,
+  type CoTeacherPaper,
+  type CoTeacherPaperQuestion,
+  type CoTeacherPreset,
+  type CoTeacherSession,
+  type CoTeacherTask,
+  type User
 } from '@prisma/client';
 import {
   CO_TEACHER_EXERCISE_META,
   CO_TEACHER_RL_CONCERNS,
   type CoTeacherAdminConfigView,
+  type CoTeacherExerciseType,
   type CoTeacherExtractView,
   type CoTeacherMessageView,
   type CoTeacherPublicConfigView,
@@ -117,6 +118,29 @@ function normalizeStringArray(raw: unknown): string[] {
     .filter(Boolean);
 }
 
+const WRITING_MODULE_KEYS: readonly CoTeacherExerciseType[] = [
+  'EX1_PHOTO',
+  'EX2_EMAIL',
+  'EX3_BLOG',
+  'EX3_REPORT',
+  'EX4_ARTICLE'
+] as const;
+
+function normalizeWritingModuleOverrides(
+  raw: unknown
+): Partial<Record<CoTeacherExerciseType, string>> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const record = raw as Record<string, unknown>;
+  const out: Partial<Record<CoTeacherExerciseType, string>> = {};
+  for (const key of WRITING_MODULE_KEYS) {
+    const val = record[key];
+    if (typeof val === 'string' && val.trim().length > 0) {
+      out[key] = val.trim();
+    }
+  }
+  return out;
+}
+
 function toAdminConfigView(row: CoTeacherConfig | null): CoTeacherAdminConfigView {
   if (!row) {
     return {
@@ -135,6 +159,7 @@ function toAdminConfigView(row: CoTeacherConfig | null): CoTeacherAdminConfigVie
       transcriptionPrompt: null,
       audioTranscriptionPrompt: null,
       closingPromptTemplate: null,
+      writingModuleOverrides: {},
       ocrProviderOverride: null,
       ocrModelOverride: null,
       rlSystemPromptCore: null,
@@ -167,6 +192,7 @@ function toAdminConfigView(row: CoTeacherConfig | null): CoTeacherAdminConfigVie
     transcriptionPrompt: row.transcriptionPrompt ?? null,
     audioTranscriptionPrompt: row.audioTranscriptionPrompt ?? null,
     closingPromptTemplate: row.closingPromptTemplate ?? null,
+    writingModuleOverrides: normalizeWritingModuleOverrides(row.writingModuleOverrides),
     ocrProviderOverride: null,
     ocrModelOverride: null,
     rlSystemPromptCore: row.rlSystemPromptCore ?? null,
@@ -221,6 +247,15 @@ export async function getCoTeacherPublicConfig(): Promise<CoTeacherPublicConfigV
 export async function updateCoTeacherConfig(
   input: UpdateCoTeacherConfigInput
 ): Promise<CoTeacherAdminConfigView> {
+  const normalizedModuleOverrides =
+    input.writingModuleOverrides !== undefined
+      ? normalizeWritingModuleOverrides(input.writingModuleOverrides)
+      : undefined;
+  const moduleOverridesJson =
+    normalizedModuleOverrides && Object.keys(normalizedModuleOverrides).length > 0
+      ? (normalizedModuleOverrides as unknown as Prisma.InputJsonValue)
+      : Prisma.JsonNull;
+
   const updated = await prisma.coTeacherConfig.upsert({
     where: { key: 'default' },
     create: {
@@ -238,6 +273,8 @@ export async function updateCoTeacherConfig(
       transcriptionPrompt: input.transcriptionPrompt ?? null,
       audioTranscriptionPrompt: input.audioTranscriptionPrompt ?? null,
       closingPromptTemplate: input.closingPromptTemplate ?? null,
+      writingModuleOverrides:
+        normalizedModuleOverrides !== undefined ? moduleOverridesJson : Prisma.JsonNull,
       ocrProviderOverride: null,
       ocrModelOverride: null,
       rlMaxMessagesPerQuestion: null,
@@ -274,6 +311,9 @@ export async function updateCoTeacherConfig(
         : {}),
       ...(input.closingPromptTemplate !== undefined
         ? { closingPromptTemplate: input.closingPromptTemplate || null }
+        : {}),
+      ...(normalizedModuleOverrides !== undefined
+        ? { writingModuleOverrides: moduleOverridesJson }
         : {}),
       ocrProviderOverride: null,
       ocrModelOverride: null,
@@ -1105,6 +1145,7 @@ export async function startOrResumeCoTeacherSession(
 
   const { staticSystemPrompt, dynamicSystemContext } = buildCoTeacherSystemPrompt({
     templateOverride: cfg.systemPromptCore,
+    exerciseModuleOverride: cfg.writingModuleOverrides?.[task.exerciseType] ?? null,
     presetSystemPromptOverride: task.preset?.systemPromptOverride ?? null,
     presetLabel: task.preset?.label ?? null,
     presetMarks: task.preset ? task.preset.marks : undefined,
@@ -1481,6 +1522,7 @@ export async function sendCoTeacherMessage(
 
   const { staticSystemPrompt, dynamicSystemContext } = buildCoTeacherSystemPrompt({
     templateOverride: cfg.systemPromptCore,
+    exerciseModuleOverride: cfg.writingModuleOverrides?.[session.task.exerciseType] ?? null,
     presetSystemPromptOverride: session.task.preset?.systemPromptOverride ?? null,
     presetLabel: session.task.preset?.label ?? null,
     presetMarks: session.task.preset ? session.task.preset.marks : undefined,
@@ -1998,6 +2040,7 @@ export async function finishCoTeacherSession(
 
   const { staticSystemPrompt, dynamicSystemContext } = buildCoTeacherSystemPrompt({
     templateOverride: cfg.systemPromptCore,
+    exerciseModuleOverride: cfg.writingModuleOverrides?.[session.task.exerciseType] ?? null,
     presetSystemPromptOverride: session.task.preset?.systemPromptOverride ?? null,
     presetLabel: session.task.preset?.label ?? null,
     presetMarks: session.task.preset ? session.task.preset.marks : undefined,

@@ -117,6 +117,7 @@ export interface CoTeacherSystemPromptParts {
 
 export function buildCoTeacherSystemPrompt(params: {
   templateOverride?: string | null;
+  exerciseModuleOverride?: string | null;
   presetSystemPromptOverride?: string | null;
   presetLabel?: string | null;
   presetMarks?: number | null;
@@ -177,6 +178,10 @@ export function buildCoTeacherSystemPrompt(params: {
         : '');
   }
 
+  const exerciseModule =
+    params.exerciseModuleOverride?.trim() ||
+    getDefaultCoTeacherExerciseModule(params.exerciseType);
+
   let staticSystemPrompt: string;
   if (params.presetSystemPromptOverride && params.presetSystemPromptOverride.trim()) {
     staticSystemPrompt = params.presetSystemPromptOverride
@@ -198,9 +203,9 @@ export function buildCoTeacherSystemPrompt(params: {
     const hasEmbeddedExerciseModule = /EXERCISE\s+[1-4]\s+SPECIFIC\s+RULES/i.test(cleanedCore);
     staticSystemPrompt = hasEmbeddedExerciseModule
       ? cleanedCore
-      : `${cleanedCore}\n\n${getDefaultCoTeacherExerciseModule(params.exerciseType)}`;
+      : `${cleanedCore}\n\n${exerciseModule}`;
   } else {
-    staticSystemPrompt = `${getDefaultCoTeacherCoreTemplate()}\n\n${getDefaultCoTeacherExerciseModule(params.exerciseType)}`;
+    staticSystemPrompt = `${getDefaultCoTeacherCoreTemplate()}\n\n${exerciseModule}`;
   }
 
   const dynamicSystemContext = [

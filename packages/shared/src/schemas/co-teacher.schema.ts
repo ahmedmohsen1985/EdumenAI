@@ -277,6 +277,14 @@ export const SendCoTeacherMessageSchema = z.object({
   pageType: z.string().max(40).optional().nullable()
 });
 
+export const CoTeacherWritingModuleOverridesSchema = z.object({
+  EX1_PHOTO: z.string().max(40_000).nullable().optional(),
+  EX2_EMAIL: z.string().max(40_000).nullable().optional(),
+  EX3_BLOG: z.string().max(40_000).nullable().optional(),
+  EX3_REPORT: z.string().max(40_000).nullable().optional(),
+  EX4_ARTICLE: z.string().max(40_000).nullable().optional()
+});
+
 export const UpdateCoTeacherConfigSchema = z.object({
   isEnabled: z.boolean().optional(),
   enableWriting: z.boolean().optional(),
@@ -291,6 +299,7 @@ export const UpdateCoTeacherConfigSchema = z.object({
   transcriptionPrompt: z.string().max(40_000).nullable().optional(),
   audioTranscriptionPrompt: z.string().max(40_000).nullable().optional(),
   closingPromptTemplate: z.string().max(40_000).nullable().optional(),
+  writingModuleOverrides: CoTeacherWritingModuleOverridesSchema.nullable().optional(),
   ocrProviderOverride: AiProviderIdSchema.nullable().optional(),
   ocrModelOverride: z.string().trim().max(120).nullable().optional(),
   rlMaxMessagesPerQuestion: z.number().int().min(1).max(200).nullable().optional(),
@@ -466,6 +475,7 @@ export interface CoTeacherAdminConfigView extends CoTeacherPublicConfigView {
   transcriptionPrompt: string | null;
   audioTranscriptionPrompt: string | null;
   closingPromptTemplate: string | null;
+  writingModuleOverrides: Partial<Record<CoTeacherExerciseType, string>>;
   ocrProviderOverride: 'google' | 'openai' | 'anthropic' | 'openrouter' | null;
   ocrModelOverride: string | null;
   rlSystemPromptCore: string | null;

@@ -731,6 +731,7 @@ model CoTeacherConfig {
   transcriptionPrompt       String?  @db.Text
   audioTranscriptionPrompt  String?  @db.Text
   closingPromptTemplate     String?  @db.Text
+  writingModuleOverrides    Json?
   ocrProviderOverride       String?
   ocrModelOverride          String?
   rlMaxMessagesPerQuestion  Int?

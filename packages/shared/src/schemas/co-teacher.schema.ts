@@ -260,7 +260,8 @@ export const CreateCoTeacherTaskSchema = z.object({
     .optional()
     .nullable(),
   stimulusKind: z.enum(['PHOTO', 'QUESTION_SHOT', 'PASSAGE_DOC']).optional().nullable(),
-  telegramTargetIds: z.array(z.string().min(1)).max(10).optional().nullable()
+  telegramTargetIds: z.array(z.string().min(1)).max(10).optional().nullable(),
+  isPublished: z.boolean().optional().default(false)
 });
 
 export const StartCoTeacherSessionSchema = z.object({
@@ -582,6 +583,7 @@ export interface CoTeacherTaskView {
   dailyMessageLimitOverride: number | null;
   effectiveDailyLimit: number | null;
   telegramTargetIds: string[];
+  isPublished: boolean;
   isActive: boolean;
   sessionCount?: number;
   createdAt: string;
@@ -686,4 +688,13 @@ export interface CoTeacherExtractView {
   text: string;
   isActive: boolean;
   createdAt: string;
+}
+
+export interface CoTeacherAllPromptDefaultsView {
+  writingCore: string;
+  writingModules: Record<CoTeacherExerciseType, string>;
+  writingTranscription: string;
+  writingClosing: string;
+  rlSystemPrompt: string;
+  rlSummaryPrompt: string;
 }

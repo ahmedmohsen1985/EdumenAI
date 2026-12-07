@@ -23,6 +23,7 @@ import {
   UploadCloud,
   X
 } from 'lucide-react';
+import { CoTeacherConfirmModal } from '../co-teacher/CoTeacherConfirmModal';
 import {
   createAdminRLPaperApi,
   deleteAdminRLPaperApi,
@@ -164,6 +165,12 @@ export function AdminCoTeacherRLBankPanel(): React.ReactElement {
   const [loadingQuestions, setLoadingQuestions] = useState(false);
   const [editingQuestion, setEditingQuestion] = useState<QuestionFormState | null>(null);
   const [savingQuestion, setSavingQuestion] = useState(false);
+  const [confirmTarget, setConfirmTarget] = useState<
+    | { kind: 'paper'; paper: CoTeacherPaperSummaryView }
+    | { kind: 'question'; question: CoTeacherPaperQuestionAdminView }
+    | null
+  >(null);
+  const [deletingConfirm, setDeletingConfirm] = useState(false);
 
   const loadPapers = async () => {
     setLoading(true);
@@ -259,19 +266,42 @@ export function AdminCoTeacherRLBankPanel(): React.ReactElement {
     }
   };
 
-  const handleDeletePaper = async (paper: CoTeacherPaperSummaryView) => {
-    if (!window.confirm(`Delete "${paper.series} (${paper.skill})" and all its questions?`)) return;
+  const handleDeletePaper = (paper: CoTeacherPaperSummaryView) => {
+    setConfirmTarget({ kind: 'paper', paper });
+  };
+
+  const executeConfirmDelete = async () => {
+    if (!confirmTarget) return;
+    setDeletingConfirm(true);
     setError(null);
     try {
-      await deleteAdminRLPaperApi(paper.id);
-      if (selectedPaper?.id === paper.id) {
-        setSelectedPaper(null);
-        setQuestions([]);
+      if (confirmTarget.kind === 'paper') {
+        const { paper } = confirmTarget;
+        await deleteAdminRLPaperApi(paper.id);
+        if (selectedPaper?.id === paper.id) {
+          setSelectedPaper(null);
+          setQuestions([]);
+        }
+        setMessage('Paper deleted.');
+        await loadPapers();
+      } else if (confirmTarget.kind === 'question' && selectedPaper) {
+        const { question } = confirmTarget;
+        await deleteAdminRLPaperQuestionApi(question.id);
+        setMessage('Question deleted.');
+        await openPaperQuestions(selectedPaper);
+        await loadPapers();
       }
-      setMessage('Paper deleted.');
-      await loadPapers();
+      setConfirmTarget(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not delete paper.');
+      setError(
+        err instanceof Error
+          ? err.message
+          : confirmTarget.kind === 'paper'
+            ? 'Could not delete paper.'
+            : 'Failed to delete question.'
+      );
+    } finally {
+      setDeletingConfirm(false);
     }
   };
 
@@ -392,17 +422,9 @@ export function AdminCoTeacherRLBankPanel(): React.ReactElement {
     }
   };
 
-  const handleDeleteQuestion = async (q: CoTeacherPaperQuestionAdminView) => {
+  const handleDeleteQuestion = (q: CoTeacherPaperQuestionAdminView) => {
     if (!selectedPaper) return;
-    if (!window.confirm(`Delete Question ${q.num}?`)) return;
-    try {
-      await deleteAdminRLPaperQuestionApi(q.id);
-      setMessage('Question deleted.');
-      await openPaperQuestions(selectedPaper);
-      await loadPapers();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to delete question.');
-    }
+    setConfirmTarget({ kind: 'question', question: q });
   };
 
   return (
@@ -1076,6 +1098,31 @@ export function AdminCoTeacherRLBankPanel(): React.ReactElement {
           )}
         </div>
       )}
+
+      <CoTeacherConfirmModal
+        open={confirmTarget !== null}
+        title={
+          confirmTarget?.kind === 'paper'
+            ? `Delete "${confirmTarget.paper.series} (${confirmTarget.paper.skill})"?`
+            : confirmTarget?.kind === 'question'
+              ? `Delete Question ${confirmTarget.question.num}?`
+              : ''
+        }
+        description={
+          confirmTarget?.kind === 'paper'
+            ? 'This permanently removes this Reading/Listening paper and all its questions from the bank.'
+            : 'This permanently removes this question and its mark scheme from the paper.'
+        }
+        confirmLabel={confirmTarget?.kind === 'paper' ? 'Delete Paper' : 'Delete Question'}
+        tone="danger"
+        busy={deletingConfirm}
+        onCancel={() => {
+          if (!deletingConfirm) setConfirmTarget(null);
+        }}
+        onConfirm={() => {
+          void executeConfirmDelete();
+        }}
+      />
     </div>
   );
 }

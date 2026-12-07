@@ -769,6 +769,7 @@ model CoTeacherTask {
   audioTranscript           String?               @db.Text
   dailyMessageLimitOverride Int?
   telegramTargetIds         Json?
+  isPublished               Boolean               @default(false)
   isActive                  Boolean               @default(true)
   createdAt                 DateTime              @default(now())
   updatedAt                 DateTime              @updatedAt
@@ -776,6 +777,7 @@ model CoTeacherTask {
 
   @@index([ownerId, isActive, createdAt])
   @@index([createdByRole, isActive])
+  @@index([createdByRole, isPublished, isActive])
   @@index([presetId])
   @@index([audioAssetId])
 }

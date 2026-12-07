@@ -691,11 +691,6 @@ async function runRLTutorTurn(params: {
   );
   const chatTurns = buildRLChatTurns(history);
 
-  const routeOverride =
-    config.rlProviderOverride && config.rlModelOverride
-      ? { provider: config.rlProviderOverride, model: config.rlModelOverride }
-      : null;
-
   let aiRes = await invokeAiModel({
     taskType: 'co_teacher',
     operationName,
@@ -704,7 +699,7 @@ async function runRLTutorTurn(params: {
     messages: chatTurns,
     temperature: 0.25,
     maxOutputTokens: 500,
-    routeOverride,
+    routeOverride: null,
     usePromptCache: config.usePromptCache
   });
 
@@ -741,7 +736,7 @@ async function runRLTutorTurn(params: {
       messages: chatTurns,
       temperature: 0.2,
       maxOutputTokens: 500,
-      routeOverride,
+      routeOverride: null,
       usePromptCache: config.usePromptCache
     });
     if (retryRes.text.trim()) {
@@ -766,7 +761,7 @@ async function runRLTutorTurn(params: {
         messages: chatTurns,
         temperature: 0.55,
         maxOutputTokens: 500,
-        routeOverride,
+        routeOverride: null,
         usePromptCache: config.usePromptCache
       });
       totalIn += retryRes.usage.promptTokens ?? 0;
@@ -1307,11 +1302,6 @@ export async function finishRLSession(
   const summaryPrompt = config.rlSummaryPrompt?.trim() || DEFAULT_RL_SUMMARY_PROMPT;
   const userSummaryInput = `Question ${question.num} (${question.marks} marks): ${question.stem}\nMark scheme: ${secret.msText}\n\nCHAT:\n${transcriptText}`;
 
-  const routeOverride =
-    config.rlProviderOverride && config.rlModelOverride
-      ? { provider: config.rlProviderOverride, model: config.rlModelOverride }
-      : null;
-
   let outcome = 'unknown';
   let summary = 'Session completed.';
   let reteach = '';
@@ -1335,7 +1325,7 @@ export async function finishRLSession(
         userPrompt: userSummaryInput,
         temperature: 0.1,
         maxOutputTokens: 320,
-        routeOverride,
+        routeOverride: null,
         usePromptCache: config.usePromptCache
       });
       inTok = res.usage.promptTokens ?? 0;

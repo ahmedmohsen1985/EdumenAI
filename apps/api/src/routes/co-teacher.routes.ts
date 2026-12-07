@@ -13,7 +13,8 @@ import {
   UpdateCoTeacherConfigSchema,
   UpdateCoTeacherPaperSchema,
   UpdateCoTeacherPresetSchema,
-  UpsertCoTeacherPaperQuestionSchema
+  UpsertCoTeacherPaperQuestionSchema,
+  type CoTeacherAllPromptDefaultsView
 } from '@edumenai/shared';
 import { AiServiceError, type AiFilePayload } from '../ai-gateway/index.js';
 import { logger } from '../lib/logger.js';
@@ -28,8 +29,10 @@ import {
   updateCoTeacherPreset
 } from '../services/co-teacher/co-teacher.presets.js';
 import {
+  createAdminPlatformTask,
   createCoTeacherExtract,
   createCoTeacherTask,
+  deleteAdminPlatformTask,
   deleteCoTeacherExtract,
   deleteCoTeacherTask,
   finishCoTeacherSession,
@@ -39,6 +42,7 @@ import {
   getCoTeacherSessionById,
   getCoTeacherTaskAudioAsset,
   getCoTeacherTaskByShareCode,
+  listAdminPlatformTasks,
   listCoTeacherExtracts,
   listInstructorCoTeacherSessions,
   listInstructorCoTeacherTasks,
@@ -49,6 +53,12 @@ import {
   transcribeCoTeacherHandwriting,
   updateCoTeacherConfig
 } from '../services/co-teacher/co-teacher.service.js';
+import {
+  getDefaultCoTeacherClosingPromptTemplate,
+  getDefaultCoTeacherCoreTemplate,
+  getDefaultCoTeacherExerciseModule,
+  getDefaultCoTeacherTranscriptionPrompt
+} from '../services/co-teacher/co-teacher.prompts.js';
 import { importRLPapersIntoDb } from '../services/co-teacher/co-teacher-rl.importer.js';
 import {
   DEFAULT_RL_SUMMARY_PROMPT,
@@ -393,6 +403,72 @@ router.get(
 );
 
 // Admin Studio endpoints
+router.get(
+  '/admin/tasks',
+  adminAuthMiddleware,
+  async (_req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const data = await listAdminPlatformTasks();
+      res.json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.post(
+  '/admin/tasks',
+  adminAuthMiddleware,
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const parsed = CreateCoTeacherTaskSchema.parse(req.body ?? {});
+      const data = await createAdminPlatformTask(res.locals.authUser ?? null, parsed);
+      res.status(201).json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.delete(
+  '/admin/tasks/:id',
+  adminAuthMiddleware,
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      await deleteAdminPlatformTask(String(req.params.id || ''));
+      res.json({ success: true });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.get(
+  '/admin/prompts/defaults',
+  adminAuthMiddleware,
+  async (_req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const data: CoTeacherAllPromptDefaultsView = {
+        writingCore: getDefaultCoTeacherCoreTemplate(),
+        writingModules: {
+          EX1_PHOTO: getDefaultCoTeacherExerciseModule('EX1_PHOTO'),
+          EX2_EMAIL: getDefaultCoTeacherExerciseModule('EX2_EMAIL'),
+          EX3_BLOG: getDefaultCoTeacherExerciseModule('EX3_BLOG'),
+          EX3_REPORT: getDefaultCoTeacherExerciseModule('EX3_REPORT'),
+          EX4_ARTICLE: getDefaultCoTeacherExerciseModule('EX4_ARTICLE')
+        },
+        writingTranscription: getDefaultCoTeacherTranscriptionPrompt(),
+        writingClosing: getDefaultCoTeacherClosingPromptTemplate(),
+        rlSystemPrompt: DEFAULT_RL_SYSTEM_PROMPT_CORE,
+        rlSummaryPrompt: DEFAULT_RL_SUMMARY_PROMPT
+      };
+      res.json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
 router.get(
   '/admin/config',
   adminAuthMiddleware,

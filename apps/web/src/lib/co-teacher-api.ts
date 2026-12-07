@@ -1,5 +1,6 @@
 import type {
   CoTeacherAdminConfigView,
+  CoTeacherAllPromptDefaultsView,
   CoTeacherExtractView,
   CoTeacherPaperQuestionAdminView,
   CoTeacherPaperSummaryView,
@@ -191,6 +192,38 @@ export async function fetchInstructorCoTeacherSessions(filters?: {
 }
 
 // Admin Studio APIs
+export async function fetchAdminPlatformTasks(): Promise<CoTeacherTaskView[]> {
+  const res = await adminFetch<CoTeacherTaskView[]>('/api/co-teacher/admin/tasks', {
+    method: 'GET'
+  });
+  return unwrapData<CoTeacherTaskView[]>(res);
+}
+
+export async function createAdminPlatformTaskApi(
+  input: CreateCoTeacherTaskInput
+): Promise<CoTeacherTaskView> {
+  const res = await adminFetch<CoTeacherTaskView>('/api/co-teacher/admin/tasks', {
+    method: 'POST',
+    body: JSON.stringify(input),
+    timeoutMs: 30_000
+  });
+  return unwrapData<CoTeacherTaskView>(res);
+}
+
+export async function deleteAdminPlatformTaskApi(taskId: string): Promise<void> {
+  await adminFetch(`/api/co-teacher/admin/tasks/${encodeURIComponent(taskId)}`, {
+    method: 'DELETE'
+  });
+}
+
+export async function fetchAdminAllPromptDefaults(): Promise<CoTeacherAllPromptDefaultsView> {
+  const res = await adminFetch<CoTeacherAllPromptDefaultsView>(
+    '/api/co-teacher/admin/prompts/defaults',
+    { method: 'GET' }
+  );
+  return unwrapData<CoTeacherAllPromptDefaultsView>(res);
+}
+
 export async function fetchCoTeacherAdminConfig(): Promise<CoTeacherAdminConfigView> {
   const res = await adminFetch<CoTeacherAdminConfigView>('/api/co-teacher/admin/config', {
     method: 'GET'

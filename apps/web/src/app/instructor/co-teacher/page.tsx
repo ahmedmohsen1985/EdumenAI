@@ -17,6 +17,7 @@ import {
   Trash2,
   X
 } from 'lucide-react';
+import { CoTeacherConfirmModal } from '../../../components/co-teacher/CoTeacherConfirmModal';
 import { CoTeacherTaskBuilderForm } from '../../../components/co-teacher/CoTeacherTaskBuilderForm';
 import { InstructorShell } from '../../../components/instructor/InstructorShell';
 import {
@@ -41,6 +42,8 @@ export default function InstructorCoTeacherPage(): React.ReactElement {
   const [flaggedOnly, setFlaggedOnly] = useState<boolean>(false);
   const [previewingId, setPreviewingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [archiveTarget, setArchiveTarget] = useState<CoTeacherTaskView | null>(null);
+  const [archivingTask, setArchivingTask] = useState(false);
 
   // Read-only Diagnostic & Transcript modal
   const [modalOpen, setModalOpen] = useState(false);
@@ -115,15 +118,22 @@ export default function InstructorCoTeacherPage(): React.ReactElement {
     }
   };
 
-  const handleDeleteTask = async (taskId: string) => {
-    if (!window.confirm('Archive this Co-Teacher task? Existing student sessions remain preserved.')) {
-      return;
-    }
+  const handleDeleteTask = (task: CoTeacherTaskView) => {
+    setArchiveTarget(task);
+  };
+
+  const executeArchiveTask = async () => {
+    if (!archiveTarget) return;
+    setArchivingTask(true);
+    setError(null);
     try {
-      await deleteCoTeacherTaskApi(taskId);
-      setTasks((prev) => prev.filter((t) => t.id !== taskId));
+      await deleteCoTeacherTaskApi(archiveTarget.id);
+      setTasks((prev) => prev.filter((t) => t.id !== archiveTarget.id));
+      setArchiveTarget(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not delete task.');
+    } finally {
+      setArchivingTask(false);
     }
   };
 
@@ -265,7 +275,7 @@ export default function InstructorCoTeacherPage(): React.ReactElement {
                     </button>
                     <button
                       type="button"
-                      onClick={() => handleDeleteTask(task.id)}
+                      onClick={() => handleDeleteTask(task)}
                       className="rounded-xl p-2 text-zinc-400 hover:bg-red-50 hover:text-red-600"
                       title="Archive task"
                     >
@@ -647,6 +657,28 @@ export default function InstructorCoTeacherPage(): React.ReactElement {
           </div>
         </div>
       )}
+
+      <CoTeacherConfirmModal
+        open={archiveTarget !== null}
+        title="Archive Co-Teacher task?"
+        description={
+          archiveTarget ? (
+            <span>
+              Archive <strong>{archiveTarget.title}</strong>? Students will no longer see it as an
+              active task, while existing student sessions and reports remain preserved.
+            </span>
+          ) : null
+        }
+        confirmLabel="Archive Task"
+        tone="danger"
+        busy={archivingTask}
+        onCancel={() => {
+          if (!archivingTask) setArchiveTarget(null);
+        }}
+        onConfirm={() => {
+          void executeArchiveTask();
+        }}
+      />
     </InstructorShell>
   );
 }

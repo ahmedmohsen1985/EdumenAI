@@ -8,11 +8,15 @@ import type {
   TelegramTargetView
 } from '@edumenai/shared';
 import { ImagePlus, Loader2, Plus, Sparkles, Trash2 } from 'lucide-react';
-import { createCoTeacherTaskApi, fetchCoTeacherPresets } from '../../lib/co-teacher-api';
+import {
+  createAdminPlatformTaskApi,
+  createCoTeacherTaskApi,
+  fetchCoTeacherPresets
+} from '../../lib/co-teacher-api';
 import { fetchInstructorTelegram } from '../../lib/instructor-api';
 
 interface Props {
-  mode: 'student' | 'instructor';
+  mode: 'student' | 'instructor' | 'admin';
   onTaskCreated: (task: CoTeacherTaskView, action: 'start' | 'preview' | 'save') => void;
 }
 
@@ -205,7 +209,7 @@ export function CoTeacherTaskBuilderForm({
       introLine: inputMode === 'TEXT_AND_BULLETS' ? introLine.trim() || null : null,
       bullets: inputMode === 'TEXT_AND_BULLETS' ? cleanBullets : null,
       wordTarget: wordTarget.trim() || null,
-      customExtract: mode === 'instructor' ? customExtract.trim() || null : null,
+      customExtract: mode !== 'student' ? customExtract.trim() || null : null,
       stimulusImageBase64: imageData ? imageData.base64 : null,
       stimulusImageMime: imageData ? imageData.mime : null,
       stimulusKind: imageData
@@ -214,12 +218,16 @@ export function CoTeacherTaskBuilderForm({
           : 'QUESTION_SHOT'
         : null,
       telegramTargetIds:
-        mode === 'instructor' && selectedTelegramIds.length > 0 ? selectedTelegramIds : null
+        mode === 'instructor' && selectedTelegramIds.length > 0 ? selectedTelegramIds : null,
+      isPublished: mode !== 'student'
     };
 
     setSubmitting(action);
     try {
-      const created = await createCoTeacherTaskApi(payload);
+      const created =
+        mode === 'admin'
+          ? await createAdminPlatformTaskApi(payload)
+          : await createCoTeacherTaskApi(payload);
       onTaskCreated(created, action);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create Co-Teacher task.');
@@ -234,9 +242,9 @@ export function CoTeacherTaskBuilderForm({
     <div className="space-y-5">
       <div>
         <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-zinc-600">
-          {mode === 'instructor'
-            ? 'Choose the exercise / skill / subject'
-            : 'What are you studying today?'}
+          {mode === 'student'
+            ? 'What are you studying today?'
+            : 'Choose the exercise / skill / subject'}
         </label>
         {loadingPresets ? (
           <div className="flex items-center gap-2 rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 text-xs text-zinc-500">
@@ -275,16 +283,22 @@ export function CoTeacherTaskBuilderForm({
         )}
       </div>
 
-      {mode === 'instructor' && selectedPreset && (
+      {mode !== 'student' && selectedPreset && (
         <div>
           <label className="mb-1.5 block text-xs font-semibold text-zinc-600">
-            Task title (optional — shown in your dashboard and to students)
+            {mode === 'admin'
+              ? 'Platform task title (optional — shown to all students)'
+              : 'Task title (optional — shown in your dashboard and to students)'}
           </label>
           <input
             type="text"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            placeholder={`e.g. Week 6 — ${selectedPreset.label}`}
+            placeholder={
+              mode === 'admin'
+                ? `e.g. Official Practice — ${selectedPreset.label}`
+                : `e.g. Week 6 — ${selectedPreset.label}`
+            }
             className="w-full rounded-xl border border-zinc-200 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-indigo-700"
           />
         </div>
@@ -436,8 +450,12 @@ export function CoTeacherTaskBuilderForm({
         </div>
       )}
 
-      {mode === 'instructor' && selectedPreset && (
-        <div className="grid gap-4 rounded-xl border border-zinc-200 bg-zinc-50/70 p-4 sm:grid-cols-2">
+      {mode !== 'student' && selectedPreset && (
+        <div
+          className={`grid gap-4 rounded-xl border border-zinc-200 bg-zinc-50/70 p-4 ${
+            mode === 'instructor' ? 'sm:grid-cols-2' : ''
+          }`}
+        >
           <div>
             <label className="mb-1 block text-xs font-semibold text-zinc-700">
               Optional past-paper extract
@@ -450,47 +468,49 @@ export function CoTeacherTaskBuilderForm({
               className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-700"
             />
           </div>
-          <div>
-            <label className="mb-1.5 block text-xs font-semibold text-zinc-700">
-              Send student Telegram reports to
-            </label>
-            {telegramTargets.length === 0 ? (
-              <p className="text-xs text-zinc-500">
-                No active Telegram groups found. Configure groups under Instructor Telegram settings to route task reports.
-              </p>
-            ) : (
-              <div className="max-h-24 space-y-1 overflow-y-auto rounded-xl border border-zinc-200 bg-white p-2">
-                {telegramTargets.map((target) => {
-                  const checked = selectedTelegramIds.includes(target.id);
-                  return (
-                    <label
-                      key={target.id}
-                      className="flex cursor-pointer items-center gap-2 text-xs text-zinc-800"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={(e) => {
-                          setSelectedTelegramIds((prev) =>
-                            e.target.checked
-                              ? [...prev, target.id]
-                              : prev.filter((id) => id !== target.id)
-                          );
-                        }}
-                        className="rounded border-zinc-300 text-indigo-700"
-                      />
-                      <span className="truncate font-medium">{target.name}</span>
-                      {target.isDefault && (
-                        <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700">
-                          Default
-                        </span>
-                      )}
-                    </label>
-                  );
-                })}
-              </div>
-            )}
-          </div>
+          {mode === 'instructor' && (
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold text-zinc-700">
+                Send student Telegram reports to
+              </label>
+              {telegramTargets.length === 0 ? (
+                <p className="text-xs text-zinc-500">
+                  No active Telegram groups found. Configure groups under Instructor Telegram settings to route task reports.
+                </p>
+              ) : (
+                <div className="max-h-24 space-y-1 overflow-y-auto rounded-xl border border-zinc-200 bg-white p-2">
+                  {telegramTargets.map((target) => {
+                    const checked = selectedTelegramIds.includes(target.id);
+                    return (
+                      <label
+                        key={target.id}
+                        className="flex cursor-pointer items-center gap-2 text-xs text-zinc-800"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => {
+                            setSelectedTelegramIds((prev) =>
+                              e.target.checked
+                                ? [...prev, target.id]
+                                : prev.filter((id) => id !== target.id)
+                            );
+                          }}
+                          className="rounded border-zinc-300 text-indigo-700"
+                        />
+                        <span className="truncate font-medium">{target.name}</span>
+                        {target.isDefault && (
+                          <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700">
+                            Default
+                          </span>
+                        )}
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -528,7 +548,7 @@ export function CoTeacherTaskBuilderForm({
               ) : (
                 <Sparkles className="h-4 w-4" />
               )}
-              Create &amp; Share Link
+              {mode === 'admin' ? 'Publish Platform Task' : 'Create & Share Link'}
             </button>
             <button
               type="button"

@@ -12,9 +12,8 @@ import type {
   User
 } from '@prisma/client';
 import {
-  AiProviderIdSchema,
   CO_TEACHER_EXERCISE_META,
-  type AiProviderId,
+  CO_TEACHER_RL_CONCERNS,
   type CoTeacherAdminConfigView,
   type CoTeacherExtractView,
   type CoTeacherMessageView,
@@ -51,7 +50,13 @@ import {
   sendTelegramMessage
 } from '../telegram.service.js';
 import { retrieveGroundedExtractsBlock } from './co-teacher.bank.js';
-import { buildCoTeacherPdfBuffer } from './co-teacher.pdf.js';
+import {
+  buildCoTeacherPdfBuffer,
+  buildCoTeacherStructuredPdf,
+  type CoTeacherPdfDiagnosticField,
+  type CoTeacherPdfDocumentSpec,
+  type CoTeacherPdfTurn
+} from './co-teacher.pdf.js';
 import {
   buildClosingControlPrompt,
   buildCoTeacherSystemPrompt,
@@ -112,12 +117,6 @@ function normalizeStringArray(raw: unknown): string[] {
     .filter(Boolean);
 }
 
-function parseProviderId(raw: string | null | undefined): AiProviderId | null {
-  if (!raw || !raw.trim()) return null;
-  const parsed = AiProviderIdSchema.safeParse(raw.trim().toLowerCase());
-  return parsed.success ? parsed.data : null;
-}
-
 function toAdminConfigView(row: CoTeacherConfig | null): CoTeacherAdminConfigView {
   if (!row) {
     return {
@@ -168,12 +167,12 @@ function toAdminConfigView(row: CoTeacherConfig | null): CoTeacherAdminConfigVie
     transcriptionPrompt: row.transcriptionPrompt ?? null,
     audioTranscriptionPrompt: row.audioTranscriptionPrompt ?? null,
     closingPromptTemplate: row.closingPromptTemplate ?? null,
-    ocrProviderOverride: parseProviderId(row.ocrProviderOverride),
-    ocrModelOverride: row.ocrModelOverride?.trim() || null,
+    ocrProviderOverride: null,
+    ocrModelOverride: null,
     rlSystemPromptCore: row.rlSystemPromptCore ?? null,
     rlSummaryPrompt: row.rlSummaryPrompt ?? null,
-    rlProviderOverride: parseProviderId(row.rlProviderOverride),
-    rlModelOverride: row.rlModelOverride?.trim() || null,
+    rlProviderOverride: null,
+    rlModelOverride: null,
     rlTelegramTargetIds: normalizeStringArray(row.rlTelegramTargetIds),
     usingDefaultSystemPrompt: !row.systemPromptCore?.trim(),
     usingDefaultTranscriptionPrompt: !row.transcriptionPrompt?.trim(),
@@ -239,14 +238,14 @@ export async function updateCoTeacherConfig(
       transcriptionPrompt: input.transcriptionPrompt ?? null,
       audioTranscriptionPrompt: input.audioTranscriptionPrompt ?? null,
       closingPromptTemplate: input.closingPromptTemplate ?? null,
-      ocrProviderOverride: input.ocrProviderOverride ?? null,
-      ocrModelOverride: input.ocrModelOverride?.trim() || null,
+      ocrProviderOverride: null,
+      ocrModelOverride: null,
       rlMaxMessagesPerQuestion: null,
       rlMaxMessagesPerDay: null,
       rlSystemPromptCore: input.rlSystemPromptCore ?? null,
       rlSummaryPrompt: input.rlSummaryPrompt ?? null,
-      rlProviderOverride: input.rlProviderOverride ?? null,
-      rlModelOverride: input.rlModelOverride?.trim() || null,
+      rlProviderOverride: null,
+      rlModelOverride: null,
       rlTelegramTargetIds:
         input.rlTelegramTargetIds && input.rlTelegramTargetIds.length > 0
           ? (input.rlTelegramTargetIds as unknown as Prisma.InputJsonValue)
@@ -276,12 +275,8 @@ export async function updateCoTeacherConfig(
       ...(input.closingPromptTemplate !== undefined
         ? { closingPromptTemplate: input.closingPromptTemplate || null }
         : {}),
-      ...(input.ocrProviderOverride !== undefined
-        ? { ocrProviderOverride: input.ocrProviderOverride || null }
-        : {}),
-      ...(input.ocrModelOverride !== undefined
-        ? { ocrModelOverride: input.ocrModelOverride?.trim() || null }
-        : {}),
+      ocrProviderOverride: null,
+      ocrModelOverride: null,
       rlMaxMessagesPerQuestion: null,
       rlMaxMessagesPerDay: null,
       ...(input.rlSystemPromptCore !== undefined
@@ -290,12 +285,8 @@ export async function updateCoTeacherConfig(
       ...(input.rlSummaryPrompt !== undefined
         ? { rlSummaryPrompt: input.rlSummaryPrompt || null }
         : {}),
-      ...(input.rlProviderOverride !== undefined
-        ? { rlProviderOverride: input.rlProviderOverride || null }
-        : {}),
-      ...(input.rlModelOverride !== undefined
-        ? { rlModelOverride: input.rlModelOverride?.trim() || null }
-        : {}),
+      rlProviderOverride: null,
+      rlModelOverride: null,
       ...(input.rlTelegramTargetIds !== undefined
         ? {
             rlTelegramTargetIds: (input.rlTelegramTargetIds ?? []) as unknown as Prisma.InputJsonValue
@@ -369,6 +360,7 @@ function toTaskView(
     dailyMessageLimitOverride: null,
     effectiveDailyLimit: null,
     telegramTargetIds: includeTeacherFields ? normalizeStringArray(row.telegramTargetIds) : [],
+    isPublished: row.isPublished,
     isActive: row.isActive,
     ...(row._count ? { sessionCount: row._count.sessions } : {}),
     createdAt: row.createdAt.toISOString(),
@@ -655,38 +647,14 @@ function inferLegacyExerciseType(
   return fallback || 'EX4_ARTICLE';
 }
 
-function resolveRouteOverride(
-  providerRaw: string | null | undefined,
-  modelRaw: string | null | undefined
-): { provider: AiProviderId; model: string } | null {
-  const provider = parseProviderId(providerRaw);
-  const model = modelRaw?.trim();
-  if (provider && model) return { provider, model };
-  return null;
-}
-
-export async function createCoTeacherTask(
-  user: User,
-  input: CreateCoTeacherTaskInput
-): Promise<CoTeacherTaskView> {
-  const cfg = await getCoTeacherAdminConfig();
-  if (!cfg.isEnabled && user.role !== 'ADMIN') {
-    throw new HttpError(403, 'EdumenAI Co-Teacher is currently disabled.', 'CO_TEACHER_DISABLED');
-  }
-  if (!cfg.enableWriting && user.role !== 'ADMIN') {
-    throw new HttpError(
-      403,
-      'Writing Co-Teacher is currently disabled by the administrator.',
-      'WRITING_DISABLED'
-    );
-  }
-  if (user.role === 'STUDENT' && !cfg.allowStudentSelfSetup) {
-    throw new HttpError(
-      403,
-      'Self-setup sessions are disabled. Please open a task shared by your teacher.',
-      'SELF_SETUP_DISABLED'
-    );
-  }
+async function persistCoTeacherTask(params: {
+  ownerId: string | null;
+  createdByRole: 'STUDENT' | 'INSTRUCTOR' | 'ADMIN';
+  isPublished: boolean;
+  allowTeacherFields: boolean;
+  input: CreateCoTeacherTaskInput;
+}): Promise<CoTeacherTaskView> {
+  const { ownerId, createdByRole, isPublished, allowTeacherFields, input } = params;
 
   let preset: CoTeacherPreset | null = null;
   if (input.presetId) {
@@ -756,8 +724,8 @@ export async function createCoTeacherTask(
   const created = await prisma.coTeacherTask.create({
     data: {
       shareCode: generateShareCode(),
-      ownerId: user.id,
-      createdByRole: user.role,
+      ownerId,
+      createdByRole,
       presetId: preset?.id ?? null,
       presetSlug: preset?.slug ?? null,
       exerciseType,
@@ -772,30 +740,73 @@ export async function createCoTeacherTask(
       introLine: inputMode === 'PHOTO_STIMULUS' ? null : input.introLine?.trim() || null,
       bullets: bullets.length > 0 ? bullets : undefined,
       wordTarget: input.wordTarget?.trim() || null,
-      customExtract:
-        user.role === 'STUDENT' ? null : input.customExtract?.trim() || null,
+      customExtract: allowTeacherFields ? input.customExtract?.trim() || null : null,
       stimulusImageBytes: imageBuffer ? new Uint8Array(imageBuffer) : null,
       stimulusImageMime: imageMime,
       stimulusKind,
       dailyMessageLimitOverride: null,
       telegramTargetIds:
-        user.role === 'STUDENT'
-          ? undefined
-          : input.telegramTargetIds && input.telegramTargetIds.length > 0
-            ? input.telegramTargetIds
-            : undefined
+        allowTeacherFields && input.telegramTargetIds && input.telegramTargetIds.length > 0
+          ? input.telegramTargetIds
+          : undefined,
+      isPublished
     },
     include: { owner: { select: { name: true } }, preset: true }
   });
 
-  return toTaskView(created, true, user.role !== 'STUDENT');
+  return toTaskView(created, true, allowTeacherFields);
+}
+
+export async function createCoTeacherTask(
+  user: User,
+  input: CreateCoTeacherTaskInput
+): Promise<CoTeacherTaskView> {
+  const cfg = await getCoTeacherAdminConfig();
+  if (!cfg.isEnabled && user.role !== 'ADMIN') {
+    throw new HttpError(403, 'EdumenAI Co-Teacher is currently disabled.', 'CO_TEACHER_DISABLED');
+  }
+  if (!cfg.enableWriting && user.role !== 'ADMIN') {
+    throw new HttpError(
+      403,
+      'Writing Co-Teacher is currently disabled by the administrator.',
+      'WRITING_DISABLED'
+    );
+  }
+  if (user.role === 'STUDENT' && !cfg.allowStudentSelfSetup) {
+    throw new HttpError(
+      403,
+      'Self-setup sessions are disabled. Please open a task shared by your teacher.',
+      'SELF_SETUP_DISABLED'
+    );
+  }
+
+  return persistCoTeacherTask({
+    ownerId: user.id,
+    createdByRole: user.role,
+    isPublished: user.role === 'STUDENT' ? false : Boolean(input.isPublished),
+    allowTeacherFields: user.role !== 'STUDENT',
+    input
+  });
+}
+
+export async function createAdminPlatformTask(
+  actorUser: User | null,
+  input: CreateCoTeacherTaskInput
+): Promise<CoTeacherTaskView> {
+  return persistCoTeacherTask({
+    ownerId: actorUser?.id ?? null,
+    createdByRole: 'ADMIN',
+    isPublished: true,
+    allowTeacherFields: true,
+    input
+  });
 }
 
 async function assertCanAccessCoTeacherTask(user: User, task: CoTeacherTask): Promise<void> {
   if (user.role === 'ADMIN') return;
   if (task.ownerId === user.id) return;
-  if (task.createdByRole === 'ADMIN') return;
-  if (task.createdByRole === 'INSTRUCTOR' && task.ownerId) {
+  if (task.createdByRole === 'ADMIN' && task.isPublished) return;
+  if (task.createdByRole === 'INSTRUCTOR' && task.isPublished && task.ownerId) {
     const enrolled = await prisma.studentInstructor.findFirst({
       where: {
         studentId: user.id,
@@ -856,6 +867,7 @@ const TASK_LIST_SELECT = {
   audioTranscript: true,
   dailyMessageLimitOverride: true,
   telegramTargetIds: true,
+  isPublished: true,
   isActive: true,
   createdAt: true,
   updatedAt: true,
@@ -864,19 +876,29 @@ const TASK_LIST_SELECT = {
 } as const;
 
 export async function listStudentAvailableTasks(user: User): Promise<CoTeacherTaskView[]> {
-  const enrollments = await prisma.studentInstructor.findMany({
-    where: { studentId: user.id, status: 'APPROVED' },
-    select: { instructorId: true }
-  });
-  const instructorIds = enrollments.map((e) => e.instructorId);
+  const instructorIds =
+    user.role === 'STUDENT'
+      ? (
+          await prisma.studentInstructor.findMany({
+            where: { studentId: user.id, status: 'APPROVED' },
+            select: { instructorId: true }
+          })
+        ).map((e) => e.instructorId)
+      : [];
 
   const tasks = await prisma.coTeacherTask.findMany({
     where: {
       isActive: true,
       OR: [
-        { createdByRole: 'ADMIN' },
-        ...(instructorIds.length > 0
-          ? [{ ownerId: { in: instructorIds }, createdByRole: 'INSTRUCTOR' as const }]
+        { createdByRole: 'ADMIN', isPublished: true },
+        ...(user.role === 'STUDENT' && instructorIds.length > 0
+          ? [
+              {
+                ownerId: { in: instructorIds },
+                createdByRole: 'INSTRUCTOR' as const,
+                isPublished: true
+              }
+            ]
           : [])
       ]
     },
@@ -886,6 +908,19 @@ export async function listStudentAvailableTasks(user: User): Promise<CoTeacherTa
   });
 
   return tasks.map((t) => toTaskView(t, false, false));
+}
+
+export async function listAdminPlatformTasks(): Promise<CoTeacherTaskView[]> {
+  const tasks = await prisma.coTeacherTask.findMany({
+    where: { createdByRole: 'ADMIN', isPublished: true, isActive: true },
+    orderBy: { createdAt: 'desc' },
+    take: 100,
+    select: {
+      ...TASK_LIST_SELECT,
+      _count: { select: { sessions: true } }
+    }
+  });
+  return tasks.map((t) => toTaskView(t, false, true));
 }
 
 export async function listInstructorCoTeacherTasks(user: User): Promise<CoTeacherTaskView[]> {
@@ -913,6 +948,20 @@ export async function deleteCoTeacherTask(user: User, taskId: string): Promise<v
   }
   if (user.role !== 'ADMIN' && task.ownerId !== user.id) {
     throw new HttpError(403, 'You do not have permission to delete this task.', 'FORBIDDEN');
+  }
+  await prisma.coTeacherTask.update({
+    where: { id: taskId },
+    data: { isActive: false }
+  });
+}
+
+export async function deleteAdminPlatformTask(taskId: string): Promise<void> {
+  const task = await prisma.coTeacherTask.findUnique({ where: { id: taskId } });
+  if (!task) {
+    throw new HttpError(404, 'Co-Teacher task not found.', 'TASK_NOT_FOUND');
+  }
+  if (task.createdByRole !== 'ADMIN') {
+    throw new HttpError(403, 'Only platform tasks can be archived here.', 'FORBIDDEN');
   }
   await prisma.coTeacherTask.update({
     where: { id: taskId },
@@ -1082,11 +1131,6 @@ export async function startOrResumeCoTeacherSession(
     ...(stimulusFile ? { files: [stimulusFile] } : {})
   };
 
-  const presetRouteOverride = resolveRouteOverride(
-    task.preset?.providerOverride,
-    task.preset?.modelOverride
-  );
-
   // Invoke AI BEFORE creating DB session rows to prevent orphan sessions on provider failure
   const aiResult = await invokeAiModel({
     taskType: 'co_teacher',
@@ -1096,7 +1140,7 @@ export async function startOrResumeCoTeacherSession(
     messages: [openingTurn],
     temperature: 0.4,
     maxOutputTokens: 900,
-    routeOverride: presetRouteOverride,
+    routeOverride: null,
     usePromptCache: cfg.usePromptCache
   });
 
@@ -1473,11 +1517,6 @@ export async function sendCoTeacherMessage(
   const turns = buildConversationTurns(session.task, session.messages);
   turns.push({ role: 'user', content: clampText(modelPayload, MAX_WRITING_TURN_CHARS) });
 
-  const presetRouteOverride = resolveRouteOverride(
-    session.task.preset?.providerOverride,
-    session.task.preset?.modelOverride
-  );
-
   let aiResult = await invokeAiModel({
     taskType: 'co_teacher',
     operationName: 'CoTeacherTurn',
@@ -1486,7 +1525,7 @@ export async function sendCoTeacherMessage(
     messages: turns,
     temperature: 0.4,
     maxOutputTokens: 900,
-    routeOverride: presetRouteOverride,
+    routeOverride: null,
     usePromptCache: cfg.usePromptCache
   });
 
@@ -1508,7 +1547,7 @@ export async function sendCoTeacherMessage(
         messages: turns,
         temperature: 0.6,
         maxOutputTokens: 900,
-        routeOverride: presetRouteOverride,
+        routeOverride: null,
         usePromptCache: cfg.usePromptCache
       });
       totalPromptTok += retryRes.usage.promptTokens ?? 0;
@@ -1792,21 +1831,15 @@ export async function transcribeCoTeacherHandwriting(
     cfg.transcriptionPrompt?.trim() ||
     getDefaultCoTeacherTranscriptionPrompt();
 
-  const ocrRouteOverride =
-    resolveRouteOverride(
-      session.task?.preset?.ocrProviderOverride,
-      session.task?.preset?.ocrModelOverride
-    ) || resolveRouteOverride(cfg.ocrProviderOverride, cfg.ocrModelOverride);
-
   const aiResult = await invokeAiModel({
-    taskType: 'co_teacher',
+    taskType: 'vision',
     operationName: 'CoTeacherHandwritingOCR',
     systemPrompt,
     userPrompt,
     files,
     temperature: 0.0,
     maxOutputTokens: 2600,
-    routeOverride: ocrRouteOverride,
+    routeOverride: null,
     usePromptCache: cfg.usePromptCache
   });
 
@@ -1984,11 +2017,6 @@ export async function finishCoTeacherSession(
     wordTarget: session.task.wordTarget
   });
 
-  const presetRouteOverride = resolveRouteOverride(
-    session.task.preset?.providerOverride,
-    session.task.preset?.modelOverride
-  );
-
   const turns = buildConversationTurns(session.task, session.messages);
   turns.push({ role: 'user', content: closingControl });
 
@@ -2000,7 +2028,7 @@ export async function finishCoTeacherSession(
     messages: turns,
     temperature: 0.3,
     maxOutputTokens: 3200,
-    routeOverride: presetRouteOverride,
+    routeOverride: null,
     usePromptCache: cfg.usePromptCache
   });
 
@@ -2052,7 +2080,7 @@ export async function finishCoTeacherSession(
         messages: retryTurns,
         temperature: 0.2,
         maxOutputTokens: 1200,
-        routeOverride: presetRouteOverride,
+        routeOverride: null,
         usePromptCache: cfg.usePromptCache
       });
       teacherReportRaw = part2Res.text.split(/===TEACHER===/i).pop()?.trim() || '';
@@ -2200,6 +2228,82 @@ export async function finishCoTeacherSession(
 // PDF EXPORT (Writing + Reading & Listening)
 // ============================================================================
 
+function formatPdfTurnTimestamp(d: Date): string {
+  try {
+    return d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  } catch {
+    return d.toISOString().slice(11, 16);
+  }
+}
+
+function mapMessagesToPdfTurns(
+  messages: CoTeacherMessage[],
+  studentFirst: string,
+  includeSystemOpening: boolean
+): CoTeacherPdfTurn[] {
+  const out: CoTeacherPdfTurn[] = [];
+  for (const m of messages) {
+    if (m.origin === 'SYSTEM_FINISH') continue;
+    if (!includeSystemOpening && m.origin === 'SYSTEM_OPENING') continue;
+    out.push({
+      role: m.role === 'assistant' ? 'assistant' : 'user',
+      speakerLabel: m.role === 'assistant' ? 'EdumenAI Co-Teacher' : studentFirst,
+      content: stripCoTeacherMarks(m.content),
+      origin: m.origin === 'HANDWRITING_SCAN' ? 'Handwriting Scan' : undefined,
+      timestamp: formatPdfTurnTimestamp(m.createdAt)
+    });
+  }
+  return out;
+}
+
+function mapWritingStatusBadge(
+  classification: CoTeacherClassification | null,
+  status: string
+): CoTeacherPdfDocumentSpec['statusBadge'] {
+  if (classification === 'EXCELLENT') return { label: 'EXCELLENT', tone: 'emerald' };
+  if (classification === 'AVERAGE') return { label: 'AVERAGE', tone: 'amber' };
+  if (classification === 'NEEDS_SUPPORT') return { label: 'NEEDS SUPPORT', tone: 'rose' };
+  if (status === 'TERMINATED_CONDUCT') return { label: 'TERMINATED (CONDUCT)', tone: 'rose' };
+  return { label: status, tone: 'indigo' };
+}
+
+function mapRlOutcomeBadge(outcome: string | null): CoTeacherPdfDocumentSpec['statusBadge'] {
+  if (!outcome) return null;
+  if (outcome === 'reached') return { label: 'REACHED ANSWER', tone: 'emerald' };
+  if (outcome === 'partly') return { label: 'PARTLY THERE', tone: 'amber' };
+  if (outcome === 'stuck') return { label: 'STILL STUCK', tone: 'rose' };
+  return { label: outcome.toUpperCase(), tone: 'indigo' };
+}
+
+function mapTeacherDiagnosticFields(raw: string): CoTeacherPdfDiagnosticField[] | null {
+  const parsed = parseTeacherReportText(raw);
+  const hasRichContent = Boolean(
+    parsed.overallPerformance ||
+      parsed.bulletDevelopment ||
+      parsed.strengths ||
+      parsed.weaknesses ||
+      parsed.repeatedErrors ||
+      parsed.recommendedFollowUp ||
+      parsed.motivationLevel
+  );
+  if (!hasRichContent) return null;
+
+  const fields: CoTeacherPdfDiagnosticField[] = [
+    { label: 'Classification', value: parsed.classification.replace('_', ' ') },
+    { label: 'Student Level', value: parsed.studentLevel || '—' },
+    { label: 'Overall Performance', value: parsed.overallPerformance || '—' },
+    { label: 'Bullet Development', value: parsed.bulletDevelopment || '—' },
+    { label: 'Strengths', value: parsed.strengths || '—' },
+    { label: 'Weaknesses', value: parsed.weaknesses || '—' },
+    { label: 'Repeated Errors', value: parsed.repeatedErrors || '—' },
+    { label: 'Recommended Follow-Up', value: parsed.recommendedFollowUp || '—' },
+    { label: 'Motivation Level', value: parsed.motivationLevel || '—' },
+    { label: 'Wellbeing Note', value: parsed.wellbeingNote || 'None' },
+    { label: 'Behavioural Concerns', value: parsed.behaviouralConcerns || 'None' }
+  ];
+  return fields;
+}
+
 export async function generateSessionPdfBuffer(
   sessionId: string,
   audience: 'student' | 'teacher'
@@ -2217,50 +2321,70 @@ export async function generateSessionPdfBuffer(
     throw new HttpError(404, 'Co-Teacher session not found.', 'SESSION_NOT_FOUND');
   }
 
+  const studentFirst = session.studentName.split(/\s+/)[0] || session.studentName || 'Student';
+  const generatedAt = nowStamp();
+  const wellbeingAlert =
+    audience === 'teacher' && session.wellbeingFlagged
+      ? session.wellbeingNote ||
+        'Student may have signalled distress during this session. Please check on them in person.'
+      : null;
+  const conductAlert =
+    audience === 'teacher' && session.conductCount > 0
+      ? `${session.conductCount} conduct incident(s) recorded${session.status === 'TERMINATED_CONDUCT' ? ' (session terminated for conduct)' : ''}.`
+      : null;
+
   if (session.sessionMode === 'RL_QUESTION' && session.paperQuestion) {
     const pq = session.paperQuestion;
-    const skillLabel = pq.paper.skill === 'LISTENING' ? 'Listening' : 'Reading';
+    const mode = pq.paper.skill === 'LISTENING' ? 'LISTENING' : 'READING';
+    const skillLabel = mode === 'LISTENING' ? 'Listening' : 'Reading';
     const titleLabel = `${pq.paper.series} ${skillLabel} - Q${pq.num}`;
-    const transcript = buildPlainTranscript(session.messages, session.studentName);
+    const concernKey = (session.rlConcern || 'hint') as CoTeacherRLConcern;
+    const concernLabel = CO_TEACHER_RL_CONCERNS[concernKey]?.label || concernKey;
+    const transcript = mapMessagesToPdfTurns(session.messages, studentFirst, true);
 
-    if (audience === 'student') {
-      const body =
-        `${session.studentName}\n` +
-        `Paper: ${titleLabel} (${pq.marks} mark${pq.marks > 1 ? 's' : ''})\n` +
-        `${nowStamp()}\n\n` +
-        (session.rlNeedsMarkReview
-          ? 'Note: Co-Teacher flagged this answer for your teacher to review.\n\n'
-          : '') +
-        (session.studentSummary ? `Summary:\n${session.studentSummary}\n\n` : '') +
-        `----------------------------------------\nCONVERSATION\n\n${transcript}`;
-      const buffer = await buildCoTeacherPdfBuffer(`Your ${skillLabel} summary · ${titleLabel}`, body);
-      return {
-        buffer,
-        filename: `EdumenAI_RL_Summary_${safeFileName(session.studentName)}.pdf`
-      };
-    }
+    const spec: CoTeacherPdfDocumentSpec = {
+      audience,
+      mode,
+      subtitle:
+        audience === 'student'
+          ? `Your ${skillLabel} summary · ${titleLabel}`
+          : `${skillLabel} Teacher Report · ${titleLabel}`,
+      studentName: session.studentName,
+      studentClass: session.studentClass || 'General',
+      taskOrPaperLabel: `${titleLabel} (${pq.marks} mark${pq.marks > 1 ? 's' : ''})`,
+      subjectLabel: pq.paper.subject,
+      generatedAt,
+      statusBadge: mapRlOutcomeBadge(session.rlOutcome),
+      extraBadges: session.rlNeedsMarkReview
+        ? [{ label: 'Mark Review Requested', tone: 'orange' }]
+        : [],
+      wellbeingAlert,
+      conductAlert,
+      rlContextRows: [
+        { label: 'Concern', value: concernLabel },
+        { label: 'Student Answer', value: session.rlInitialAnswer?.trim() || 'Not provided' },
+        {
+          label: 'Self-Mark',
+          value: session.rlInitialMark
+            ? session.rlInitialMark === 'not marked'
+              ? 'Not marked yet'
+              : `${session.rlInitialMark} / ${pq.marks}`
+            : 'Not provided'
+        }
+      ],
+      reteachNote: audience === 'teacher' ? session.rlReteachNote || null : null,
+      summaryHeading: audience === 'student' ? 'Session Summary' : 'Student Session Summary',
+      summaryBody: session.studentSummary || null,
+      transcript
+    };
 
-    const teacherBody =
-      `Student: ${session.studentName}\n` +
-      `Subject: ${pq.paper.subject}\n` +
-      `Paper: ${titleLabel} (${pq.marks} mark${pq.marks > 1 ? 's' : ''})\n` +
-      `Concern: ${session.rlConcern || 'hint'}\n` +
-      (session.rlInitialAnswer ? `Initial Answer: ${session.rlInitialAnswer}\n` : '') +
-      (session.rlInitialMark ? `Mark Given: ${session.rlInitialMark}\n` : '') +
-      `Outcome: ${session.rlOutcome || 'unknown'}\n` +
-      `Mark Review Requested: ${session.rlNeedsMarkReview ? 'YES' : 'No'}\n` +
-      (session.wellbeingFlagged
-        ? `WELLBEING ALERT: please check on this student in person.\n${session.wellbeingNote || ''}\n`
-        : '') +
-      `Conduct incidents: ${session.conductCount}\n` +
-      `Time: ${nowStamp()}\n\n` +
-      `Summary:\n${session.studentSummary || '(Not generated)'}\n\n` +
-      (session.rlReteachNote ? `To Reteach:\n${session.rlReteachNote}\n\n` : '') +
-      `----------------------------------------\nFULL SESSION TRANSCRIPT\n\n${transcript}`;
-    const buffer = await buildCoTeacherPdfBuffer(`${skillLabel} Teacher Report · ${titleLabel}`, teacherBody);
+    const buffer = await buildCoTeacherStructuredPdf(spec);
     return {
       buffer,
-      filename: `EdumenAI_RL_Report_${safeFileName(session.studentName)}.pdf`
+      filename:
+        audience === 'student'
+          ? `EdumenAI_RL_Summary_${safeFileName(session.studentName)}.pdf`
+          : `EdumenAI_RL_Report_${safeFileName(session.studentName)}.pdf`
     };
   }
 
@@ -2269,35 +2393,54 @@ export async function generateSessionPdfBuffer(
   }
 
   const meta = CO_TEACHER_EXERCISE_META[session.task.exerciseType];
+  const exerciseLabel = session.task.preset?.label ?? meta.label;
+
   if (audience === 'student') {
-    const body =
-      `${session.studentName} · ${session.studentClass || 'General'}\n` +
-      `${nowStamp()}\n\n` +
-      (session.studentSummary || buildPlainTranscript(session.messages, session.studentName));
-    const buffer = await buildCoTeacherPdfBuffer(`Your writing summary · ${meta.label}`, body);
+    const spec: CoTeacherPdfDocumentSpec = {
+      audience: 'student',
+      mode: 'WRITING',
+      subtitle: `Your writing summary · ${exerciseLabel}`,
+      studentName: session.studentName,
+      studentClass: session.studentClass || 'General',
+      taskOrPaperLabel: `${session.task.title} (${exerciseLabel})`,
+      subjectLabel: cfg.subjectLabel,
+      generatedAt,
+      statusBadge: null,
+      summaryHeading: 'Your Writing Summary & Feedback',
+      summaryBody: session.studentSummary || '(Session summary not generated yet)',
+      transcript: null
+    };
+    const buffer = await buildCoTeacherStructuredPdf(spec);
     return {
       buffer,
       filename: `EdumenAI_Summary_${safeFileName(session.studentName)}.pdf`
     };
   }
 
-  const teacherBody =
-    `Student: ${session.studentName}\n` +
-    `Class: ${session.studentClass || 'General'}\n` +
-    `Subject: ${cfg.subjectLabel}\n` +
-    `Task: ${meta.label}\n` +
-    `Time: ${nowStamp()}\n` +
-    `Status: ${session.status}\n` +
-    `CLASSIFICATION: ${session.classification || 'N/A'}\n` +
-    (session.wellbeingFlagged
-      ? `WELLBEING: please check on this student in person.\n${session.wellbeingNote || ''}\n`
-      : '') +
-    `Conduct incidents: ${session.conductCount}\n\n` +
-    `${session.teacherReportRaw || '(No teacher report generated yet)'}\n\n` +
-    `----------------------------------------\nSTUDENT'S CLOSING SUMMARY\n\n` +
-    `${session.studentSummary || '(Session not finished)'}`;
+  const diagnosticFields = session.teacherReportRaw
+    ? mapTeacherDiagnosticFields(session.teacherReportRaw)
+    : null;
 
-  const buffer = await buildCoTeacherPdfBuffer(`Session Report · ${meta.label}`, teacherBody);
+  const spec: CoTeacherPdfDocumentSpec = {
+    audience: 'teacher',
+    mode: 'WRITING',
+    subtitle: `Session Report · ${exerciseLabel}`,
+    studentName: session.studentName,
+    studentClass: session.studentClass || 'General',
+    taskOrPaperLabel: `${session.task.title} (${exerciseLabel})`,
+    subjectLabel: cfg.subjectLabel,
+    generatedAt,
+    statusBadge: mapWritingStatusBadge(session.classification, session.status),
+    wellbeingAlert,
+    conductAlert,
+    diagnosticFields,
+    diagnosticRaw: !diagnosticFields ? session.teacherReportRaw || null : null,
+    summaryHeading: "Student's Closing Summary",
+    summaryBody: session.studentSummary || null,
+    transcript: mapMessagesToPdfTurns(session.messages, studentFirst, false)
+  };
+
+  const buffer = await buildCoTeacherStructuredPdf(spec);
   return {
     buffer,
     filename: `EdumenAI_Report_${safeFileName(session.studentName)}.pdf`

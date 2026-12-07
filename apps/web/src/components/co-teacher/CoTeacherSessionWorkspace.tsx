@@ -25,6 +25,7 @@ import {
   sendCoTeacherMessageApi,
   transcribeCoTeacherPagesApi
 } from '../../lib/co-teacher-api';
+import { CoTeacherConfirmModal } from './CoTeacherConfirmModal';
 import {
   CoTeacherMessageFormatter,
   HandwritingMirrorView
@@ -62,6 +63,11 @@ function CoTeacherWritingSessionWorkspace({ initialSession }: Props): React.Reac
   const [scanning, setScanning] = useState(false);
   const [scanResult, setScanResult] = useState<CoTeacherTranscribeResult | null>(null);
   const [scanEditableText, setScanEditableText] = useState('');
+  const [confirmModal, setConfirmModal] = useState<
+    | { kind: 'ocr-brackets'; count: number; samples: string[] }
+    | { kind: 'finish-session' }
+    | null
+  >(null);
 
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -170,18 +176,9 @@ function CoTeacherWritingSessionWorkspace({ initialSession }: Props): React.Reac
     }
   };
 
-  const handleSendScannedText = async () => {
+  const executeSendScannedText = async () => {
     const clean = scanEditableText.trim();
     if (!clean) return;
-    const leftoverBrackets = clean.match(/\[[^[\]]{1,60}\]/g) || [];
-    if (
-      leftoverBrackets.length > 0 &&
-      !window.confirm(
-        `There ${leftoverBrackets.length === 1 ? 'is 1 unclear bracketed mark' : `are ${leftoverBrackets.length} unclear bracketed marks`} (${leftoverBrackets.slice(0, 3).join(', ')}) in your edited text. Send it to Co-Teacher anyway?`
-      )
-    ) {
-      return;
-    }
     const raw = scanResult?.markedText ?? null;
     const pageType = scanResult?.pageType ?? null;
     setScanFiles([]);
@@ -190,9 +187,23 @@ function CoTeacherWritingSessionWorkspace({ initialSession }: Props): React.Reac
     await handleSend(clean, 'HANDWRITING_SCAN', raw, pageType);
   };
 
-  const handleFinish = async () => {
+  const handleSendScannedText = async () => {
+    const clean = scanEditableText.trim();
+    if (!clean) return;
+    const leftoverBrackets = clean.match(/\[[^[\]]{1,60}\]/g) || [];
+    if (leftoverBrackets.length > 0) {
+      setConfirmModal({
+        kind: 'ocr-brackets',
+        count: leftoverBrackets.length,
+        samples: leftoverBrackets.slice(0, 3)
+      });
+      return;
+    }
+    await executeSendScannedText();
+  };
+
+  const executeFinish = async () => {
     if (busy || finishing || !isActive) return;
-    if (!window.confirm('Finish this session and generate your writing summary & PDF?')) return;
     setFinishing(true);
     setNotice(null);
     try {
@@ -207,6 +218,11 @@ function CoTeacherWritingSessionWorkspace({ initialSession }: Props): React.Reac
     }
   };
 
+  const handleFinish = () => {
+    if (busy || finishing || !isActive) return;
+    setConfirmModal({ kind: 'finish-session' });
+  };
+
   if (!session.task) {
     return <CoTeacherRLSessionWorkspace initialSession={session} />;
   }
@@ -216,16 +232,28 @@ function CoTeacherWritingSessionWorkspace({ initialSession }: Props): React.Reac
       {/* Top Bar */}
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <Link
-          href={session.isPreview ? '/instructor/co-teacher' : '/co-teacher'}
+          href={
+            session.isPreview
+              ? user?.role === 'ADMIN'
+                ? '/admin/co-teacher'
+                : '/instructor/co-teacher'
+              : '/co-teacher'
+          }
           className="inline-flex items-center gap-1.5 text-sm font-semibold text-zinc-600 hover:text-zinc-950"
         >
           <ArrowLeft className="h-4 w-4" />
-          {session.isPreview ? 'Back to Instructor Co-Teacher' : 'Back to Co-Teacher Hub'}
+          {session.isPreview
+            ? user?.role === 'ADMIN'
+              ? 'Back to Admin Co-Teacher'
+              : 'Back to Instructor Co-Teacher'
+            : 'Back to Co-Teacher Hub'}
         </Link>
         <div className="flex items-center gap-2">
           {session.isPreview && (
             <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-800">
-              Teacher Preview (not saved to student reports)
+              {user?.role === 'ADMIN'
+                ? 'Admin Preview (not saved to student reports)'
+                : 'Teacher Preview (not saved to student reports)'}
             </span>
           )}
           <span className="rounded-full bg-indigo-50 px-3 py-1 text-xs font-bold text-indigo-900">
@@ -626,6 +654,45 @@ function CoTeacherWritingSessionWorkspace({ initialSession }: Props): React.Reac
           )}
         </div>
       </div>
+
+      <CoTeacherConfirmModal
+        open={confirmModal !== null}
+        title={
+          confirmModal?.kind === 'ocr-brackets'
+            ? 'Unclear bracketed marks detected'
+            : 'Finish session & generate summary?'
+        }
+        description={
+          confirmModal?.kind === 'ocr-brackets' ? (
+            <span>
+              There{' '}
+              {confirmModal.count === 1
+                ? 'is 1 unclear bracketed mark'
+                : `are ${confirmModal.count} unclear bracketed marks`}{' '}
+              (<code className="rounded bg-zinc-100 px-1 py-0.5 text-xs">{confirmModal.samples.join(', ')}</code>) in your edited text. Send it to Co-Teacher anyway?
+            </span>
+          ) : (
+            'This will close your active writing chat, generate your feedback summary, and prepare your downloadable PDF report.'
+          )
+        }
+        confirmLabel={
+          confirmModal?.kind === 'ocr-brackets' ? 'Send to Co-Teacher' : 'Finish & get summary'
+        }
+        cancelLabel={confirmModal?.kind === 'ocr-brackets' ? 'Go back & edit' : 'Keep writing'}
+        tone={confirmModal?.kind === 'ocr-brackets' ? 'amber' : 'indigo'}
+        busy={finishing}
+        onCancel={() => {
+          if (!finishing) setConfirmModal(null);
+        }}
+        onConfirm={() => {
+          if (confirmModal?.kind === 'ocr-brackets') {
+            setConfirmModal(null);
+            void executeSendScannedText();
+          } else if (confirmModal?.kind === 'finish-session') {
+            void executeFinish().finally(() => setConfirmModal(null));
+          }
+        }}
+      />
     </div>
   );
 }

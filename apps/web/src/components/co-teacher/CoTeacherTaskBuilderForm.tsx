@@ -7,7 +7,7 @@ import type {
   CreateCoTeacherTaskInput,
   TelegramTargetView
 } from '@edumenai/shared';
-import { ImagePlus, Loader2, Plus, Sparkles, Trash2 } from 'lucide-react';
+import { ChevronDown, ImagePlus, Loader2, Plus, Sparkles, Trash2 } from 'lucide-react';
 import {
   createAdminPlatformTaskApi,
   createCoTeacherTaskApi,
@@ -98,6 +98,7 @@ export function CoTeacherTaskBuilderForm({
   } | null>(null);
 
   const [submitting, setSubmitting] = useState<'start' | 'preview' | 'save' | null>(null);
+  const [showPaperWording, setShowPaperWording] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -105,10 +106,22 @@ export function CoTeacherTaskBuilderForm({
     (async () => {
       try {
         const list = await fetchCoTeacherPresets();
-        if (!cancelled) setPresets(list);
+        if (!cancelled) {
+          setPresets(list);
+          const first = list.find(
+            (p) => p.inputMode === 'PHOTO_STIMULUS' || p.inputMode === 'TEXT_AND_BULLETS'
+          );
+          if (first) {
+            setSelectedPresetId(first.id);
+            setRubric(first.defaultRubric || '');
+            setIntroLine(first.defaultIntroLine || '');
+            setWordTarget(first.defaultWordTarget || '');
+            setBullets(first.defaultBullets.length > 0 ? [...first.defaultBullets] : ['', '']);
+          }
+        }
       } catch (err) {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : 'Could not load study presets.');
+          setError(err instanceof Error ? err.message : 'Could not load writing exercises.');
         }
       } finally {
         if (!cancelled) setLoadingPresets(false);
@@ -152,6 +165,7 @@ export function CoTeacherTaskBuilderForm({
     setSelectedPresetId(nextId);
     setError(null);
     setImageData(null);
+    setShowPaperWording(false);
     const p = presets.find((item) => item.id === nextId);
     if (!p) return;
     setRubric(p.defaultRubric || '');
@@ -180,7 +194,7 @@ export function CoTeacherTaskBuilderForm({
   const handleSubmit = async (action: 'start' | 'preview' | 'save') => {
     setError(null);
     if (!selectedPreset) {
-      setError('Please choose an exercise or study mode first.');
+      setError('Please select a writing exercise first.');
       return;
     }
 
@@ -241,45 +255,78 @@ export function CoTeacherTaskBuilderForm({
   return (
     <div className="space-y-5">
       <div>
-        <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-zinc-600">
-          {mode === 'student'
-            ? 'What are you studying today?'
-            : 'Choose the exercise / skill / subject'}
+        <label className="mb-2 block text-xs font-bold uppercase tracking-wider text-zinc-600">
+          Writing Exercise
         </label>
         {loadingPresets ? (
           <div className="flex items-center gap-2 rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 text-xs text-zinc-500">
-            <Loader2 className="h-4 w-4 animate-spin" /> Loading dynamic study presets...
+            <Loader2 className="h-4 w-4 animate-spin" /> Loading writing exercises...
+          </div>
+        ) : groupedPresets.length === 0 ? (
+          <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-3 text-xs text-zinc-500">
+            No writing exercises are active yet.
           </div>
         ) : (
-          <select
-            value={selectedPresetId}
-            onChange={(e) => handlePresetChange(e.target.value)}
-            className={`w-full rounded-xl border-2 px-3.5 py-2.5 text-sm font-medium outline-none transition ${
-              !selectedPresetId
-                ? 'border-red-300 bg-red-50/40 text-zinc-700'
-                : 'border-zinc-200 bg-white text-zinc-900 focus:border-indigo-700'
-            }`}
-          >
-            <option value="">-- Choose your exercise or skill first --</option>
+          <div className="space-y-3">
             {groupedPresets.map(([groupLabel, items]) => (
-              <optgroup key={groupLabel} label={groupLabel}>
-                {items.map((p) => {
-                  const metaBits = [p.marks ? `${p.marks} marks` : '', p.wordsRange || '']
-                    .filter(Boolean)
-                    .join(', ');
-                  return (
-                    <option key={p.id} value={p.id}>
-                      {p.label}
-                      {metaBits ? ` (${metaBits})` : ''}
-                    </option>
-                  );
-                })}
-              </optgroup>
+              <div key={groupLabel} className="space-y-2">
+                {groupedPresets.length > 1 && (
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">
+                    {groupLabel}
+                  </p>
+                )}
+                <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                  {items.map((p) => {
+                    const isSelected = p.id === selectedPresetId;
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => handlePresetChange(p.id)}
+                        aria-pressed={isSelected}
+                        className={`flex flex-col items-start justify-between rounded-xl border p-3.5 text-left transition ${
+                          isSelected
+                            ? 'border-zinc-900 bg-zinc-900 text-white shadow-xs'
+                            : 'border-zinc-200 bg-white text-zinc-800 hover:border-zinc-400 hover:bg-zinc-50/70'
+                        }`}
+                      >
+                        <span className="text-sm font-bold leading-snug">{p.label}</span>
+                        {(p.marks || p.wordsRange) && (
+                          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                            {p.marks && (
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                                  isSelected
+                                    ? 'bg-white/15 text-zinc-100'
+                                    : 'bg-zinc-100 text-zinc-600'
+                                }`}
+                              >
+                                {p.marks} marks
+                              </span>
+                            )}
+                            {p.wordsRange && (
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                                  isSelected
+                                    ? 'bg-white/15 text-zinc-100'
+                                    : 'bg-zinc-100 text-zinc-600'
+                                }`}
+                              >
+                                {p.wordsRange}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             ))}
-          </select>
+          </div>
         )}
         {selectedPreset?.description && (
-          <p className="mt-1.5 text-xs text-zinc-500">{selectedPreset.description}</p>
+          <p className="mt-2 text-xs text-zinc-500">{selectedPreset.description}</p>
         )}
       </div>
 
@@ -307,23 +354,25 @@ export function CoTeacherTaskBuilderForm({
       {/* PHOTO_STIMULUS mode (e.g. Ex1) */}
       {inputMode === 'PHOTO_STIMULUS' && (
         <div className="space-y-4 rounded-xl border border-zinc-200 bg-zinc-50/70 p-4">
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-zinc-700">
-              Instruction line shown above the photo
-            </label>
-            <input
-              type="text"
-              value={rubric}
-              onChange={(e) => setRubric(e.target.value)}
-              className="w-full rounded-xl border border-zinc-200 bg-white px-3.5 py-2 text-sm outline-none focus:border-indigo-700"
-            />
-          </div>
+          {mode !== 'student' && (
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-zinc-700">
+                Instruction line shown above the photo
+              </label>
+              <input
+                type="text"
+                value={rubric}
+                onChange={(e) => setRubric(e.target.value)}
+                className="w-full rounded-xl border border-zinc-200 bg-white px-3.5 py-2 text-sm outline-none focus:border-zinc-900"
+              />
+            </div>
+          )}
           <div>
             <label className="mb-1.5 block text-xs font-semibold text-zinc-700">
               Upload photograph
             </label>
-            <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border-2 border-dashed border-indigo-300 bg-white px-4 py-4 text-sm font-semibold text-indigo-800 transition hover:bg-indigo-50/50">
-              <ImagePlus className="h-4 w-4" />
+            <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border-2 border-dashed border-zinc-300 bg-white px-4 py-4 text-sm font-semibold text-zinc-700 transition hover:border-zinc-500 hover:bg-zinc-50">
+              <ImagePlus className="h-4 w-4 text-zinc-600" />
               {imageData ? 'Change photograph' : 'Choose JPG, PNG, or WebP photograph'}
               <input type="file" accept="image/*" onChange={handleImagePick} className="hidden" />
             </label>
@@ -356,30 +405,71 @@ export function CoTeacherTaskBuilderForm({
             />
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-zinc-700">
-                Line before the bullet points
-              </label>
-              <input
-                type="text"
-                value={introLine}
-                onChange={(e) => setIntroLine(e.target.value)}
-                className="w-full rounded-xl border border-zinc-200 bg-white px-3.5 py-2 text-sm outline-none focus:border-indigo-700"
-              />
+          {mode !== 'student' ? (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-zinc-700">
+                  Line before the bullet points
+                </label>
+                <input
+                  type="text"
+                  value={introLine}
+                  onChange={(e) => setIntroLine(e.target.value)}
+                  className="w-full rounded-xl border border-zinc-200 bg-white px-3.5 py-2 text-sm outline-none focus:border-zinc-900"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-zinc-700">
+                  Word-count line on the paper
+                </label>
+                <input
+                  type="text"
+                  value={wordTarget}
+                  onChange={(e) => setWordTarget(e.target.value)}
+                  className="w-full rounded-xl border border-zinc-200 bg-white px-3.5 py-2 text-sm outline-none focus:border-zinc-900"
+                />
+              </div>
             </div>
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-zinc-700">
-                Word-count line on the paper
-              </label>
-              <input
-                type="text"
-                value={wordTarget}
-                onChange={(e) => setWordTarget(e.target.value)}
-                className="w-full rounded-xl border border-zinc-200 bg-white px-3.5 py-2 text-sm outline-none focus:border-indigo-700"
-              />
+          ) : (
+            <div className="rounded-xl border border-zinc-200 bg-zinc-50/60 px-3.5 py-2.5">
+              <button
+                type="button"
+                onClick={() => setShowPaperWording((v) => !v)}
+                className="flex w-full items-center justify-between text-xs font-semibold text-zinc-600 hover:text-zinc-900"
+              >
+                <span>Customize paper wording (optional)</span>
+                <ChevronDown
+                  className={`h-4 w-4 transition-transform ${showPaperWording ? 'rotate-180' : ''}`}
+                />
+              </button>
+              {showPaperWording && (
+                <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-zinc-700">
+                      Line before the bullet points
+                    </label>
+                    <input
+                      type="text"
+                      value={introLine}
+                      onChange={(e) => setIntroLine(e.target.value)}
+                      className="w-full rounded-xl border border-zinc-200 bg-white px-3.5 py-2 text-sm outline-none focus:border-zinc-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-zinc-700">
+                      Word-count line on the paper
+                    </label>
+                    <input
+                      type="text"
+                      value={wordTarget}
+                      onChange={(e) => setWordTarget(e.target.value)}
+                      className="w-full rounded-xl border border-zinc-200 bg-white px-3.5 py-2 text-sm outline-none focus:border-zinc-900"
+                    />
+                  </div>
+                </div>
+              )}
             </div>
-          </div>
+          )}
 
           <div>
             <label className="mb-1.5 block text-xs font-semibold text-zinc-700">Bullet points</label>

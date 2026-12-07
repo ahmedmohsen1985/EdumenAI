@@ -63,7 +63,7 @@ function resolveMaxOutputTokens(
   if (taskType === 'ai_detection') {
     return 2048;
   }
-  if (taskType === 'chat') {
+  if (taskType === 'chat' || taskType === 'co_teacher') {
     return 1200;
   }
   return 4096;
@@ -100,6 +100,7 @@ export interface InvokeAiModelParams {
   temperature?: number;
   maxOutputTokens?: number | null;
   routeOverride?: { provider: AiProviderId; model: string } | null;
+  usePromptCache?: boolean;
 }
 
 export interface InvokeAiModelResult {
@@ -131,7 +132,8 @@ export async function invokeAiModel({
   schemaName = 'marking_report',
   temperature = 0.0,
   maxOutputTokens = null,
-  routeOverride = null
+  routeOverride = null,
+  usePromptCache = true
 }: InvokeAiModelParams): Promise<InvokeAiModelResult> {
   const resolved = await resolveTaskAiConfig(taskType);
   const hasOverride = Boolean(routeOverride && routeOverride.provider && routeOverride.model?.trim());
@@ -234,7 +236,8 @@ export async function invokeAiModel({
         maxOutputTokens: effectiveMaxTokens,
         timeoutMs: env.aiTimeoutMs,
         reasoningConfig,
-        extraConfig
+        extraConfig,
+        usePromptCache
       });
 
       const latencyMs = Date.now() - startedAt;
@@ -258,6 +261,8 @@ export async function invokeAiModel({
           promptTokens: rawOutput.promptTokens,
           completionTokens: rawOutput.completionTokens,
           totalTokens: rawOutput.totalTokens,
+          cacheReadTokens: rawOutput.cacheReadTokens ?? null,
+          cacheWriteTokens: rawOutput.cacheWriteTokens ?? null,
           latencyMs
         }
       };
@@ -328,7 +333,8 @@ export async function invokeAiModel({
       maxOutputTokens: fbMaxTokens,
       timeoutMs: env.aiTimeoutMs,
       reasoningConfig: null,
-      extraConfig: fallback.extraConfig
+      extraConfig: fallback.extraConfig,
+      usePromptCache
     });
 
     const latencyMs = Date.now() - fbStartedAt;
@@ -365,6 +371,8 @@ export async function invokeAiModel({
         promptTokens: fbRaw.promptTokens,
         completionTokens: fbRaw.completionTokens,
         totalTokens: fbRaw.totalTokens,
+        cacheReadTokens: fbRaw.cacheReadTokens ?? null,
+        cacheWriteTokens: fbRaw.cacheWriteTokens ?? null,
         latencyMs
       }
     };

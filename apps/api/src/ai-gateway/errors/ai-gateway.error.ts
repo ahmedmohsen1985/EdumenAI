@@ -17,12 +17,15 @@ export interface AiUsageMetrics {
   promptTokens: number | null;
   completionTokens: number | null;
   totalTokens: number | null;
+  cacheReadTokens?: number | null;
+  cacheWriteTokens?: number | null;
   latencyMs: number | null;
 }
 
 export interface AiChatTurn {
   role: 'user' | 'assistant';
   content: string;
+  files?: AiFilePayload[] | null;
 }
 
 export interface AiAdapterParams {
@@ -44,6 +47,7 @@ export interface AiAdapterParams {
   timeoutMs: number;
   reasoningConfig?: Record<string, unknown> | null;
   extraConfig?: Record<string, unknown> | null;
+  usePromptCache?: boolean;
 }
 
 export interface AiAdapterResult {
@@ -52,6 +56,8 @@ export interface AiAdapterResult {
   promptTokens: number | null;
   completionTokens: number | null;
   totalTokens: number | null;
+  cacheReadTokens?: number | null;
+  cacheWriteTokens?: number | null;
 }
 
 export interface AiServiceErrorOptions {

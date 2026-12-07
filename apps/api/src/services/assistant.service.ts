@@ -16,6 +16,7 @@ import { invokeAiModel } from '../ai-gateway/index.js';
 import { DEFAULT_READING_LISTENING_CORE_PROMPT } from '../data/assistant-defaults/reading-listening-prompt.js';
 import { DEFAULT_WRITING_SYSTEM_PROMPT } from '../data/assistant-defaults/writing-prompt.js';
 import { appCache } from '../lib/cache.js';
+import { clampText, sanitizeAssistantReply } from '../lib/ai-reply-guard.js';
 import { logger } from '../lib/logger.js';
 import { prisma, TX_OPTIONS } from '../lib/prisma.js';
 import {
@@ -566,45 +567,8 @@ export async function updateAssistantConfig(
 
 const ASSISTANT_MAX_OUTPUT_TOKENS = 1600;
 const MAX_NORMALIZED_HISTORY_MSG_CHARS = 4000;
-const MAX_ASSISTANT_REPLY_CHARS = 6000;
 
-function clampText(text: string, maxChars: number): string {
-  const trimmed = text.trim();
-  if (trimmed.length <= maxChars) return trimmed;
-  return `${trimmed.slice(0, Math.max(0, maxChars - 3)).trimEnd()}...`;
-}
-
-export function sanitizeAssistantReply(raw: string): {
-  reply: string;
-  hadRepetitionLoop: boolean;
-} {
-  let text = raw.trim();
-  if (!text) {
-    return { reply: '', hadRepetitionLoop: false };
-  }
-
-  // Catch runaway LLM repetition loops (e.g. "The writer has seen this before." repeated 4+ times)
-  const loopRegex = /([^\s\n].{11,159}?)(?:[ \t\r\n]*\1){3,}/gs;
-  const match = loopRegex.exec(text);
-  let hadRepetitionLoop = false;
-
-  if (match && typeof match.index === 'number') {
-    hadRepetitionLoop = true;
-    const prefix = text.slice(0, match.index).trimEnd();
-    const singlePhrase = (match[1] ?? '').trim();
-    text = prefix
-      ? singlePhrase
-        ? `${prefix} ${singlePhrase}`.trim()
-        : prefix
-      : singlePhrase;
-  }
-
-  if (text.length > MAX_ASSISTANT_REPLY_CHARS) {
-    text = clampText(text, MAX_ASSISTANT_REPLY_CHARS);
-  }
-
-  return { reply: text, hadRepetitionLoop };
-}
+export { sanitizeAssistantReply };
 
 function normalizeConversationWindow(
   messages: readonly AssistantChatMessage[],

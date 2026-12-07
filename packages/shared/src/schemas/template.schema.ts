@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 export const ExerciseSkillSchema = z.enum(['WRITING', 'READING', 'LISTENING', 'SPEAKING']);
 export const VersionStatusSchema = z.enum(['DRAFT', 'PUBLISHED', 'ARCHIVED']);
-export const AiTaskTypeSchema = z.enum(['vision', 'evaluation', 'audio', 'ai_detection', 'chat']);
+export const AiTaskTypeSchema = z.enum(['vision', 'evaluation', 'audio', 'ai_detection', 'chat', 'co_teacher']);
 
 export const BUILT_IN_BLOCK_TYPES = [
   'input',

@@ -1,5 +1,5 @@
-import vm from 'node:vm';
 import type { ExerciseSkill } from '@prisma/client';
+import { parseJsDataLiteral } from '../lib/safe-js-literal.js';
 import {
   ComprehensionPartSchema,
   ComprehensionQuestionSchema,
@@ -177,7 +177,7 @@ function extractPaperTextsArray(html: string): Array<Record<string, unknown>> {
   }
 
   try {
-    const evaluated = vm.runInNewContext(`(${rawArray})`, Object.create(null), { timeout: 300 });
+    const evaluated = parseJsDataLiteral(rawArray);
     if (Array.isArray(evaluated)) {
       return evaluated as Array<Record<string, unknown>>;
     }

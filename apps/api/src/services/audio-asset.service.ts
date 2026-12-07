@@ -190,7 +190,7 @@ export async function streamAudioAsset(
 
   res.setHeader('Accept-Ranges', 'bytes');
   res.setHeader('Content-Type', asset.mimeType || 'audio/mpeg');
-  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.setHeader('Cache-Control', 'private, max-age=86400');
   res.setHeader('Content-Disposition', `inline; filename="${safeName}"`);
   res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
   res.setHeader('Access-Control-Expose-Headers', 'Content-Range, Accept-Ranges, Content-Length');

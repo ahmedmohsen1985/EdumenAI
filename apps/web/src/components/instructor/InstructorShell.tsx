@@ -16,6 +16,7 @@ import {
   Loader2,
   LogIn,
   ShieldAlert,
+  Sparkles,
   User,
   Users
 } from 'lucide-react';
@@ -32,6 +33,7 @@ const INSTRUCTOR_NAV_GROUPS: readonly StudioNavGroup[] = [
     label: 'Teaching',
     items: [
       { href: '/instructor', label: 'Overview', icon: LayoutDashboard, exact: true },
+      { href: '/instructor/co-teacher', label: 'Co-Teacher', icon: Sparkles },
       { href: '/instructor/submissions', label: 'Submissions', icon: FileText },
       { href: '/instructor/students', label: 'My Students', icon: Users }
     ]

@@ -45,6 +45,12 @@ const NAV_LINKS: NavLinkItem[] = [
     icon: BookOpen
   },
   {
+    href: '/co-teacher',
+    label: 'Co-Teacher',
+    matchPrefix: '/co-teacher',
+    icon: Sparkles
+  },
+  {
     href: '/reports',
     label: 'Reports',
     matchPrefix: '/reports',

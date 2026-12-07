@@ -58,7 +58,8 @@ export async function callOpenAiCompatibleAdapter({
   maxOutputTokens,
   timeoutMs,
   reasoningConfig,
-  extraConfig
+  extraConfig,
+  usePromptCache: promptCacheEnabled = true
 }: AiAdapterParams): Promise<AiAdapterResult> {
   const cleanBaseUrl = baseUrl.replace(/\/+$/, '');
   const url = `${cleanBaseUrl}/chat/completions`;
@@ -82,12 +83,10 @@ export async function callOpenAiCompatibleAdapter({
     headers['X-Title'] = appName;
   }
 
-  const resolvedFiles =
-    Array.isArray(files) && files.length > 0 ? files : file ? [file] : [];
-
-  let userContent: string | Array<Record<string, unknown>> = userPrompt;
-  if (resolvedFiles.length > 0) {
-    const fileBlocks: Array<Record<string, unknown>> = resolvedFiles.map((f) =>
+  const mapFilesToBlocks = (
+    list: Array<{ base64: string; mimeType: string; filename?: string }>
+  ): Array<Record<string, unknown>> =>
+    list.map((f) =>
       f.mimeType === 'application/pdf'
         ? {
             type: 'file',
@@ -105,7 +104,12 @@ export async function callOpenAiCompatibleAdapter({
           }
     );
 
-    userContent = [...fileBlocks, { type: 'text', text: userPrompt }];
+  const resolvedFiles =
+    Array.isArray(files) && files.length > 0 ? files : file ? [file] : [];
+
+  let userContent: string | Array<Record<string, unknown>> = userPrompt;
+  if (resolvedFiles.length > 0) {
+    userContent = [...mapFilesToBlocks(resolvedFiles), { type: 'text', text: userPrompt }];
   }
 
   const dynamicText = dynamicSystemContext?.trim() || '';
@@ -116,6 +120,7 @@ export async function callOpenAiCompatibleAdapter({
     const msgs: Array<Record<string, unknown>> = [];
     if (
       useCacheControl &&
+      promptCacheEnabled !== false &&
       isOpenRouterCacheControlModel &&
       systemPrompt &&
       systemPrompt.length >= OPENROUTER_MIN_CACHE_CHARS
@@ -136,7 +141,14 @@ export async function callOpenAiCompatibleAdapter({
 
     if (Array.isArray(chatMessages) && chatMessages.length > 0 && resolvedFiles.length === 0) {
       for (const turn of chatMessages) {
-        msgs.push({ role: turn.role, content: turn.content });
+        if (Array.isArray(turn.files) && turn.files.length > 0) {
+          msgs.push({
+            role: turn.role,
+            content: [...mapFilesToBlocks(turn.files), { type: 'text', text: turn.content }]
+          });
+        } else {
+          msgs.push({ role: turn.role, content: turn.content });
+        }
       }
     } else {
       msgs.push({ role: 'user', content: userContent });

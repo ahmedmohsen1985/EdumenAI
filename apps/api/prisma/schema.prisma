@@ -46,8 +46,11 @@ model User {
   telegramTargets         TelegramTarget[]     @relation("TelegramTargetOwner")
   creditTransactions      CreditTransaction[]  @relation("UserCreditTransactions")
   actedCreditTransactions CreditTransaction[]  @relation("ActorCreditTransactions")
-  ownedMarkSchemes        ReadingMarkScheme[]  @relation("MarkSchemeOwner")
-  partnerApiKeys          PartnerApiKey[]      @relation("PartnerApiKeyOwner")
+  ownedMarkSchemes            ReadingMarkScheme[]  @relation("MarkSchemeOwner")
+  partnerApiKeys              PartnerApiKey[]      @relation("PartnerApiKeyOwner")
+  ownedCoTeacherTasks         CoTeacherTask[]      @relation("CoTeacherTaskOwner")
+  coTeacherStudentSessions    CoTeacherSession[]   @relation("CoTeacherStudentSessions")
+  coTeacherInstructorSessions CoTeacherSession[]   @relation("CoTeacherInstructorSessions")
 
   @@index([telegramId])
   @@index([role, accountStatus])
@@ -78,6 +81,9 @@ enum NotificationType {
   INSTRUCTOR_PENDING_APPROVAL
   INSTRUCTOR_APPROVED
   SYSTEM
+  CO_TEACHER_CONDUCT_ALERT
+  CO_TEACHER_WELLBEING_ALERT
+  CO_TEACHER_REPORT
 }
 
 enum ExerciseSkill {
@@ -598,13 +604,15 @@ model AssistantKnowledgeEntry {
 }
 
 model ExerciseAudioAsset {
-  id          String   @id @default(cuid())
-  fileName    String
-  mimeType    String   @default("audio/mpeg")
-  sizeBytes   Int
-  audioBytes  Bytes
-  createdById String?
-  createdAt   DateTime @default(now())
+  id              String           @id @default(cuid())
+  fileName        String
+  mimeType        String           @default("audio/mpeg")
+  sizeBytes       Int
+  audioBytes      Bytes
+  createdById     String?
+  createdAt       DateTime         @default(now())
+  coTeacherTasks  CoTeacherTask[]  @relation("CoTeacherTaskAudio")
+  coTeacherPapers CoTeacherPaper[] @relation("CoTeacherPaperAudio")
 
   @@index([createdAt])
 }
@@ -624,4 +632,296 @@ model InteractiveAttemptState {
   updatedAt      DateTime      @updatedAt
 
   @@index([skill, stage])
+}
+
+enum CoTeacherExerciseType {
+  EX1_PHOTO
+  EX2_EMAIL
+  EX3_BLOG
+  EX3_REPORT
+  EX4_ARTICLE
+}
+
+enum CoTeacherSessionStatus {
+  ACTIVE
+  COMPLETED
+  TERMINATED_CONDUCT
+  ABANDONED
+}
+
+enum CoTeacherMessageOrigin {
+  TYPED
+  HANDWRITING_SCAN
+  SYSTEM_OPENING
+  SYSTEM_FINISH
+}
+
+enum CoTeacherClassification {
+  EXCELLENT
+  AVERAGE
+  NEEDS_SUPPORT
+}
+
+enum CoTeacherInputMode {
+  PHOTO_STIMULUS
+  TEXT_AND_BULLETS
+  OPEN_STUDY
+  AUDIO_LISTENING
+}
+
+enum CoTeacherSessionMode {
+  WRITING_TASK
+  RL_QUESTION
+}
+
+enum CoTeacherRLQuestionType {
+  MCQ
+  PICK
+  WRITTEN
+  EXPLAIN
+}
+
+model CoTeacherPreset {
+  id                    String             @id @default(cuid())
+  slug                  String             @unique
+  subject               String             @default("Oxford AQA IGCSE ESL")
+  skill                 ExerciseSkill?
+  label                 String
+  description           String?            @db.Text
+  marks                 Int?
+  wordsRange            String?
+  inputMode             CoTeacherInputMode @default(TEXT_AND_BULLETS)
+  forbidDescribingImage Boolean            @default(false)
+  enableHandwritingOcr  Boolean            @default(true)
+  defaultRubric         String?            @db.Text
+  defaultIntroLine      String?
+  defaultWordTarget     String?
+  defaultBullets        Json?
+  systemPromptOverride  String?            @db.Text
+  openingPromptOverride String?            @db.Text
+  closingPromptOverride String?            @db.Text
+  ocrPromptOverride     String?            @db.Text
+  providerOverride      String?
+  modelOverride         String?
+  ocrProviderOverride   String?
+  ocrModelOverride      String?
+  isActive              Boolean            @default(true)
+  sortOrder             Int                @default(0)
+  createdAt             DateTime           @default(now())
+  updatedAt             DateTime           @updatedAt
+  tasks                 CoTeacherTask[]
+
+  @@index([isActive, sortOrder])
+  @@index([skill])
+}
+
+model CoTeacherConfig {
+  id                        String   @id @default(cuid())
+  key                       String   @unique @default("default")
+  isEnabled                 Boolean  @default(true)
+  enableWriting             Boolean  @default(true)
+  enableReading             Boolean  @default(true)
+  enableListening           Boolean  @default(true)
+  allowStudentSelfSetup     Boolean  @default(true)
+  defaultDailyMessageLimit  Int?
+  usePromptCache            Boolean  @default(true)
+  sendLeaveNoticeToTelegram Boolean  @default(false)
+  subjectLabel              String   @default("English as a Second Language - Oxford AQA IGCSE")
+  systemPromptCore          String?  @db.Text
+  transcriptionPrompt       String?  @db.Text
+  audioTranscriptionPrompt  String?  @db.Text
+  closingPromptTemplate     String?  @db.Text
+  ocrProviderOverride       String?
+  ocrModelOverride          String?
+  rlMaxMessagesPerQuestion  Int?
+  rlMaxMessagesPerDay       Int?
+  rlSystemPromptCore        String?  @db.Text
+  rlSummaryPrompt           String?  @db.Text
+  rlProviderOverride        String?
+  rlModelOverride           String?
+  rlTelegramTargetIds       Json?
+  updatedAt                 DateTime @updatedAt
+  createdAt                 DateTime @default(now())
+}
+
+model CoTeacherTask {
+  id                        String                @id @default(cuid())
+  shareCode                 String                @unique
+  ownerId                   String?
+  owner                     User?                 @relation("CoTeacherTaskOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  createdByRole             UserRole              @default(INSTRUCTOR)
+  presetId                  String?
+  preset                    CoTeacherPreset?      @relation(fields: [presetId], references: [id], onDelete: SetNull)
+  presetSlug                String?
+  exerciseType              CoTeacherExerciseType @default(EX4_ARTICLE)
+  title                     String
+  rubric                    String?               @db.Text
+  questionText              String?               @db.Text
+  introLine                 String?
+  bullets                   Json?
+  wordTarget                String?
+  customExtract             String?               @db.Text
+  stimulusImageBytes        Bytes?
+  stimulusImageMime         String?
+  stimulusKind              String?
+  audioAssetId              String?
+  audioAsset                ExerciseAudioAsset?   @relation("CoTeacherTaskAudio", fields: [audioAssetId], references: [id], onDelete: SetNull)
+  audioTranscript           String?               @db.Text
+  dailyMessageLimitOverride Int?
+  telegramTargetIds         Json?
+  isActive                  Boolean               @default(true)
+  createdAt                 DateTime              @default(now())
+  updatedAt                 DateTime              @updatedAt
+  sessions                  CoTeacherSession[]
+
+  @@index([ownerId, isActive, createdAt])
+  @@index([createdByRole, isActive])
+  @@index([presetId])
+  @@index([audioAssetId])
+}
+
+model CoTeacherSession {
+  id                    String                   @id @default(cuid())
+  sessionMode           CoTeacherSessionMode     @default(WRITING_TASK)
+  taskId                String?
+  task                  CoTeacherTask?           @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  paperQuestionId       String?
+  paperQuestion         CoTeacherPaperQuestion?  @relation(fields: [paperQuestionId], references: [id], onDelete: SetNull)
+  studentId             String
+  student               User                     @relation("CoTeacherStudentSessions", fields: [studentId], references: [id], onDelete: Cascade)
+  instructorId          String?
+  instructor            User?                    @relation("CoTeacherInstructorSessions", fields: [instructorId], references: [id], onDelete: SetNull)
+  studentName           String
+  studentClass          String?
+  sessionDay            String
+  isPreview             Boolean                  @default(false)
+  status                CoTeacherSessionStatus   @default(ACTIVE)
+  studentMessageCount   Int                      @default(0)
+  dailyLimitSnapshot    Int?
+  offeredExtractIds     Json?
+  rlConcern             String?
+  rlInitialAnswer       String?                  @db.Text
+  rlInitialMark         String?
+  rlTargetWord          String?
+  rlStudentNote         String?                  @db.Text
+  rlNeedsMarkReview     Boolean                  @default(false)
+  rlOutcome             String?
+  rlReteachNote         String?                  @db.Text
+  conductCount          Int                      @default(0)
+  conductAlerted        Boolean                  @default(false)
+  wellbeingFlagged      Boolean                  @default(false)
+  wellbeingNote         String?                  @db.Text
+  distressAlerted       Boolean                  @default(false)
+  distressSeen          Boolean                  @default(false)
+  distressWords         Json?
+  classification        CoTeacherClassification?
+  studentSummary        String?                  @db.Text
+  teacherReportRaw      String?                  @db.Text
+  teacherReportParsed   Json?
+  provider              String?
+  model                 String?
+  totalInputTokens      Int                      @default(0)
+  totalOutputTokens     Int                      @default(0)
+  totalCacheReadTokens  Int                      @default(0)
+  totalCacheWriteTokens Int                      @default(0)
+  estimatedCostUsd      Float                    @default(0)
+  creditsCharged        Int                      @default(0)
+  leaveNotifiedAt       DateTime?
+  finishedAt            DateTime?
+  createdAt             DateTime                 @default(now())
+  updatedAt             DateTime                 @updatedAt
+  messages              CoTeacherMessage[]
+
+  @@index([taskId])
+  @@index([studentId, taskId, sessionDay])
+  @@index([studentId, paperQuestionId, sessionDay])
+  @@index([sessionMode, createdAt])
+  @@index([instructorId, createdAt])
+  @@index([status, createdAt])
+  @@index([wellbeingFlagged, createdAt])
+}
+
+model CoTeacherMessage {
+  id               String                 @id @default(cuid())
+  sessionId        String
+  session          CoTeacherSession       @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  role             String
+  origin           CoTeacherMessageOrigin @default(TYPED)
+  content          String                 @db.Text
+  modelContent     String?                @db.Text
+  rawTranscription String?                @db.Text
+  pageType         String?
+  safetyFlags      Json?
+  promptTokens     Int?
+  completionTokens Int?
+  cacheReadTokens  Int?
+  cacheWriteTokens Int?
+  latencyMs        Int?
+  createdAt        DateTime               @default(now())
+
+  @@index([sessionId, createdAt])
+}
+
+model CoTeacherPastPaperExtract {
+  id          String   @id @default(cuid())
+  externalKey String   @unique
+  source      String
+  topics      Json
+  text        String   @db.Text
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([isActive])
+}
+
+model CoTeacherPaper {
+  id            String                   @id @default(cuid())
+  skill         ExerciseSkill
+  series        String
+  fileKey       String                   @unique
+  subject       String                   @default("Oxford AQA IGCSE ESL (9280)")
+  audioAssetId  String?
+  audioAsset    ExerciseAudioAsset?      @relation("CoTeacherPaperAudio", fields: [audioAssetId], references: [id], onDelete: SetNull)
+  audioCuesJson Json?
+  audioNote     String?                  @db.Text
+  isActive      Boolean                  @default(true)
+  sortOrder     Int                      @default(0)
+  createdAt     DateTime                 @default(now())
+  updatedAt     DateTime                 @updatedAt
+  questions     CoTeacherPaperQuestion[]
+
+  @@index([skill, isActive, sortOrder])
+  @@index([audioAssetId])
+}
+
+model CoTeacherPaperQuestion {
+  id            String                  @id @default(cuid())
+  paperId       String
+  paper         CoTeacherPaper          @relation(fields: [paperId], references: [id], onDelete: Cascade)
+  externalId    String
+  num           String
+  textIndex     Int                     @default(0)
+  textNumber    Int                     @default(1)
+  textTitle     String
+  textName      String
+  partIndex     Int                     @default(0)
+  partIntro     String?                 @db.Text
+  parasJson     Json
+  questionOrder Int                     @default(0)
+  type          CoTeacherRLQuestionType @default(WRITTEN)
+  marks         Int                     @default(1)
+  stem          String                  @db.Text
+  optionsJson   Json?
+  boxes         Int                     @default(1)
+  boxLabelsJson Json?
+  need          Int?
+  secretJson    Json
+  isActive      Boolean                 @default(true)
+  createdAt     DateTime                @default(now())
+  updatedAt     DateTime                @updatedAt
+  sessions      CoTeacherSession[]
+
+  @@unique([paperId, externalId])
+  @@index([paperId, isActive, questionOrder])
 }

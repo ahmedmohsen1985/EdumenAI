@@ -40,8 +40,9 @@ function clampHistoryContent(content: string): string {
 
 function isHiddenRoute(pathname: string | null): boolean {
   if (!pathname) return true;
-  // Strictly hide during active exams, paper grading, exercise runners, builders, and auth flows
+  // Strictly hide during active exams, Co-Teacher sessions, paper grading, exercise runners, builders, and auth flows
   if (pathname.startsWith('/exercises/')) return true;
+  if (pathname.startsWith('/co-teacher/session/')) return true;
   if (pathname.includes('/builder')) return true;
   return AUTH_HIDDEN_PREFIXES.some(
     (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)

@@ -10,6 +10,7 @@ export * from './schemas/integrity.schema.js';
 export * from './schemas/paper-grader.schema.js';
 export * from './schemas/partner-api.schema.js';
 export * from './schemas/assistant.schema.js';
+export * from './schemas/co-teacher.schema.js';
 export * from './schemas/comprehension.schema.js';
 export * from './schemas/validation.js';
 export * from './pdf/report-pdf.js';

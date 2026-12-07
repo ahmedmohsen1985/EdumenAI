@@ -20,6 +20,7 @@ import {
   MessageSquare,
   ScrollText,
   ShieldCheck,
+  Sparkles,
   Unlock,
   Users
 } from 'lucide-react';
@@ -57,6 +58,7 @@ const ADMIN_NAV_GROUPS: readonly StudioNavGroup[] = [
     items: [
       { href: '/admin/exercises', label: 'Exercises & Builder', icon: Layers },
       { href: '/admin/universal-prompts', label: 'Universal Prompts', icon: ScrollText },
+      { href: '/admin/co-teacher', label: 'Co-Teacher', icon: Sparkles },
       { href: '/admin/assistant', label: 'Ask EdumenAI', icon: MessageSquare }
     ]
   },

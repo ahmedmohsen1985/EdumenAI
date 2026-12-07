@@ -41,7 +41,7 @@ export function CoTeacherMessageFormatter({ text }: { text: string }): React.Rea
                 return (
                   <span
                     key={idx}
-                    className="inline-block rounded-md bg-indigo-950/10 px-2 py-0.5 font-bold text-indigo-950"
+                    className="inline-block rounded-md bg-zinc-950/10 px-2 py-0.5 font-bold text-zinc-950"
                   >
                     {tk.text}
                   </span>

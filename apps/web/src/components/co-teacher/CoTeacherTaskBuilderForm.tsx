@@ -372,7 +372,7 @@ export function CoTeacherTaskBuilderForm({
                 ? `e.g. Official Practice — ${selectedPreset.label}`
                 : `e.g. Week 6 — ${selectedPreset.label}`
             }
-            className="w-full rounded-xl border border-zinc-200 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-indigo-700"
+            className="w-full rounded-xl border border-zinc-200 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-zinc-900"
           />
         </div>
       )}
@@ -571,7 +571,7 @@ export function CoTeacherTaskBuilderForm({
               value={customExtract}
               onChange={(e) => setCustomExtract(e.target.value)}
               placeholder="(Optional) Pin one real past-paper extract for this topic"
-              className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-700"
+              className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 text-sm outline-none focus:border-zinc-900"
             />
           </div>
           {mode === 'instructor' && (
@@ -602,11 +602,11 @@ export function CoTeacherTaskBuilderForm({
                                 : prev.filter((id) => id !== target.id)
                             );
                           }}
-                          className="rounded border-zinc-300 text-indigo-700"
+                          className="rounded border-zinc-300 text-zinc-700"
                         />
                         <span className="truncate font-medium">{target.name}</span>
                         {target.isDefault && (
-                          <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700">
+                          <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] font-bold text-zinc-700">
                             Default
                           </span>
                         )}

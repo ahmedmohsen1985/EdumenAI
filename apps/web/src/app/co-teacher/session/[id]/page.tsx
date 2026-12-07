@@ -71,7 +71,7 @@ export default function CoTeacherSessionPage(): React.ReactElement {
           <p className="text-sm font-semibold text-red-700">{error || 'Session not found.'}</p>
           <Link
             href="/co-teacher"
-            className="mt-4 inline-block rounded-xl bg-indigo-950 px-4 py-2 text-xs font-semibold text-white"
+            className="mt-4 inline-block rounded-xl bg-zinc-950 px-4 py-2 text-xs font-semibold text-white"
           >
             Back to Co-Teacher Hub
           </Link>

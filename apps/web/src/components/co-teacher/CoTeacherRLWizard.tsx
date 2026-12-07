@@ -58,7 +58,7 @@ function formatStem(stem: string): React.ReactNode {
     /^\[Gap(?:\s+\d+)?\]$/.test(part) ? (
       <span
         key={idx}
-        className="mx-1 inline-block min-w-[70px] border-b-2 border-indigo-700 px-1 text-center font-bold text-indigo-900"
+        className="mx-1 inline-block min-w-[70px] border-b-2 border-zinc-900 px-1 text-center font-bold text-zinc-900"
       >
         _______
       </span>
@@ -289,7 +289,7 @@ export function CoTeacherRLWizard({
   if (loadingPapers) {
     return (
       <div className="flex items-center gap-3 rounded-2xl border border-zinc-200 bg-white p-6">
-        <Loader2 className="h-5 w-5 animate-spin text-indigo-700" />
+        <Loader2 className="h-5 w-5 animate-spin text-zinc-700" />
         <span className="text-sm font-medium text-zinc-700">
           Loading {skill === 'LISTENING' ? 'Listening' : 'Reading'} past papers...
         </span>
@@ -326,9 +326,9 @@ export function CoTeacherRLWizard({
             key={dot}
             className={`h-2 rounded-full transition-all ${
               step === dot
-                ? 'w-7 bg-indigo-900'
+                ? 'w-7 bg-zinc-900'
                 : step > dot
-                  ? 'w-2.5 bg-indigo-300'
+                  ? 'w-2.5 bg-zinc-400'
                   : 'w-2.5 bg-zinc-200'
             }`}
           />
@@ -358,7 +358,7 @@ export function CoTeacherRLWizard({
       {step === 1 && (
         <div className="space-y-5">
           <div className="text-center">
-            <h2 className="text-xl font-extrabold text-indigo-950">Which question?</h2>
+            <h2 className="text-xl font-extrabold text-zinc-950">Which question?</h2>
             <p className="mt-1 text-sm text-zinc-600">
               Pick the {skill === 'LISTENING' ? 'Listening' : 'Reading'} exam series and question number.
             </p>
@@ -382,8 +382,8 @@ export function CoTeacherRLWizard({
                         onClick={() => setSelectedPaperId(paper.id)}
                         className={`rounded-full border px-3.5 py-1.5 text-xs font-bold transition ${
                           active
-                            ? 'border-indigo-900 bg-indigo-900 text-white shadow-xs'
-                            : 'border-zinc-300 bg-white text-zinc-800 hover:border-indigo-400 hover:bg-indigo-50/50'
+                            ? 'border-zinc-900 bg-zinc-900 text-white shadow-xs'
+                            : 'border-zinc-300 bg-white text-zinc-800 hover:border-zinc-400 hover:bg-zinc-100'
                         }`}
                       >
                         {sessLabel}
@@ -404,8 +404,8 @@ export function CoTeacherRLWizard({
                         onClick={() => setSelectedPaperId(paper.id)}
                         className={`rounded-full border px-3.5 py-1.5 text-xs font-bold transition ${
                           active
-                            ? 'border-indigo-900 bg-indigo-900 text-white shadow-xs'
-                            : 'border-zinc-300 bg-white text-zinc-800 hover:border-indigo-400'
+                            ? 'border-zinc-900 bg-zinc-900 text-white shadow-xs'
+                            : 'border-zinc-300 bg-white text-zinc-800 hover:border-zinc-400'
                         }`}
                       >
                         {paper.series}
@@ -425,13 +425,13 @@ export function CoTeacherRLWizard({
               </label>
               {loadingQuestions ? (
                 <div className="flex items-center gap-2 py-4 text-sm text-zinc-600">
-                  <Loader2 className="h-4 w-4 animate-spin text-indigo-700" /> Loading questions...
+                  <Loader2 className="h-4 w-4 animate-spin text-zinc-700" /> Loading questions...
                 </div>
               ) : (
                 <div className="space-y-3 rounded-xl border border-zinc-200 bg-zinc-50/60 p-4">
                   {groupedQuestions.map((grp) => (
                     <div key={`${grp.textTitle}-${grp.textName}`}>
-                      <div className="mb-1.5 text-xs font-bold text-indigo-950">
+                      <div className="mb-1.5 text-xs font-bold text-zinc-950">
                         {grp.textTitle}{' '}
                         {grp.textName && (
                           <span className="font-normal text-zinc-500">— {grp.textName}</span>
@@ -447,8 +447,8 @@ export function CoTeacherRLWizard({
                               onClick={() => setSelectedQuestionId(q.id)}
                               className={`min-w-[46px] rounded-lg border px-2.5 py-1.5 text-xs font-bold transition ${
                                 active
-                                  ? 'border-indigo-900 bg-indigo-900 text-white'
-                                  : 'border-zinc-300 bg-white text-zinc-800 hover:border-indigo-400'
+                                  ? 'border-zinc-900 bg-zinc-900 text-white'
+                                  : 'border-zinc-300 bg-white text-zinc-800 hover:border-zinc-400'
                               }`}
                             >
                               {q.num}
@@ -465,9 +465,9 @@ export function CoTeacherRLWizard({
 
           {/* Question preview card */}
           {selectedQuestion && (
-            <div className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-4">
+            <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-sm font-extrabold text-indigo-950">
+                <h3 className="text-sm font-extrabold text-zinc-950">
                   {selectedQuestion.paperSeries}{' '}
                   {selectedQuestion.paperSkill === 'LISTENING' ? 'Listening' : 'Reading'} · Question{' '}
                   {selectedQuestion.num}
@@ -483,7 +483,7 @@ export function CoTeacherRLWizard({
                 <ol className="mt-2.5 space-y-1 text-sm text-zinc-700">
                   {selectedQuestion.options.map(([letter, text]) => (
                     <li key={letter} className="flex gap-2">
-                      <span className="w-5 font-bold text-indigo-900">{letter}</span>
+                      <span className="w-5 font-bold text-zinc-900">{letter}</span>
                       <span>{text}</span>
                     </li>
                   ))}
@@ -500,7 +500,7 @@ export function CoTeacherRLWizard({
                 setError(null);
                 setStep(2);
               }}
-              className="inline-flex items-center gap-2 rounded-xl bg-indigo-950 px-5 py-2.5 text-sm font-bold text-white transition hover:bg-indigo-900 disabled:cursor-not-allowed disabled:opacity-40"
+              className="inline-flex items-center gap-2 rounded-xl bg-zinc-950 px-5 py-2.5 text-sm font-bold text-white transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-40"
             >
               Next <ArrowRight className="h-4 w-4" />
             </button>
@@ -512,7 +512,7 @@ export function CoTeacherRLWizard({
       {step === 2 && selectedQuestion && (
         <div className="mx-auto max-w-2xl space-y-5">
           <div className="text-center">
-            <h2 className="text-xl font-extrabold text-indigo-950">What do you need?</h2>
+            <h2 className="text-xl font-extrabold text-zinc-950">What do you need?</h2>
             <p className="mt-1 text-sm text-zinc-600">
               I will not give you the answer. I will show you the evidence and help you find it.
             </p>
@@ -530,10 +530,10 @@ export function CoTeacherRLWizard({
                     setError(null);
                     setStep(3);
                   }}
-                  className="flex flex-col items-start gap-1 rounded-xl border-2 border-zinc-200 bg-white p-3.5 text-left transition hover:-translate-y-0.5 hover:border-indigo-900 hover:bg-indigo-50/30"
+                  className="flex flex-col items-start gap-1 rounded-xl border-2 border-zinc-200 bg-white p-3.5 text-left transition hover:-translate-y-0.5 hover:border-zinc-900 hover:bg-zinc-100/30"
                 >
                   <span className="text-xl">{CONCERN_ICONS[cKey]}</span>
-                  <span className="text-sm font-bold text-indigo-950">{item.title}</span>
+                  <span className="text-sm font-bold text-zinc-950">{item.title}</span>
                   <span className="text-xs text-zinc-500">{item.subtitle}</span>
                 </button>
               );
@@ -544,7 +544,7 @@ export function CoTeacherRLWizard({
             <button
               type="button"
               onClick={() => setStep(1)}
-              className="inline-flex items-center gap-1.5 text-sm font-semibold text-zinc-600 hover:text-indigo-900"
+              className="inline-flex items-center gap-1.5 text-sm font-semibold text-zinc-600 hover:text-zinc-900"
             >
               <ArrowLeft className="h-4 w-4" /> Back
             </button>
@@ -556,7 +556,7 @@ export function CoTeacherRLWizard({
       {step === 3 && selectedQuestion && concernMeta && (
         <div className="mx-auto max-w-xl space-y-4">
           <div className="text-center">
-            <h2 className="text-xl font-extrabold text-indigo-950">{concernMeta.step3Title}</h2>
+            <h2 className="text-xl font-extrabold text-zinc-950">{concernMeta.step3Title}</h2>
             <p className="mt-1 text-xs font-medium text-zinc-500">
               {selectedQuestion.paperSeries}{' '}
               {selectedQuestion.paperSkill === 'LISTENING' ? 'Listening' : 'Reading'} · Q
@@ -580,8 +580,8 @@ export function CoTeacherRLWizard({
                         onClick={() => setMcqAnswer(letter)}
                         className={`rounded-full border-2 px-4 py-1.5 text-sm font-bold transition ${
                           mcqAnswer === letter
-                            ? 'border-indigo-900 bg-indigo-900 text-white'
-                            : 'border-zinc-300 bg-white text-zinc-800 hover:border-indigo-400'
+                            ? 'border-zinc-900 bg-zinc-900 text-white'
+                            : 'border-zinc-300 bg-white text-zinc-800 hover:border-zinc-400'
                         }`}
                       >
                         {letter}
@@ -592,8 +592,8 @@ export function CoTeacherRLWizard({
                       onClick={() => setMcqAnswer('(left blank)')}
                       className={`rounded-full border-2 px-4 py-1.5 text-sm font-bold transition ${
                         mcqAnswer === '(left blank)'
-                          ? 'border-indigo-900 bg-indigo-900 text-white'
-                          : 'border-zinc-300 bg-white text-zinc-800 hover:border-indigo-400'
+                          ? 'border-zinc-900 bg-zinc-900 text-white'
+                          : 'border-zinc-300 bg-white text-zinc-800 hover:border-zinc-400'
                       }`}
                     >
                       Blank
@@ -630,7 +630,7 @@ export function CoTeacherRLWizard({
                           {selectedQuestion.boxLabels.map((lbl, idx) => (
                             <span
                               key={idx}
-                              className="rounded-md bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-900"
+                              className="rounded-md bg-zinc-100 px-2 py-0.5 text-[11px] font-semibold text-zinc-900"
                             >
                               Line {idx + 1}: {lbl}
                             </span>
@@ -646,7 +646,7 @@ export function CoTeacherRLWizard({
                           ? 'Write each of your answers on a new line, exactly as you wrote them.'
                           : 'Copy your answer exactly as you wrote it.'
                       }
-                      className="w-full rounded-xl border border-zinc-300 bg-white px-3.5 py-2.5 text-sm focus:border-indigo-700 focus:outline-none"
+                      className="w-full rounded-xl border border-zinc-300 bg-white px-3.5 py-2.5 text-sm focus:border-zinc-900 focus:outline-none"
                     />
                   </div>
                 )}
@@ -663,8 +663,8 @@ export function CoTeacherRLWizard({
                         onClick={() => setMark(mVal)}
                         className={`rounded-full border-2 px-3.5 py-1.5 text-xs font-bold transition ${
                           mark === mVal
-                            ? 'border-indigo-900 bg-indigo-900 text-white'
-                            : 'border-zinc-300 bg-white text-zinc-800 hover:border-indigo-400'
+                            ? 'border-zinc-900 bg-zinc-900 text-white'
+                            : 'border-zinc-300 bg-white text-zinc-800 hover:border-zinc-400'
                         }`}
                       >
                         {mVal} / {selectedQuestion.marks}
@@ -676,8 +676,8 @@ export function CoTeacherRLWizard({
                     onClick={() => setMark('not marked')}
                     className={`rounded-full border-2 px-3.5 py-1.5 text-xs font-bold transition ${
                       mark === 'not marked'
-                        ? 'border-indigo-900 bg-indigo-900 text-white'
-                        : 'border-zinc-300 bg-white text-zinc-800 hover:border-indigo-400'
+                        ? 'border-zinc-900 bg-zinc-900 text-white'
+                        : 'border-zinc-300 bg-white text-zinc-800 hover:border-zinc-400'
                     }`}
                   >
                     Not marked
@@ -695,7 +695,7 @@ export function CoTeacherRLWizard({
                 value={targetWord}
                 onChange={(e) => setTargetWord(e.target.value)}
                 placeholder="e.g. sluggish"
-                className="w-full rounded-xl border border-zinc-300 bg-white px-3.5 py-2.5 text-sm focus:border-indigo-700 focus:outline-none"
+                className="w-full rounded-xl border border-zinc-300 bg-white px-3.5 py-2.5 text-sm focus:border-zinc-900 focus:outline-none"
               />
             </div>
           )}
@@ -711,7 +711,7 @@ export function CoTeacherRLWizard({
               placeholder={
                 concern === 'other' ? 'Write your question here.' : 'Write it in your own words.'
               }
-              className="w-full rounded-xl border border-zinc-300 bg-white px-3.5 py-2.5 text-sm focus:border-indigo-700 focus:outline-none"
+              className="w-full rounded-xl border border-zinc-300 bg-white px-3.5 py-2.5 text-sm focus:border-zinc-900 focus:outline-none"
             />
           </div>
 
@@ -719,7 +719,7 @@ export function CoTeacherRLWizard({
             type="button"
             disabled={starting}
             onClick={() => void handleStart()}
-            className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-indigo-950 to-violet-950 px-5 py-3 text-sm font-bold text-white shadow-sm transition hover:opacity-95 disabled:opacity-60"
+            className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-zinc-950 px-5 py-3 text-sm font-bold text-white shadow-sm transition hover:opacity-95 disabled:opacity-60"
           >
             {starting ? (
               <>
@@ -736,7 +736,7 @@ export function CoTeacherRLWizard({
             <button
               type="button"
               onClick={() => setStep(2)}
-              className="inline-flex items-center gap-1.5 text-sm font-semibold text-zinc-600 hover:text-indigo-900"
+              className="inline-flex items-center gap-1.5 text-sm font-semibold text-zinc-600 hover:text-zinc-900"
             >
               <ArrowLeft className="h-4 w-4" /> Back
             </button>

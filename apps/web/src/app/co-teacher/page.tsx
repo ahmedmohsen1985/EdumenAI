@@ -18,7 +18,6 @@ import {
   LogIn,
   MessageSquare,
   PenTool,
-  PlusCircle,
   ShieldCheck,
   Sparkles
 } from 'lucide-react';
@@ -76,7 +75,7 @@ export default function CoTeacherHubPage(): React.ReactElement {
         setConfig(cfg);
         setTasks(availableTasks);
         setSessions(mySessions);
-        if (availableTasks.length === 0 && cfg.allowStudentSelfSetup) {
+        if (availableTasks.length === 0) {
           setShowBuilder(true);
         }
         // If current tab is disabled for non-admins, switch to first enabled skill
@@ -126,7 +125,7 @@ export default function CoTeacherHubPage(): React.ReactElement {
   return (
       <div className="mx-auto max-w-5xl px-4 py-12 sm:px-6">
         <div className="flex items-center gap-3 rounded-2xl border border-zinc-200 bg-white p-6">
-          <Loader2 className="h-5 w-5 animate-spin text-indigo-700" />
+          <Loader2 className="h-5 w-5 animate-spin text-zinc-700" />
           <span className="text-sm font-medium text-zinc-700">Loading EdumenAI Co-Teacher...</span>
         </div>
       </div>
@@ -198,20 +197,10 @@ export default function CoTeacherHubPage(): React.ReactElement {
             </h1>
             <p className="mt-1.5 max-w-2xl text-sm text-zinc-300">
               Your one-to-one Oxford AQA IGCSE ESL tutor for Writing, Reading, and Listening. Guided
-              questions, evidence from the text, handwriting OCR, and session summaries metered via
-              your wallet credits.
+              questions, evidence from the text, handwriting OCR, and personalized PDF summaries for
+              every session.
             </p>
           </div>
-          {activeSkillTab === 'WRITING' && config?.allowStudentSelfSetup && (
-            <button
-              type="button"
-              onClick={() => setShowBuilder((v) => !v)}
-              className="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-bold text-zinc-950 shadow-sm transition hover:bg-zinc-100"
-            >
-              <PlusCircle className="h-4 w-4" />
-              {showBuilder ? 'Hide Self-Practice Setup' : 'Start Self-Practice Session'}
-            </button>
-          )}
         </div>
       </div>
 
@@ -288,24 +277,68 @@ export default function CoTeacherHubPage(): React.ReactElement {
       )}
 
       {/* WRITING: Self-Setup Builder */}
-      {activeSkillTab === 'WRITING' && showBuilder && config?.allowStudentSelfSetup && (
-        <div className="glass-panel rounded-2xl p-6">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-base font-bold text-zinc-950">Create Your Own Writing Task</h2>
-            <span className="rounded-full bg-zinc-100 px-2.5 py-0.5 text-[11px] font-semibold text-zinc-700">
-              Private Personal Practice
-            </span>
+      {activeSkillTab === 'WRITING' &&
+        config?.allowStudentSelfSetup &&
+        (teacherTasks.length === 0 && platformTasks.length === 0 ? (
+          <div className="glass-panel rounded-2xl p-6">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-bold text-zinc-950">Create Your Own Writing Task</h2>
+              <span className="rounded-full bg-zinc-100 px-2.5 py-0.5 text-[11px] font-semibold text-zinc-700">
+                Private Personal Practice
+              </span>
+            </div>
+            <p className="mb-4 mt-1 text-xs text-zinc-500">
+              Choose your exercise, type the question or upload a screenshot/photo, and start your
+              private one-to-one coaching session (only visible to you).
+            </p>
+            <CoTeacherTaskBuilderForm
+              mode="student"
+              onTaskCreated={(task) => handleStartTask(task.id)}
+            />
           </div>
-          <p className="mb-4 mt-1 text-xs text-zinc-500">
-            Choose your exercise, type the question or upload a screenshot/photo, and start your
-            private one-to-one coaching session (only visible to you).
-          </p>
-          <CoTeacherTaskBuilderForm
-            mode="student"
-            onTaskCreated={(task) => handleStartTask(task.id)}
-          />
-        </div>
-      )}
+        ) : showBuilder ? (
+          <div className="glass-panel rounded-2xl p-6">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <h2 className="text-base font-bold text-zinc-950">Create Your Own Writing Task</h2>
+                <span className="rounded-full bg-zinc-100 px-2.5 py-0.5 text-[11px] font-semibold text-zinc-700">
+                  Private Personal Practice
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowBuilder(false)}
+                className="rounded-lg border border-zinc-200 px-2.5 py-1 text-xs font-semibold text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900"
+              >
+                Hide
+              </button>
+            </div>
+            <p className="mb-4 mt-1 text-xs text-zinc-500">
+              Choose your exercise, type the question or upload a screenshot/photo, and start your
+              private one-to-one coaching session (only visible to you).
+            </p>
+            <CoTeacherTaskBuilderForm
+              mode="student"
+              onTaskCreated={(task) => handleStartTask(task.id)}
+            />
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-zinc-200 bg-white px-5 py-4 shadow-xs">
+            <div>
+              <h2 className="text-sm font-bold text-zinc-950">Want to practice your own question?</h2>
+              <p className="text-xs text-zinc-500">
+                Start a private personal writing session from your own prompt or photo.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowBuilder(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-3.5 py-2 text-xs font-bold text-zinc-800 transition hover:bg-zinc-50"
+            >
+              + Create Your Own Writing Task
+            </button>
+          </div>
+        ))}
 
       {/* WRITING: Tasks from Your Teacher (enrolled students only) */}
       {activeSkillTab === 'WRITING' && user?.role === 'STUDENT' && teacherTasks.length > 0 && (
@@ -358,7 +391,7 @@ export default function CoTeacherHubPage(): React.ReactElement {
         <div className="glass-panel rounded-2xl p-6">
           <div className="mb-4 flex items-center justify-between">
             <h2 className="flex items-center gap-2 text-base font-bold text-zinc-950">
-              <Sparkles className="h-4 w-4 text-indigo-700" />
+              <Sparkles className="h-4 w-4 text-zinc-700" />
               Platform Writing Practice
             </h2>
             <span className="text-xs text-zinc-500">{platformTasks.length} available</span>
@@ -367,11 +400,11 @@ export default function CoTeacherHubPage(): React.ReactElement {
             {platformTasks.map((t) => (
               <div
                 key={t.id}
-                className="flex flex-col justify-between rounded-xl border border-indigo-200/80 bg-white/90 p-4"
+                className="flex flex-col justify-between rounded-xl border border-zinc-200 bg-white/90 p-4"
               >
                 <div>
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-bold text-indigo-900">
+                    <span className="rounded-full bg-zinc-100 px-2.5 py-0.5 text-[11px] font-bold text-zinc-900">
                       {t.exerciseLabel}
                     </span>
                     <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
@@ -403,41 +436,59 @@ export default function CoTeacherHubPage(): React.ReactElement {
       {/* Recent Sessions */}
       <div className="rounded-2xl border border-zinc-200 bg-white p-6 shadow-xs">
         <h2 className="mb-4 flex items-center gap-2 text-base font-bold text-zinc-950">
-          <Clock className="h-4 w-4 text-indigo-700" />
+          <Clock className="h-4 w-4 text-zinc-700" />
           My Co-Teacher Sessions
         </h2>
         {sessions.length === 0 ? (
           <p className="text-sm text-zinc-500">You have not started any Co-Teacher sessions yet.</p>
         ) : (
           <div className="divide-y divide-zinc-100">
-            {sessions.map((s) => (
-              <Link
-                key={s.id}
-                href={`/co-teacher/session/${s.id}`}
-                className="flex flex-wrap items-center justify-between gap-3 py-3 transition hover:bg-zinc-50/70"
-              >
-                <div>
-                  <p className="text-sm font-bold text-zinc-900">{s.taskTitle}</p>
-                  <p className="text-xs text-zinc-500">
-                    {s.exerciseLabel} · {s.sessionDay} · {s.studentMessageCount} messages sent
-                  </p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span
-                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                      s.status === 'COMPLETED'
-                        ? 'bg-emerald-100 text-emerald-800'
-                        : s.status === 'TERMINATED_CONDUCT'
-                          ? 'bg-red-100 text-red-800'
-                          : 'bg-indigo-100 text-indigo-900'
-                    }`}
-                  >
-                    {s.status}
-                  </span>
-                  <MessageSquare className="h-4 w-4 text-zinc-400" />
-                </div>
-              </Link>
-            ))}
+            {sessions.map((s) => {
+              const skillBadge =
+                s.sessionMode === 'RL_QUESTION'
+                  ? s.rlSkill === 'LISTENING'
+                    ? 'Listening'
+                    : 'Reading'
+                  : 'Writing';
+              const showExerciseLabel =
+                Boolean(s.exerciseLabel) &&
+                !s.taskTitle.toLowerCase().startsWith(s.exerciseLabel.toLowerCase());
+              return (
+                <Link
+                  key={s.id}
+                  href={`/co-teacher/session/${s.id}`}
+                  className="flex flex-wrap items-center justify-between gap-3 py-3 transition hover:bg-zinc-50/70"
+                >
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-sm font-bold text-zinc-900">{s.taskTitle}</p>
+                      <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[10px] font-bold text-zinc-700">
+                        {skillBadge}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-xs text-zinc-500">
+                      {showExerciseLabel ? `${s.exerciseLabel} · ` : ''}
+                      {s.sessionDay} · {s.studentMessageCount}{' '}
+                      {s.studentMessageCount === 1 ? 'message' : 'messages'}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                        s.status === 'COMPLETED'
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : s.status === 'TERMINATED_CONDUCT'
+                            ? 'bg-red-100 text-red-800'
+                            : 'bg-zinc-100 text-zinc-800'
+                      }`}
+                    >
+                      {s.status}
+                    </span>
+                    <MessageSquare className="h-4 w-4 text-zinc-400" />
+                  </div>
+                </Link>
+              );
+            })}
           </div>
         )}
       </div>

@@ -10,7 +10,6 @@ import {
   Coins,
   Download,
   FileText,
-  Headphones,
   Loader2,
   Send,
   ShieldAlert,
@@ -20,7 +19,6 @@ import {
 import { useAuth } from '../auth/AuthProvider';
 import {
   finishCoTeacherSessionApi,
-  getCoTeacherAudioUrl,
   getCoTeacherPdfUrl,
   sendCoTeacherMessageApi,
   transcribeCoTeacherPagesApi
@@ -256,7 +254,7 @@ function CoTeacherWritingSessionWorkspace({ initialSession }: Props): React.Reac
                 : 'Teacher Preview (not saved to student reports)'}
             </span>
           )}
-          <span className="rounded-full bg-indigo-50 px-3 py-1 text-xs font-bold text-indigo-900">
+          <span className="rounded-full bg-zinc-100 px-3 py-1 text-xs font-bold text-zinc-900">
             {session.exerciseLabel}
           </span>
           {user && user.role !== 'ADMIN' && (
@@ -271,14 +269,14 @@ function CoTeacherWritingSessionWorkspace({ initialSession }: Props): React.Reac
       {/* Main Shell */}
       <div className="overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-sm">
         {/* Header */}
-        <div className="bg-gradient-to-r from-indigo-950 to-violet-950 px-6 py-5 text-white">
+        <div className="bg-zinc-950 px-6 py-5 text-white">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <div className="flex items-center gap-2">
-                <Sparkles className="h-5 w-5 text-indigo-200" />
+                <Sparkles className="h-5 w-5 text-zinc-300" />
                 <h1 className="text-lg font-bold tracking-tight">EdumenAI CO-TEACHER</h1>
               </div>
-              <p className="mt-0.5 text-xs text-indigo-200">
+              <p className="mt-0.5 text-xs text-zinc-300">
                 One-to-one AI Study &amp; Writing Coach
                 {session.task.marks ? ` · ${session.task.marks} marks` : ''}
                 {session.task.wordsRange ? ` · ${session.task.wordsRange}` : ''}
@@ -301,30 +299,15 @@ function CoTeacherWritingSessionWorkspace({ initialSession }: Props): React.Reac
 
         <div className="p-5 sm:p-6">
           {/* Task Card */}
-          <div className="mb-5 rounded-xl border border-indigo-100 bg-indigo-50/40 p-4">
+          <div className="mb-5 rounded-xl border border-zinc-200 bg-zinc-50 p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-sm font-bold text-indigo-950">{session.task.title}</h2>
+              <h2 className="text-sm font-bold text-zinc-950">{session.task.title}</h2>
               {session.task.marks && (
                 <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-bold text-emerald-800">
                   {session.task.marks} marks
                 </span>
               )}
             </div>
-            {session.task.hasStimulusAudio && (
-              <div className="mt-3 rounded-xl border border-indigo-200 bg-white p-3">
-                <div className="mb-1.5 flex items-center gap-1.5 text-xs font-bold text-indigo-950">
-                  <Headphones className="h-4 w-4 text-indigo-700" />
-                  Listening Audio: {session.task.stimulusAudioFileName || 'Recording'}
-                </div>
-                <audio
-                  controls
-                  crossOrigin="use-credentials"
-                  preload="metadata"
-                  src={getCoTeacherAudioUrl(session.task.shareCode)}
-                  className="w-full"
-                />
-              </div>
-            )}
             {session.task.rubric && (
               <p className="mt-2 text-sm text-zinc-700">{session.task.rubric}</p>
             )}
@@ -379,7 +362,7 @@ function CoTeacherWritingSessionWorkspace({ initialSession }: Props): React.Reac
                   <div
                     className={`max-w-[88%] rounded-2xl px-4 py-3 shadow-xs ${
                       isUser
-                        ? 'rounded-br-sm bg-indigo-900 text-white'
+                        ? 'rounded-br-sm bg-zinc-900 text-white'
                         : 'rounded-bl-sm border border-zinc-200 bg-white text-zinc-800'
                     }`}
                   >
@@ -405,7 +388,7 @@ function CoTeacherWritingSessionWorkspace({ initialSession }: Props): React.Reac
             {(busy || finishing) && (
               <div className="flex justify-start">
                 <div className="inline-flex items-center gap-2 rounded-2xl border border-zinc-200 bg-white px-4 py-2.5 text-xs font-medium text-zinc-600 shadow-xs">
-                  <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-700" />
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-zinc-700" />
                   {finishing
                     ? 'Preparing your writing summary and PDF...'
                     : 'EdumenAI Co-Teacher is reading your writing...'}
@@ -478,12 +461,12 @@ function CoTeacherWritingSessionWorkspace({ initialSession }: Props): React.Reac
                       ? 'Credit balance is 0.'
                       : session.canSendMessage
                         ? 'Type your reply or paste your draft here... (Enter to send, Shift+Enter for new line)'
-                        : 'Message limit reached. Press Finish & get my summary.'
+                        : 'This session is closed.'
                   }
                   spellCheck={false}
                   autoCorrect="off"
                   autoCapitalize="off"
-                  className="flex-1 rounded-xl border-2 border-zinc-200 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-indigo-700 disabled:bg-zinc-100"
+                  className="flex-1 rounded-xl border-2 border-zinc-200 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-zinc-900 disabled:bg-zinc-100"
                 />
                 <button
                   type="button"
@@ -513,7 +496,7 @@ function CoTeacherWritingSessionWorkspace({ initialSession }: Props): React.Reac
                         type="button"
                         disabled={busy || finishing || scanning || !session.canSendMessage || outOfCredits}
                         onClick={() => fileInputRef.current?.click()}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-900/25 bg-white px-3.5 py-2 text-xs font-semibold text-indigo-900 hover:bg-indigo-50 disabled:opacity-50"
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-900/20 bg-white px-3.5 py-2 text-xs font-semibold text-zinc-900 hover:bg-zinc-100 disabled:opacity-50"
                       >
                         <Camera className="h-4 w-4" />
                         Upload handwritten answer (photos or PDF)
@@ -562,7 +545,7 @@ function CoTeacherWritingSessionWorkspace({ initialSession }: Props): React.Reac
                         className="flex items-center justify-between rounded-lg border border-amber-200 bg-white px-3 py-2 text-xs"
                       >
                         <span className="flex items-center gap-2 font-medium text-zinc-700">
-                          <span className="rounded bg-indigo-950 px-1.5 py-0.5 text-[11px] font-bold text-white">
+                          <span className="rounded bg-zinc-950 px-1.5 py-0.5 text-[11px] font-bold text-white">
                             {idx + 1}
                           </span>
                           <FileText className="h-3.5 w-3.5 text-zinc-400" />
@@ -583,7 +566,7 @@ function CoTeacherWritingSessionWorkspace({ initialSession }: Props): React.Reac
                       type="button"
                       disabled={scanning}
                       onClick={handleRunTranscribe}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-900 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-950 disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 px-4 py-2 text-xs font-semibold text-white hover:bg-zinc-950 disabled:opacity-50"
                     >
                       {scanning && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                       Type out my answer ({scanFiles.length}{' '}
@@ -624,7 +607,7 @@ function CoTeacherWritingSessionWorkspace({ initialSession }: Props): React.Reac
                       spellCheck={false}
                       autoCorrect="off"
                       autoCapitalize="off"
-                      className="mt-2 w-full rounded-xl border border-amber-300 bg-white p-3 text-sm leading-relaxed outline-none focus:border-indigo-700"
+                      className="mt-2 w-full rounded-xl border border-amber-300 bg-white p-3 text-sm leading-relaxed outline-none focus:border-zinc-900"
                     />
                   </div>
                   <div className="flex flex-wrap gap-2">
@@ -632,7 +615,7 @@ function CoTeacherWritingSessionWorkspace({ initialSession }: Props): React.Reac
                       type="button"
                       disabled={busy || !scanEditableText.trim()}
                       onClick={handleSendScannedText}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-900 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-950 disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 px-4 py-2 text-xs font-semibold text-white hover:bg-zinc-950 disabled:opacity-50"
                     >
                       This matches my paper, send it
                     </button>

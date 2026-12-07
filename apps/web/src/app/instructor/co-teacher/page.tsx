@@ -143,7 +143,7 @@ export default function InstructorCoTeacherPage(): React.ReactElement {
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <h1 className="flex items-center gap-2 text-2xl font-extrabold tracking-tight text-zinc-950">
-              <Sparkles className="h-6 w-6 text-indigo-700" />
+              <Sparkles className="h-6 w-6 text-zinc-700" />
               Co-Teacher Studio
             </h1>
             <p className="mt-1 text-sm text-zinc-600">
@@ -157,7 +157,7 @@ export default function InstructorCoTeacherPage(): React.ReactElement {
               setTab('tasks');
               setShowBuilder((v) => !v);
             }}
-            className="inline-flex items-center gap-2 rounded-xl bg-indigo-950 px-4 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-indigo-900"
+            className="inline-flex items-center gap-2 rounded-xl bg-zinc-950 px-4 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-zinc-800"
           >
             <Plus className="h-4 w-4" />
             {showBuilder ? 'Close Task Builder' : 'Quick Co-Teacher Task'}
@@ -171,7 +171,7 @@ export default function InstructorCoTeacherPage(): React.ReactElement {
             onClick={() => setTab('sessions')}
             className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${
               tab === 'sessions'
-                ? 'bg-indigo-950 text-white'
+                ? 'bg-zinc-950 text-white'
                 : 'text-zinc-600 hover:bg-zinc-100'
             }`}
           >
@@ -182,7 +182,7 @@ export default function InstructorCoTeacherPage(): React.ReactElement {
             onClick={() => setTab('tasks')}
             className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${
               tab === 'tasks'
-                ? 'bg-indigo-950 text-white'
+                ? 'bg-zinc-950 text-white'
                 : 'text-zinc-600 hover:bg-zinc-100'
             }`}
           >
@@ -214,7 +214,7 @@ export default function InstructorCoTeacherPage(): React.ReactElement {
 
         {loading ? (
           <div className="flex items-center gap-2.5 rounded-2xl border border-zinc-200 bg-white p-6 text-sm text-zinc-600">
-            <Loader2 className="h-4 w-4 animate-spin text-indigo-700" />
+            <Loader2 className="h-4 w-4 animate-spin text-zinc-700" />
             Loading Co-Teacher data...
           </div>
         ) : tab === 'tasks' ? (
@@ -232,7 +232,7 @@ export default function InstructorCoTeacherPage(): React.ReactElement {
                 >
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-bold text-indigo-900">
+                      <span className="rounded-full bg-zinc-100 px-2.5 py-0.5 text-xs font-bold text-zinc-900">
                         {task.exerciseLabel}
                       </span>
                       <span className="text-xs text-zinc-400">
@@ -264,7 +264,7 @@ export default function InstructorCoTeacherPage(): React.ReactElement {
                       type="button"
                       disabled={previewingId === task.id}
                       onClick={() => handlePreviewTask(task.id)}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-900 hover:bg-indigo-100 disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-zinc-100 px-3 py-2 text-xs font-semibold text-zinc-900 hover:bg-zinc-200 disabled:opacity-50"
                     >
                       {previewingId === task.id ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -346,9 +346,9 @@ export default function InstructorCoTeacherPage(): React.ReactElement {
                           className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
                             s.sessionMode === 'RL_QUESTION'
                               ? s.rlSkill === 'LISTENING'
-                                ? 'bg-violet-100 text-violet-900'
+                                ? 'bg-zinc-900 text-white'
                                 : 'bg-sky-100 text-sky-900'
-                              : 'bg-indigo-50 text-indigo-900'
+                              : 'bg-zinc-100 text-zinc-900'
                           }`}
                         >
                           {s.sessionMode === 'RL_QUESTION'
@@ -410,7 +410,7 @@ export default function InstructorCoTeacherPage(): React.ReactElement {
                         · {s.sessionDay} · {s.studentMessageCount} msgs · {s.status}
                       </p>
                       {s.rlReteachNote && (
-                        <p className="text-xs font-medium text-indigo-900">
+                        <p className="text-xs font-medium text-zinc-900">
                           Reteach: {s.rlReteachNote}
                         </p>
                       )}
@@ -431,7 +431,7 @@ export default function InstructorCoTeacherPage(): React.ReactElement {
                         href={getCoTeacherPdfUrl(s.id, 'teacher')}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-950 px-3 py-2 text-xs font-semibold text-white hover:bg-indigo-900"
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-zinc-950 px-3 py-2 text-xs font-semibold text-white hover:bg-zinc-800"
                       >
                         <Download className="h-3.5 w-3.5" /> Teacher PDF
                       </a>
@@ -470,7 +470,7 @@ export default function InstructorCoTeacherPage(): React.ReactElement {
                     href={getCoTeacherPdfUrl(selectedDetail.id, 'teacher')}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-950 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-900"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-zinc-950 px-3 py-1.5 text-xs font-semibold text-white hover:bg-zinc-800"
                   >
                     <Download className="h-3.5 w-3.5" /> Teacher PDF
                   </a>
@@ -491,7 +491,7 @@ export default function InstructorCoTeacherPage(): React.ReactElement {
             <div className="flex-1 space-y-5 overflow-y-auto p-5">
               {detailLoading || !selectedDetail ? (
                 <div className="flex items-center justify-center gap-2 py-12 text-sm text-zinc-600">
-                  <Loader2 className="h-5 w-5 animate-spin text-indigo-700" />
+                  <Loader2 className="h-5 w-5 animate-spin text-zinc-700" />
                   Loading session diagnostic &amp; transcript...
                 </div>
               ) : (
@@ -499,51 +499,51 @@ export default function InstructorCoTeacherPage(): React.ReactElement {
                   {/* Diagnostic Summary */}
                   {selectedDetail.sessionMode === 'WRITING_TASK' ? (
                     selectedDetail.teacherReportParsed ? (
-                      <div className="grid gap-3 rounded-xl border border-indigo-200 bg-indigo-50/40 p-4 text-xs sm:grid-cols-2">
+                      <div className="grid gap-3 rounded-xl border border-zinc-200 bg-zinc-50 p-4 text-xs sm:grid-cols-2">
                         <div>
-                          <span className="font-bold text-indigo-950">Classification: </span>
+                          <span className="font-bold text-zinc-950">Classification: </span>
                           <span className="font-semibold text-zinc-800">
                             {selectedDetail.teacherReportParsed.classification}
                           </span>
                         </div>
                         <div>
-                          <span className="font-bold text-indigo-950">Student Level: </span>
+                          <span className="font-bold text-zinc-950">Student Level: </span>
                           <span className="text-zinc-800">
                             {selectedDetail.teacherReportParsed.studentLevel}
                           </span>
                         </div>
                         <div className="sm:col-span-2">
-                          <span className="font-bold text-indigo-950">Overall Performance: </span>
+                          <span className="font-bold text-zinc-950">Overall Performance: </span>
                           <span className="text-zinc-800">
                             {selectedDetail.teacherReportParsed.overallPerformance}
                           </span>
                         </div>
                         <div className="sm:col-span-2">
-                          <span className="font-bold text-indigo-950">Bullet Development: </span>
+                          <span className="font-bold text-zinc-950">Bullet Development: </span>
                           <span className="text-zinc-800">
                             {selectedDetail.teacherReportParsed.bulletDevelopment}
                           </span>
                         </div>
                         <div>
-                          <span className="font-bold text-indigo-950">Strengths: </span>
+                          <span className="font-bold text-zinc-950">Strengths: </span>
                           <span className="text-zinc-800">
                             {selectedDetail.teacherReportParsed.strengths}
                           </span>
                         </div>
                         <div>
-                          <span className="font-bold text-indigo-950">Weaknesses: </span>
+                          <span className="font-bold text-zinc-950">Weaknesses: </span>
                           <span className="text-zinc-800">
                             {selectedDetail.teacherReportParsed.weaknesses}
                           </span>
                         </div>
                         <div className="sm:col-span-2">
-                          <span className="font-bold text-indigo-950">Repeated Errors: </span>
+                          <span className="font-bold text-zinc-950">Repeated Errors: </span>
                           <span className="text-zinc-800">
                             {selectedDetail.teacherReportParsed.repeatedErrors}
                           </span>
                         </div>
                         <div className="sm:col-span-2">
-                          <span className="font-bold text-indigo-950">
+                          <span className="font-bold text-zinc-950">
                             Recommended Follow-Up:{' '}
                           </span>
                           <span className="text-zinc-800">
@@ -551,26 +551,26 @@ export default function InstructorCoTeacherPage(): React.ReactElement {
                           </span>
                         </div>
                         <div>
-                          <span className="font-bold text-indigo-950">Motivation Level: </span>
+                          <span className="font-bold text-zinc-950">Motivation Level: </span>
                           <span className="text-zinc-800">
                             {selectedDetail.teacherReportParsed.motivationLevel}
                           </span>
                         </div>
                         <div>
-                          <span className="font-bold text-indigo-950">Behavioural Concerns: </span>
+                          <span className="font-bold text-zinc-950">Behavioural Concerns: </span>
                           <span className="text-zinc-800">
                             {selectedDetail.teacherReportParsed.behaviouralConcerns}
                           </span>
                         </div>
                         <div className="sm:col-span-2">
-                          <span className="font-bold text-indigo-950">Wellbeing Note: </span>
+                          <span className="font-bold text-zinc-950">Wellbeing Note: </span>
                           <span className="text-zinc-800">
                             {selectedDetail.teacherReportParsed.wellbeingNote}
                           </span>
                         </div>
                       </div>
                     ) : selectedDetail.teacherReportRaw ? (
-                      <div className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-4 text-xs text-zinc-800">
+                      <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-4 text-xs text-zinc-800">
                         <pre className="whitespace-pre-wrap font-sans">
                           {selectedDetail.teacherReportRaw}
                         </pre>
@@ -611,7 +611,7 @@ export default function InstructorCoTeacherPage(): React.ReactElement {
                         </p>
                       )}
                       {selectedDetail.rlReteachNote && (
-                        <p className="text-indigo-950">
+                        <p className="text-zinc-950">
                           <strong>Reteach Note:</strong> {selectedDetail.rlReteachNote}
                         </p>
                       )}
@@ -635,7 +635,7 @@ export default function InstructorCoTeacherPage(): React.ReactElement {
                           key={m.id}
                           className={`rounded-xl border p-3 text-xs ${
                             m.role === 'user'
-                              ? 'border-indigo-200 bg-indigo-50/60 text-zinc-900'
+                              ? 'border-zinc-200 bg-zinc-100/80 text-zinc-900'
                               : 'border-zinc-200 bg-zinc-50 text-zinc-800'
                           }`}
                         >

@@ -441,11 +441,11 @@ export function AdminCoTeacherRLBankPanel(): React.ReactElement {
       )}
 
       {/* Smart HTML / JSON Importer */}
-      <div className="rounded-2xl border border-indigo-200 bg-indigo-50/40 p-5">
+      <div className="rounded-2xl border border-zinc-200 bg-zinc-50 p-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <h3 className="flex items-center gap-2 text-base font-extrabold text-indigo-950">
-              <UploadCloud className="h-5 w-5 text-indigo-700" />
+            <h3 className="flex items-center gap-2 text-base font-extrabold text-zinc-950">
+              <UploadCloud className="h-5 w-5 text-zinc-700" />
               Smart Import (HTML or JSON Past-Paper Bank)
             </h3>
             <p className="mt-1 text-xs text-zinc-600">
@@ -477,7 +477,7 @@ export function AdminCoTeacherRLBankPanel(): React.ReactElement {
             Overwrite existing papers
           </label>
 
-          <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-indigo-950 px-4 py-2 text-xs font-bold text-white transition hover:bg-indigo-900">
+          <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-zinc-950 px-4 py-2 text-xs font-bold text-white transition hover:bg-zinc-800">
             {importing ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" /> Importing...
@@ -498,7 +498,7 @@ export function AdminCoTeacherRLBankPanel(): React.ReactElement {
         </div>
 
         {importResult && (
-          <div className="mt-3 rounded-xl border border-indigo-200 bg-white p-3 text-xs text-zinc-700">
+          <div className="mt-3 rounded-xl border border-zinc-200 bg-white p-3 text-xs text-zinc-700">
             <strong>Import Summary:</strong> {importResult.papersImported} new ·{' '}
             {importResult.papersUpdated} updated · {importResult.questionsUpserted} questions ·{' '}
             {importResult.skippedPapers} skipped.
@@ -516,7 +516,7 @@ export function AdminCoTeacherRLBankPanel(): React.ReactElement {
               onClick={() => setSkillFilterView(sk)}
               className={`rounded-xl px-3.5 py-1.5 text-xs font-bold transition ${
                 skillFilterView === sk
-                  ? 'bg-indigo-950 text-white'
+                  ? 'bg-zinc-950 text-white'
                   : 'border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50'
               }`}
             >
@@ -528,7 +528,7 @@ export function AdminCoTeacherRLBankPanel(): React.ReactElement {
         <button
           type="button"
           onClick={() => setShowNewPaper((v) => !v)}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-900 bg-white px-3.5 py-2 text-xs font-bold text-indigo-950 hover:bg-indigo-50"
+          className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-900 bg-white px-3.5 py-2 text-xs font-bold text-zinc-950 hover:bg-zinc-100"
         >
           <Plus className="h-3.5 w-3.5" /> Add Paper Manually
         </button>
@@ -566,7 +566,7 @@ export function AdminCoTeacherRLBankPanel(): React.ReactElement {
           <button
             type="submit"
             disabled={creatingPaper}
-            className="rounded-xl bg-indigo-950 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-900 disabled:opacity-50"
+            className="rounded-xl bg-zinc-950 px-4 py-2 text-xs font-bold text-white hover:bg-zinc-800 disabled:opacity-50"
           >
             {creatingPaper ? 'Saving...' : 'Create Paper'}
           </button>
@@ -576,7 +576,7 @@ export function AdminCoTeacherRLBankPanel(): React.ReactElement {
       {/* Papers List */}
       {loading ? (
         <div className="flex items-center gap-2 py-8 text-sm text-zinc-600">
-          <Loader2 className="h-4 w-4 animate-spin text-indigo-700" /> Loading papers...
+          <Loader2 className="h-4 w-4 animate-spin text-zinc-700" /> Loading papers...
         </div>
       ) : papers.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-zinc-300 bg-white p-8 text-center text-sm text-zinc-500">
@@ -591,7 +591,7 @@ export function AdminCoTeacherRLBankPanel(): React.ReactElement {
                 key={paper.id}
                 className={`flex flex-col justify-between rounded-2xl border p-4 transition ${
                   isSelected
-                    ? 'border-indigo-900 bg-indigo-50/40'
+                    ? 'border-zinc-900 bg-zinc-50'
                     : 'border-zinc-200 bg-white'
                 }`}
               >
@@ -600,7 +600,7 @@ export function AdminCoTeacherRLBankPanel(): React.ReactElement {
                     <span
                       className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
                         paper.skill === 'LISTENING'
-                          ? 'bg-violet-100 text-violet-900'
+                          ? 'bg-zinc-900 text-white'
                           : 'bg-sky-100 text-sky-900'
                       }`}
                     >
@@ -655,7 +655,7 @@ export function AdminCoTeacherRLBankPanel(): React.ReactElement {
                   <button
                     type="button"
                     onClick={() => void openPaperQuestions(paper)}
-                    className="inline-flex items-center gap-1 rounded-lg bg-indigo-950 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-indigo-900"
+                    className="inline-flex items-center gap-1 rounded-lg bg-zinc-950 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-zinc-800"
                   >
                     <Edit3 className="h-3 w-3" /> Questions
                   </button>
@@ -715,10 +715,10 @@ export function AdminCoTeacherRLBankPanel(): React.ReactElement {
 
       {/* Selected Paper Questions Drawer */}
       {selectedPaper && (
-        <div className="rounded-2xl border border-indigo-200 bg-white p-5 shadow-xs">
+        <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-xs">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-100 pb-3">
             <div>
-              <h3 className="text-base font-extrabold text-indigo-950">
+              <h3 className="text-base font-extrabold text-zinc-950">
                 {selectedPaper.series} ({selectedPaper.skill}) — Questions
               </h3>
               <p className="text-xs text-zinc-500">
@@ -729,7 +729,7 @@ export function AdminCoTeacherRLBankPanel(): React.ReactElement {
               <button
                 type="button"
                 onClick={() => setEditingQuestion(emptyQuestionForm(questions.length))}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-950 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-indigo-900"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-zinc-950 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-zinc-800"
               >
                 <Plus className="h-3.5 w-3.5" /> Add Question
               </button>
@@ -750,10 +750,10 @@ export function AdminCoTeacherRLBankPanel(): React.ReactElement {
           {editingQuestion && (
             <form
               onSubmit={handleSaveQuestion}
-              className="mt-4 space-y-3 rounded-xl border border-indigo-200 bg-indigo-50/30 p-4"
+              className="mt-4 space-y-3 rounded-xl border border-zinc-200 bg-zinc-50/80 p-4"
             >
               <div className="flex items-center justify-between">
-                <h4 className="text-sm font-bold text-indigo-950">
+                <h4 className="text-sm font-bold text-zinc-950">
                   Editing Question {editingQuestion.num} ({editingQuestion.externalId})
                 </h4>
                 <button
@@ -1042,7 +1042,7 @@ export function AdminCoTeacherRLBankPanel(): React.ReactElement {
                 <button
                   type="submit"
                   disabled={savingQuestion}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-950 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-900 disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-zinc-950 px-4 py-2 text-xs font-bold text-white hover:bg-zinc-800 disabled:opacity-50"
                 >
                   <Save className="h-3.5 w-3.5" /> {savingQuestion ? 'Saving...' : 'Save Question'}
                 </button>
@@ -1053,7 +1053,7 @@ export function AdminCoTeacherRLBankPanel(): React.ReactElement {
           {/* Questions Table */}
           {loadingQuestions ? (
             <div className="flex items-center gap-2 py-6 text-xs text-zinc-600">
-              <Loader2 className="h-4 w-4 animate-spin text-indigo-700" /> Loading questions...
+              <Loader2 className="h-4 w-4 animate-spin text-zinc-700" /> Loading questions...
             </div>
           ) : (
             <div className="mt-4 max-h-[420px] divide-y divide-zinc-100 overflow-y-auto">
@@ -1061,7 +1061,7 @@ export function AdminCoTeacherRLBankPanel(): React.ReactElement {
                 <div key={q.id} className="flex items-start justify-between gap-3 py-2.5">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-[11px] font-extrabold text-indigo-950">
+                      <span className="rounded bg-zinc-200 px-1.5 py-0.5 text-[11px] font-extrabold text-zinc-950">
                         Q{q.num}
                       </span>
                       <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] font-bold text-zinc-700">

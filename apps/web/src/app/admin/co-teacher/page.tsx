@@ -473,7 +473,7 @@ export default function AdminCoTeacherPage(): React.ReactElement {
   if (loading) {
     return (
       <div className="flex items-center gap-2.5 rounded-2xl border border-zinc-200 bg-white p-6 text-sm text-zinc-600">
-        <Loader2 className="h-4 w-4 animate-spin text-indigo-700" />
+        <Loader2 className="h-4 w-4 animate-spin text-zinc-700" />
         Loading Co-Teacher Admin Studio...
       </div>
     );
@@ -483,7 +483,7 @@ export default function AdminCoTeacherPage(): React.ReactElement {
     <div className="space-y-6">
       <div>
         <h1 className="flex items-center gap-2 text-2xl font-extrabold tracking-tight text-zinc-950">
-          <Sparkles className="h-6 w-6 text-indigo-700" />
+          <Sparkles className="h-6 w-6 text-zinc-700" />
           EdumenAI Co-Teacher Control Center
         </h1>
         <p className="mt-1 text-sm text-zinc-600">
@@ -508,7 +508,7 @@ export default function AdminCoTeacherPage(): React.ReactElement {
               onClick={() => setTab(t.id)}
               className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
                 tab === t.id
-                  ? 'bg-indigo-950 text-white'
+                  ? 'bg-zinc-950 text-white'
                   : 'text-zinc-600 hover:bg-zinc-100'
               }`}
             >
@@ -548,7 +548,7 @@ export default function AdminCoTeacherPage(): React.ReactElement {
                 onClick={() => setWritingSubTab(sub.id)}
                 className={`rounded-full px-4 py-1.5 text-xs font-bold transition ${
                   writingSubTab === sub.id
-                    ? 'bg-indigo-100 text-indigo-950 ring-1 ring-indigo-300'
+                    ? 'bg-zinc-200 text-zinc-950 ring-1 ring-zinc-300'
                     : 'border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50'
                 }`}
               >
@@ -568,7 +568,7 @@ export default function AdminCoTeacherPage(): React.ReactElement {
                 <button
                   type="button"
                   onClick={() => setEditingPreset({ ...EMPTY_PRESET_FORM })}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-950 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-900"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-zinc-950 px-4 py-2 text-xs font-semibold text-white hover:bg-zinc-800"
                 >
                   <Plus className="h-4 w-4" /> Add New Preset / Skill
                 </button>
@@ -577,10 +577,10 @@ export default function AdminCoTeacherPage(): React.ReactElement {
               {editingPreset && (
                 <form
                   onSubmit={handleSavePreset}
-                  className="space-y-4 rounded-2xl border-2 border-indigo-200 bg-white p-5 shadow-sm"
+                  className="space-y-4 rounded-2xl border-2 border-zinc-200 bg-white p-5 shadow-sm"
                 >
                   <div className="flex items-center justify-between">
-                    <h2 className="text-sm font-bold text-indigo-950">
+                    <h2 className="text-sm font-bold text-zinc-950">
                       {editingPreset.id
                         ? `Edit Preset: ${editingPreset.label}`
                         : 'Create New Dynamic Preset'}
@@ -830,7 +830,7 @@ export default function AdminCoTeacherPage(): React.ReactElement {
                     <button
                       type="submit"
                       disabled={savingPreset}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-950 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-900 disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-zinc-950 px-4 py-2 text-xs font-semibold text-white hover:bg-zinc-800 disabled:opacity-50"
                     >
                       {savingPreset ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -859,7 +859,7 @@ export default function AdminCoTeacherPage(): React.ReactElement {
                     <div className="space-y-0.5">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-sm font-bold text-zinc-950">{p.label}</span>
-                        <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-900">
+                        <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[10px] font-bold text-zinc-900">
                           {p.skill || 'GENERAL'} · {p.inputMode}
                         </span>
                         {!p.isActive && (
@@ -909,7 +909,7 @@ export default function AdminCoTeacherPage(): React.ReactElement {
                 <button
                   type="button"
                   onClick={() => setShowPlatformBuilder((v) => !v)}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-950 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-900"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-zinc-950 px-4 py-2 text-xs font-semibold text-white hover:bg-zinc-800"
                 >
                   <Plus className="h-4 w-4" />
                   {showPlatformBuilder ? 'Close Task Builder' : 'Publish Platform Task'}
@@ -917,7 +917,7 @@ export default function AdminCoTeacherPage(): React.ReactElement {
               </div>
 
               {showPlatformBuilder && (
-                <div className="rounded-2xl border border-indigo-200 bg-white p-6 shadow-xs">
+                <div className="rounded-2xl border border-zinc-200 bg-white p-6 shadow-xs">
                   <h2 className="mb-4 text-base font-bold text-zinc-950">
                     Create Official Platform Writing Task
                   </h2>
@@ -950,7 +950,7 @@ export default function AdminCoTeacherPage(): React.ReactElement {
                     >
                       <div className="space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-bold text-indigo-900">
+                          <span className="rounded-full bg-zinc-100 px-2.5 py-0.5 text-xs font-bold text-zinc-900">
                             {task.exerciseLabel}
                           </span>
                           <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
@@ -987,7 +987,7 @@ export default function AdminCoTeacherPage(): React.ReactElement {
                           type="button"
                           disabled={previewingTaskId === task.id}
                           onClick={() => void handlePreviewPlatformTask(task.id)}
-                          className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-900 hover:bg-indigo-100 disabled:opacity-50"
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-zinc-100 px-3 py-2 text-xs font-semibold text-zinc-900 hover:bg-zinc-200 disabled:opacity-50"
                         >
                           {previewingTaskId === task.id ? (
                             <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1015,8 +1015,8 @@ export default function AdminCoTeacherPage(): React.ReactElement {
           {/* SUB-TAB 1C: PAST-PAPER EXTRACTS */}
           {writingSubTab === 'extracts' && (
             <div className="space-y-4 rounded-2xl border border-zinc-200 bg-white p-6 shadow-xs">
-              <div className="flex items-start gap-3 rounded-xl border border-indigo-200 bg-indigo-50/50 p-3.5 text-xs text-indigo-950">
-                <Info className="mt-0.5 h-4 w-4 shrink-0 text-indigo-700" />
+              <div className="flex items-start gap-3 rounded-xl border border-zinc-200 bg-zinc-100/70 p-3.5 text-xs text-zinc-950">
+                <Info className="mt-0.5 h-4 w-4 shrink-0 text-zinc-700" />
                 <p>
                   Extracts from real Oxford AQA papers ground Ex2–Ex4 examples by topic and
                   keyword overlap so EdumenAI Co-Teacher cites authentic material and never
@@ -1064,7 +1064,7 @@ export default function AdminCoTeacherPage(): React.ReactElement {
                   <button
                     type="submit"
                     disabled={addingExtract}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-950 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-900 disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-950 px-3.5 py-2 text-xs font-semibold text-white hover:bg-zinc-800 disabled:opacity-50"
                   >
                     {addingExtract ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1097,7 +1097,7 @@ export default function AdminCoTeacherPage(): React.ReactElement {
                           {ext.topics.map((tp) => (
                             <span
                               key={tp}
-                              className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-800"
+                              className="rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] font-semibold text-zinc-800"
                             >
                               {tp}
                             </span>
@@ -1157,7 +1157,7 @@ export default function AdminCoTeacherPage(): React.ReactElement {
           {/* Section A: Writing Prompts */}
           <div className="space-y-5">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-extrabold uppercase tracking-wider text-indigo-950">
+              <h3 className="text-sm font-extrabold uppercase tracking-wider text-zinc-950">
                 Section A: Writing Prompts
               </h3>
             </div>
@@ -1223,7 +1223,7 @@ export default function AdminCoTeacherPage(): React.ReactElement {
                     rows={field.rows}
                     value={field.value}
                     onChange={(e) => field.setter(e.target.value)}
-                    className="w-full rounded-xl border border-zinc-200 bg-zinc-50/40 px-3.5 py-2.5 font-mono text-xs leading-relaxed focus:border-indigo-700 focus:bg-white focus:outline-none"
+                    className="w-full rounded-xl border border-zinc-200 bg-zinc-50/40 px-3.5 py-2.5 font-mono text-xs leading-relaxed focus:border-zinc-900 focus:bg-white focus:outline-none"
                   />
                 </div>
               );
@@ -1238,7 +1238,7 @@ export default function AdminCoTeacherPage(): React.ReactElement {
                   className="flex w-full items-center justify-between px-4 py-3 text-left text-xs font-bold text-zinc-800 hover:bg-zinc-100/70"
                 >
                   <span className="inline-flex items-center gap-2">
-                    <FileCode2 className="h-4 w-4 text-indigo-700" />
+                    <FileCode2 className="h-4 w-4 text-zinc-700" />
                     Active Exercise Protocol Modules (Read-Only Reference — 5 Modules)
                   </span>
                   {modulesOpen ? (
@@ -1258,7 +1258,7 @@ export default function AdminCoTeacherPage(): React.ReactElement {
                         key={mod.key}
                         className="rounded-xl border border-zinc-200 bg-white p-3.5"
                       >
-                        <p className="mb-1.5 text-xs font-bold text-indigo-950">{mod.title}</p>
+                        <p className="mb-1.5 text-xs font-bold text-zinc-950">{mod.title}</p>
                         <pre className="max-h-48 overflow-y-auto whitespace-pre-wrap rounded-lg bg-zinc-50 p-2.5 font-mono text-[11px] leading-relaxed text-zinc-700">
                           {promptDefaults.writingModules[mod.key]}
                         </pre>
@@ -1273,7 +1273,7 @@ export default function AdminCoTeacherPage(): React.ReactElement {
           {/* Section B: Reading & Listening Prompts */}
           <div className="space-y-5 border-t border-zinc-200 pt-5">
             <div>
-              <h3 className="text-sm font-extrabold uppercase tracking-wider text-indigo-950">
+              <h3 className="text-sm font-extrabold uppercase tracking-wider text-zinc-950">
                 Section B: Reading &amp; Listening Prompts
               </h3>
               <p className="mt-0.5 text-xs text-zinc-500">
@@ -1335,7 +1335,7 @@ export default function AdminCoTeacherPage(): React.ReactElement {
                     rows={field.rows}
                     value={field.value}
                     onChange={(e) => field.setter(e.target.value)}
-                    className="w-full rounded-xl border border-zinc-200 bg-zinc-50/40 px-3.5 py-2.5 font-mono text-xs leading-relaxed focus:border-indigo-700 focus:bg-white focus:outline-none"
+                    className="w-full rounded-xl border border-zinc-200 bg-zinc-50/40 px-3.5 py-2.5 font-mono text-xs leading-relaxed focus:border-zinc-900 focus:bg-white focus:outline-none"
                   />
                 </div>
               );
@@ -1345,7 +1345,7 @@ export default function AdminCoTeacherPage(): React.ReactElement {
           <button
             type="submit"
             disabled={saving}
-            className="inline-flex items-center gap-2 rounded-xl bg-indigo-950 px-5 py-2.5 text-sm font-semibold text-white hover:bg-indigo-900 disabled:opacity-50"
+            className="inline-flex items-center gap-2 rounded-xl bg-zinc-950 px-5 py-2.5 text-sm font-semibold text-white hover:bg-zinc-800 disabled:opacity-50"
           >
             {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
             Save Prompt Manager
@@ -1400,8 +1400,8 @@ export default function AdminCoTeacherPage(): React.ReactElement {
           </div>
 
           {/* Skill Visibility Toggles & Direct Links */}
-          <div className="space-y-3 rounded-xl border border-indigo-200 bg-indigo-50/40 p-4">
-            <h3 className="text-xs font-extrabold uppercase tracking-wider text-indigo-950">
+          <div className="space-y-3 rounded-xl border border-zinc-200 bg-zinc-50 p-4">
+            <h3 className="text-xs font-extrabold uppercase tracking-wider text-zinc-950">
               Skill Tabs Visibility &amp; Direct Student Links
             </h3>
             <div className="grid gap-3 sm:grid-cols-3">
@@ -1464,12 +1464,12 @@ export default function AdminCoTeacherPage(): React.ReactElement {
           </div>
 
           {/* Centralized AI Settings Callout */}
-          <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-indigo-200 bg-indigo-50/50 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-zinc-200 bg-zinc-100/70 p-4">
             <div className="flex items-start gap-3">
-              <Info className="mt-0.5 h-5 w-5 shrink-0 text-indigo-700" />
-              <div className="text-xs text-indigo-950">
+              <Info className="mt-0.5 h-5 w-5 shrink-0 text-zinc-700" />
+              <div className="text-xs text-zinc-950">
                 <p className="font-bold">Centralized AI Model Routing</p>
-                <p className="mt-0.5 text-indigo-900/80">
+                <p className="mt-0.5 text-zinc-700">
                   All Co-Teacher coaching (<code className="rounded bg-white/80 px-1 py-0.5">co_teacher</code>)
                   and handwriting OCR (<code className="rounded bg-white/80 px-1 py-0.5">vision</code>)
                   models are managed centrally in <strong>AI Settings</strong> so billing &amp;
@@ -1479,7 +1479,7 @@ export default function AdminCoTeacherPage(): React.ReactElement {
             </div>
             <Link
               href="/admin/settings/ai"
-              className="inline-flex items-center gap-1.5 rounded-xl bg-white px-3.5 py-2 text-xs font-bold text-indigo-950 shadow-xs ring-1 ring-indigo-200 hover:bg-indigo-50"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-white px-3.5 py-2 text-xs font-bold text-zinc-950 shadow-xs ring-1 ring-zinc-200 hover:bg-zinc-100"
             >
               Open AI Settings <ArrowRight className="h-3.5 w-3.5" />
             </Link>
@@ -1488,7 +1488,7 @@ export default function AdminCoTeacherPage(): React.ReactElement {
           <button
             type="submit"
             disabled={saving}
-            className="inline-flex items-center gap-2 rounded-xl bg-indigo-950 px-5 py-2.5 text-sm font-semibold text-white hover:bg-indigo-900 disabled:opacity-50"
+            className="inline-flex items-center gap-2 rounded-xl bg-zinc-950 px-5 py-2.5 text-sm font-semibold text-white hover:bg-zinc-800 disabled:opacity-50"
           >
             {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
             Save General Settings

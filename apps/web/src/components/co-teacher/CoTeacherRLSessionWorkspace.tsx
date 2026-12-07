@@ -230,9 +230,9 @@ export function CoTeacherRLSessionWorkspace({ initialSession }: Props): React.Re
 
   const outcomeBadge = useMemo(() => {
     const o = session.rlOutcome;
-    if (o === 'reached') return { label: '✅ Reached the answer', cls: 'bg-emerald-100 text-emerald-800' };
-    if (o === 'partly') return { label: '🟡 Partly there', cls: 'bg-amber-100 text-amber-800' };
-    if (o === 'stuck') return { label: '🔴 Still stuck', cls: 'bg-rose-100 text-rose-800' };
+    if (o === 'reached') return { label: 'Reached target', cls: 'bg-emerald-100 text-emerald-800' };
+    if (o === 'partly') return { label: 'Partly understood', cls: 'bg-amber-100 text-amber-800' };
+    if (o === 'stuck') return { label: 'Needs reteach', cls: 'bg-rose-100 text-rose-800' };
     return null;
   }, [session.rlOutcome]);
 
@@ -316,7 +316,7 @@ export function CoTeacherRLSessionWorkspace({ initialSession }: Props): React.Re
       {/* Collapsible Question & Passage Card */}
       {q && (
         <details className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-xs">
-          <summary className="cursor-pointer text-sm font-bold text-indigo-950">
+          <summary className="cursor-pointer text-sm font-bold text-zinc-950">
             See the question &amp; {isListening ? 'transcript' : 'passage'} ({q.marks}{' '}
             {q.marks === 1 ? 'mark' : 'marks'})
           </summary>
@@ -328,7 +328,7 @@ export function CoTeacherRLSessionWorkspace({ initialSession }: Props): React.Re
               <ol className="space-y-1 text-sm text-zinc-700">
                 {q.options.map(([letter, text]) => (
                   <li key={letter} className="flex gap-2">
-                    <span className="w-5 font-bold text-indigo-900">{letter}</span>
+                    <span className="w-5 font-bold text-zinc-900">{letter}</span>
                     <span>{text}</span>
                   </li>
                 ))}
@@ -337,14 +337,14 @@ export function CoTeacherRLSessionWorkspace({ initialSession }: Props): React.Re
 
             {q.paras.length > 0 ? (
               <details className="rounded-xl border border-zinc-200 bg-zinc-50/70">
-                <summary className="cursor-pointer px-3.5 py-2 text-xs font-bold text-indigo-900">
+                <summary className="cursor-pointer px-3.5 py-2 text-xs font-bold text-zinc-900">
                   {isListening
                     ? `Transcript of ${q.textTitle} (${q.textName})`
                     : `${q.textTitle}: ${q.textName}`}
                 </summary>
                 <div className="max-h-72 space-y-2 overflow-y-auto px-4 pb-4 pt-1 font-serif text-sm leading-relaxed text-zinc-800">
                   {q.paras.map(([pNum, body], idx) => (
-                    <p key={idx} className={pNum ? '' : 'font-bold text-indigo-950'}>
+                    <p key={idx} className={pNum ? '' : 'font-bold text-zinc-950'}>
                       {pNum && (
                         <span className="mr-2 inline-block min-w-[26px] font-sans text-xs font-bold text-amber-700">
                           {isListening ? `Ex ${pNum}` : pNum}
@@ -382,13 +382,13 @@ export function CoTeacherRLSessionWorkspace({ initialSession }: Props): React.Re
               <div
                 className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm shadow-2xs ${
                   isCoach
-                    ? 'rounded-tl-sm border border-indigo-100 bg-white text-zinc-800'
-                    : 'rounded-tr-sm bg-indigo-900 text-white'
+                    ? 'rounded-tl-sm border border-zinc-200 bg-white text-zinc-800'
+                    : 'rounded-tr-sm bg-zinc-900 text-white'
                 }`}
               >
                 <div
                   className={`mb-1 text-[10px] font-extrabold uppercase tracking-wider ${
-                    isCoach ? 'text-indigo-700' : 'text-indigo-200'
+                    isCoach ? 'text-zinc-700' : 'text-zinc-300'
                   }`}
                 >
                   {isCoach ? 'CO-TEACHER' : studentFirst}
@@ -408,7 +408,7 @@ export function CoTeacherRLSessionWorkspace({ initialSession }: Props): React.Re
 
         {(busy || finishing) && (
           <div className="flex items-center gap-2 text-xs italic text-zinc-500">
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-700" />
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-zinc-700" />
             {finishing ? 'Saving your session summary...' : 'Your CO-TEACHER is thinking...'}
           </div>
         )}

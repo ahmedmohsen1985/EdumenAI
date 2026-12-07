@@ -40,11 +40,11 @@ export default function CoTeacherSharedTaskPage(): React.ReactElement {
         <div className="rounded-2xl border border-zinc-200 bg-white p-8 shadow-sm">
           <h1 className="text-lg font-bold text-zinc-950">Sign in to open this Co-Teacher task</h1>
           <p className="mt-2 text-sm text-zinc-600">
-            Your teacher shared a Co-Teacher writing task with you. Sign in to begin.
+            Sign in to open this Co-Teacher writing task and begin your session.
           </p>
           <Link
             href={`/login?next=${encodeURIComponent(`/co-teacher/t/${shareCode}`)}`}
-            className="mt-5 inline-flex items-center gap-2 rounded-xl bg-indigo-950 px-5 py-2.5 text-sm font-semibold text-white hover:bg-indigo-900"
+            className="mt-5 inline-flex items-center gap-2 rounded-xl bg-zinc-950 px-5 py-2.5 text-sm font-semibold text-white hover:bg-zinc-800"
           >
             <LogIn className="h-4 w-4" /> Sign In
           </Link>
@@ -61,7 +61,7 @@ export default function CoTeacherSharedTaskPage(): React.ReactElement {
           <p className="mt-2 text-sm text-zinc-600">{error}</p>
           <Link
             href="/co-teacher"
-            className="mt-5 inline-block rounded-xl bg-indigo-950 px-4 py-2 text-sm font-semibold text-white"
+            className="mt-5 inline-block rounded-xl bg-zinc-950 px-4 py-2 text-sm font-semibold text-white"
           >
             Go to Co-Teacher Hub
           </Link>
@@ -73,7 +73,7 @@ export default function CoTeacherSharedTaskPage(): React.ReactElement {
   return (
     <div className="mx-auto max-w-md px-4 py-16 text-center">
       <div className="flex flex-col items-center gap-3 rounded-2xl border border-zinc-200 bg-white p-8">
-        <Loader2 className="h-6 w-6 animate-spin text-indigo-700" />
+        <Loader2 className="h-6 w-6 animate-spin text-zinc-700" />
         <p className="text-sm font-semibold text-zinc-700">
           Preparing your EdumenAI Co-Teacher session...
         </p>

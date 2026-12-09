@@ -246,6 +246,8 @@ partnerV1Router.post(
           : null;
       const includeIntegrity =
         body.includeIntegrity === true || body.includeIntegrity === 'true';
+      const confirmUnreadablePaperCode =
+        body.confirmUnreadablePaperCode === true || body.confirmUnreadablePaperCode === 'true';
 
       const data = await runPartnerGradePaper({
         owner,
@@ -254,6 +256,7 @@ partnerV1Router.post(
         skill,
         selectedExerciseCodes,
         markSchemeId,
+        confirmUnreadablePaperCode,
         includeIntegrity
       });
       res.json({ success: true, data });

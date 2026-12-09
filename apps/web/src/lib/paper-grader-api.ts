@@ -44,6 +44,33 @@ export interface PaperGraderSubmitResponse {
   } | null;
 }
 
+export type PaperPreflightStatus =
+  | 'matched'
+  | 'auto_switched'
+  | 'mismatch_no_scheme'
+  | 'wrong_skill'
+  | 'no_mark_schemes'
+  | 'unreadable';
+
+export interface PaperPreflightResult {
+  status: PaperPreflightStatus;
+  skill: UniversalPaperSkill;
+  detectedPaperCode: string | null;
+  detectedSkill: UniversalPaperSkill | 'UNKNOWN';
+  pageCount: number;
+  matchedMarkSchemeId: string | null;
+  matchedMarkSchemeTitle: string | null;
+  matchedMarkSchemePaperCode: string | null;
+  requiresConfirmation: boolean;
+  message: string;
+  fromCache?: boolean;
+  credits?: {
+    creditsDeducted: number;
+    balanceAfter: number;
+    isLowCredit: boolean;
+  };
+}
+
 export type MarkSchemeScope = 'admin' | 'instructor';
 
 function scopedFetch<T>(
@@ -74,12 +101,38 @@ export async function fetchPaperGraderConfig(
   return unwrap<PaperGraderConfigPayload>(res);
 }
 
+export async function preflightUniversalPaper(input: {
+  skill: UniversalPaperSkill;
+  pdfFile: File;
+  instructorId?: string | null;
+  markSchemeId?: string | null;
+}): Promise<PaperPreflightResult> {
+  const form = new FormData();
+  form.append('pdf', input.pdfFile);
+  form.append('skill', input.skill);
+  if (input.instructorId && input.instructorId.trim()) {
+    form.append('instructorId', input.instructorId.trim());
+  }
+  if (input.markSchemeId && input.markSchemeId.trim()) {
+    form.append('markSchemeId', input.markSchemeId.trim());
+  }
+
+  const res = await apiFetch<unknown>('/api/paper-grader/preflight', {
+    method: 'POST',
+    headers: getAdminAuthHeaders(),
+    body: form,
+    timeoutMs: 90_000
+  });
+  return unwrap<PaperPreflightResult>(res);
+}
+
 export async function submitUniversalPaper(input: {
   skill: UniversalPaperSkill;
   selectedExerciseCodes: string[];
   pdfFile: File;
   instructorId?: string | null;
   markSchemeId?: string | null;
+  confirmUnreadablePaperCode?: boolean;
 }): Promise<PaperGraderSubmitResponse> {
   const form = new FormData();
   form.append('pdf', input.pdfFile);
@@ -90,6 +143,9 @@ export async function submitUniversalPaper(input: {
   }
   if (input.markSchemeId && input.markSchemeId.trim()) {
     form.append('markSchemeId', input.markSchemeId.trim());
+  }
+  if (input.confirmUnreadablePaperCode) {
+    form.append('confirmUnreadablePaperCode', 'true');
   }
 
   const res = await apiFetch<unknown>('/api/paper-grader/submit', {

@@ -711,6 +711,7 @@ export async function runPartnerGradePaper(params: {
   skill: UniversalPaperSkill;
   selectedExerciseCodes: string[];
   markSchemeId?: string | null;
+  confirmUnreadablePaperCode?: boolean;
   includeIntegrity?: boolean;
 }): Promise<{
   result: GradeUniversalPaperStatelessOutput['paperGradingResult'];
@@ -727,6 +728,7 @@ export async function runPartnerGradePaper(params: {
     fileName: params.fileName,
     instructorId: params.owner.role === 'INSTRUCTOR' ? params.owner.id : null,
     markSchemeId: params.markSchemeId ?? null,
+    confirmUnreadablePaperCode: Boolean(params.confirmUnreadablePaperCode),
     isAdminOverride: false,
     includeIntegrity: Boolean(params.includeIntegrity)
   });

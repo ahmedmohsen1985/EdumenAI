@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { type User } from '@prisma/client';
 import { PDFDocument } from 'pdf-lib';
 import {
@@ -21,6 +22,7 @@ import {
   type InvokeAiModelParams,
   type InvokeAiModelResult
 } from '../ai-gateway/index.js';
+import { appCache } from '../lib/cache.js';
 import { logger } from '../lib/logger.js';
 import { prisma } from '../lib/prisma.js';
 import {
@@ -38,6 +40,7 @@ import {
 import {
   ensureUniversalPaperSeeded,
   getReadingMarkSchemeById,
+  listReadingMarkSchemes,
   listUniversalPromptExercises
 } from './universal-paper.service.js';
 
@@ -46,6 +49,39 @@ const MAX_PAPER_PAGES = 40;
 const OCR_CHUNK_THRESHOLD = 8;
 const OCR_CHUNK_SIZE = 6;
 const AI_CONCURRENCY = 3;
+const PREFLIGHT_CACHE_TTL_MS = 15 * 60 * 1000;
+
+export type PaperPreflightStatus =
+  | 'matched'
+  | 'auto_switched'
+  | 'mismatch_no_scheme'
+  | 'wrong_skill'
+  | 'no_mark_schemes'
+  | 'unreadable';
+
+export interface PaperPreflightOutput {
+  status: PaperPreflightStatus;
+  skill: UniversalPaperSkill;
+  detectedPaperCode: string | null;
+  detectedSkill: UniversalPaperSkill | 'UNKNOWN';
+  pageCount: number;
+  matchedMarkSchemeId: string | null;
+  matchedMarkSchemeTitle: string | null;
+  matchedMarkSchemePaperCode: string | null;
+  requiresConfirmation: boolean;
+  message: string;
+  fromCache: boolean;
+  credits?: {
+    creditsDeducted: number;
+    balanceAfter: number;
+    isLowCredit: boolean;
+  };
+}
+
+interface CachedPaperPreflight {
+  detectedPaperCode: string | null;
+  detectedSkill: UniversalPaperSkill | 'UNKNOWN';
+}
 
 interface OcrExtractedQuestion {
   exerciseCode: string;
@@ -199,44 +235,173 @@ function normalizePaperCode(raw: string | null | undefined): string {
     .replace(/[^A-Z0-9]/g, '');
 }
 
-function detectSessionPaperMismatch(
-  detectedPaperCode: string | null | undefined,
-  markScheme: ReadingMarkSchemeView,
-  skill?: UniversalPaperSkill
+function isListeningMarkScheme(ms: ReadingMarkSchemeView): boolean {
+  const code = ms.paperCode.toUpperCase();
+  const title = ms.title.toUpperCase();
+  if (code.includes('9280/L') || code.includes('9280L') || title.includes('LISTENING')) {
+    return true;
+  }
+  return ms.sections.some((s) => /^task\d+/i.test(s.exerciseCode));
+}
+
+function markSchemeMatchesSkill(
+  ms: ReadingMarkSchemeView,
+  skill: 'READING' | 'LISTENING'
+): boolean {
+  const isListening = isListeningMarkScheme(ms);
+  return skill === 'LISTENING' ? isListening : !isListening;
+}
+
+function extractPaperSkillFromCode(
+  rawCode: string | null | undefined
+): UniversalPaperSkill | null {
+  const norm = normalizePaperCode(rawCode);
+  if (!norm) return null;
+  if (norm.includes('9280W')) return 'WRITING';
+  if (norm.includes('9280R')) return 'READING';
+  if (norm.includes('9280L')) return 'LISTENING';
+  return null;
+}
+
+const MONTH_NAME_TO_TOKEN: Record<string, string> = {
+  JANUARY: 'JAN',
+  JAN: 'JAN',
+  FEBRUARY: 'FEB',
+  FEB: 'FEB',
+  MARCH: 'MAR',
+  MAR: 'MAR',
+  APRIL: 'APR',
+  APR: 'APR',
+  MAY: 'MAY',
+  JUNE: 'JUN',
+  JUN: 'JUN',
+  JULY: 'JUL',
+  JUL: 'JUL',
+  AUGUST: 'AUG',
+  AUG: 'AUG',
+  SEPTEMBER: 'SEP',
+  SEPT: 'SEP',
+  SEP: 'SEP',
+  OCTOBER: 'OCT',
+  OCT: 'OCT',
+  NOVEMBER: 'NOV',
+  NOV: 'NOV',
+  DECEMBER: 'DEC',
+  DEC: 'DEC'
+};
+
+function extractSessionToken(
+  rawCode: string | null | undefined,
+  examSession?: string | null
 ): string | null {
+  const sessionRegex = /(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)(\d{2})/;
+  const norm = normalizePaperCode(rawCode);
+  const direct = norm.match(sessionRegex);
+  if (direct) {
+    return `${direct[1]}${direct[2]}`;
+  }
+
+  if (examSession && examSession.trim()) {
+    const upper = examSession.toUpperCase();
+    const yearMatch = upper.match(/20(\d{2})|\b(\d{2})\b/);
+    const yr = yearMatch?.[1] ?? yearMatch?.[2];
+    if (yr) {
+      for (const [monthWord, token] of Object.entries(MONTH_NAME_TO_TOKEN)) {
+        if (new RegExp(`\\b${monthWord}\\b`).test(upper)) {
+          return `${token}${yr}`;
+        }
+      }
+    }
+  }
+
+  return null;
+}
+
+function formatSkillLabel(skill: UniversalPaperSkill): string {
+  if (skill === 'WRITING') return 'Writing (9280/W)';
+  if (skill === 'LISTENING') return 'Listening (9280/L)';
+  return 'Reading (9280/R)';
+}
+
+function normalizeDetectedPaperCode(
+  rawCode: string | null | undefined
+): { detectedPaperCode: string | null; inferredSkill: UniversalPaperSkill | null } {
+  const trimmed = typeof rawCode === 'string' ? rawCode.trim() : '';
+  if (!trimmed) {
+    return { detectedPaperCode: null, inferredSkill: null };
+  }
+  const inferredSkill = extractPaperSkillFromCode(trimmed);
+  const norm = normalizePaperCode(trimmed);
+  const hasSession = extractSessionToken(trimmed) !== null;
+  if (!hasSession && (norm === '9280W' || norm === '9280R' || norm === '9280L')) {
+    return { detectedPaperCode: null, inferredSkill };
+  }
+  return { detectedPaperCode: trimmed, inferredSkill };
+}
+
+function doesMarkSchemeMatchDetectedPaper(
+  detectedPaperCode: string,
+  ms: ReadingMarkSchemeView,
+  skill: 'READING' | 'LISTENING'
+): boolean {
+  if (!markSchemeMatchesSkill(ms, skill)) return false;
+  const detSkill = extractPaperSkillFromCode(detectedPaperCode);
+  if (detSkill && detSkill !== skill) return false;
+
+  const detSession = extractSessionToken(detectedPaperCode);
+  const msSession = extractSessionToken(ms.paperCode, ms.examSession);
+  if (detSession && msSession) {
+    return detSession === msSession;
+  }
+
   const detectedNorm = normalizePaperCode(detectedPaperCode);
-  const schemeNorm = normalizePaperCode(markScheme.paperCode);
-  if (!detectedNorm || !schemeNorm) return null;
+  const schemeNorm = normalizePaperCode(ms.paperCode);
+  if (!detectedNorm || !schemeNorm) return false;
+  return detectedNorm === schemeNorm;
+}
 
-  const fallbackSkillLabel = skill === 'LISTENING' ? 'Listening' : 'Reading';
+function detectPaperValidationError(params: {
+  detectedPaperCode: string | null | undefined;
+  detectedSkill?: UniversalPaperSkill | 'UNKNOWN' | null;
+  markScheme: ReadingMarkSchemeView | null;
+  skill: UniversalPaperSkill;
+}): { code: 'WRONG_PAPER_SKILL' | 'PAPER_MARK_SCHEME_MISMATCH'; message: string } | null {
+  const { detectedPaperCode, detectedSkill, markScheme, skill } = params;
+  const codeSkill = extractPaperSkillFromCode(detectedPaperCode);
+  const effectiveSkill =
+    codeSkill ?? (detectedSkill && detectedSkill !== 'UNKNOWN' ? detectedSkill : null);
 
-  // Check explicit Oxford AQA paper session token (e.g. JUN25 vs JUN26, NOV24 vs JUN26)
-  const sessionRegex = /(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\d{2}/;
-  const detSession = detectedNorm.match(sessionRegex)?.[0];
-  const msSession = schemeNorm.match(sessionRegex)?.[0];
-
-  if (detSession && msSession && detSession !== msSession) {
-    if (skill === 'LISTENING') {
-      return `Uploaded Listening booklet header/footer code (${detectedPaperCode}) indicates session "${detSession}", which differs from selected Mark Scheme "${markScheme.title}" (${markScheme.paperCode}). Please select the matching 9280/L Mark Scheme for "${detSession}".`;
-    }
-    return `Uploaded exam booklet header/footer code (${detectedPaperCode}) indicates session "${detSession}", which differs from selected Mark Scheme "${markScheme.title}" (${markScheme.paperCode}). Automatically switched to Universal AI ${fallbackSkillLabel} grading so your script is scored fairly against its printed text.`;
+  if (effectiveSkill && effectiveSkill !== skill) {
+    const codePart = detectedPaperCode ? ` (${detectedPaperCode})` : '';
+    return {
+      code: 'WRONG_PAPER_SKILL',
+      message: `Uploaded PDF${codePart} appears to be a ${formatSkillLabel(effectiveSkill)} paper rather than ${formatSkillLabel(skill)}. Please upload this PDF under the ${effectiveSkill.charAt(0) + effectiveSkill.slice(1).toLowerCase()} Paper Grader.`
+    };
   }
 
-  // Also check paper skill suffix mismatch (9280W vs 9280R / 9280L)
-  if (detectedNorm.includes('9280W') && (schemeNorm.includes('9280R') || schemeNorm.includes('9280L'))) {
-    if (skill === 'LISTENING') {
-      return `Uploaded booklet code (${detectedPaperCode}) appears to be a Writing paper (9280/W) rather than Listening ${markScheme.paperCode}. Please upload a 9280/L Listening PDF.`;
+  if (skill === 'READING' || skill === 'LISTENING') {
+    if (!markScheme) {
+      return {
+        code: 'PAPER_MARK_SCHEME_MISMATCH',
+        message: `A matching ${formatSkillLabel(skill)} Mark Scheme is required to grade this paper.`
+      };
     }
-    return `Uploaded booklet code (${detectedPaperCode}) appears to be a Writing paper (9280/W) rather than ${markScheme.paperCode}. Switched to Universal AI ${fallbackSkillLabel} fallback.`;
-  }
-  if (detectedNorm.includes('9280R') && (schemeNorm.includes('9280L') || skill === 'LISTENING')) {
-    if (skill === 'LISTENING') {
-      return `Uploaded booklet code (${detectedPaperCode}) appears to be a Reading paper (9280/R) rather than Listening ${markScheme.paperCode}. Please upload this PDF under Reading Paper Grader or upload a Listening PDF.`;
+
+    if (!markSchemeMatchesSkill(markScheme, skill)) {
+      return {
+        code: 'PAPER_MARK_SCHEME_MISMATCH',
+        message: `Selected Mark Scheme "${markScheme.title}" (${markScheme.paperCode}) does not match ${formatSkillLabel(skill)}.`
+      };
     }
-    return `Uploaded booklet code (${detectedPaperCode}) appears to be a Reading paper (9280/R) rather than Listening ${markScheme.paperCode}. Switched to Universal AI Listening fallback.`;
-  }
-  if (detectedNorm.includes('9280L') && (schemeNorm.includes('9280R') || skill === 'READING')) {
-    return `Uploaded booklet code (${detectedPaperCode}) appears to be a Listening paper (9280/L) rather than Reading ${markScheme.paperCode}. Switched to Universal AI Reading fallback.`;
+
+    if (detectedPaperCode && !doesMarkSchemeMatchDetectedPaper(detectedPaperCode, markScheme, skill)) {
+      const detSession = extractSessionToken(detectedPaperCode);
+      const sessionText = detSession ? `session "${detSession}"` : `code "${detectedPaperCode}"`;
+      return {
+        code: 'PAPER_MARK_SCHEME_MISMATCH',
+        message: `Uploaded exam booklet (${detectedPaperCode}) indicates ${sessionText}, which does not match selected Mark Scheme "${markScheme.title}" (${markScheme.paperCode}). Please select or upload the matching ${formatSkillLabel(skill)} Mark Scheme before grading.`
+      };
+    }
   }
 
   return null;
@@ -370,6 +535,7 @@ export interface GradeUniversalPaperParams {
   fileName: string;
   instructorId?: string | null;
   markSchemeId?: string | null;
+  confirmUnreadablePaperCode?: boolean;
   isAdminOverride?: boolean;
   ephemeral?: boolean;
   includeIntegrity?: boolean;
@@ -422,12 +588,9 @@ export async function gradeUniversalPaperStateless(
   return result.output;
 }
 
-async function runPaperGradingPipeline(
-  params: GradeUniversalPaperParams
-): Promise<InternalPaperPipelineResult> {
-  const { user, skill, pdfBuffer, fileName } = params;
-  const isEphemeral = Boolean(params.ephemeral);
-
+async function loadValidatedPdfDoc(
+  pdfBuffer: Buffer
+): Promise<{ srcDoc: PDFDocument; pageCount: number }> {
   if (!pdfBuffer || pdfBuffer.byteLength === 0) {
     throw new HttpError(400, 'Please upload a non-empty PDF exam script.', 'EMPTY_PDF');
   }
@@ -439,7 +602,11 @@ async function runPaperGradingPipeline(
   try {
     srcDoc = await PDFDocument.load(pdfBuffer, { ignoreEncryption: true });
   } catch {
-    throw new HttpError(400, 'Unable to read uploaded PDF. Ensure the file is a valid PDF document.', 'INVALID_PDF');
+    throw new HttpError(
+      400,
+      'Unable to read uploaded PDF. Ensure the file is a valid PDF document.',
+      'INVALID_PDF'
+    );
   }
 
   const pageCount = srcDoc.getPageCount();
@@ -451,29 +618,363 @@ async function runPaperGradingPipeline(
     );
   }
 
-  // Resolve instructor target & enrollment
-  let resolvedInstructorId: string | null = null;
-  if (params.instructorId && params.instructorId.trim()) {
-    const candidateId = params.instructorId.trim();
-    if (user.role === 'INSTRUCTOR' && user.id === candidateId) {
-      resolvedInstructorId = candidateId;
-    } else if (user.role === 'ADMIN' || params.isAdminOverride) {
-      resolvedInstructorId = candidateId;
-    } else {
-      const enrollment = await prisma.studentInstructor.findFirst({
-        where: { studentId: user.id, instructorId: candidateId, status: 'APPROVED' },
-        select: { id: true }
+  return { srcDoc, pageCount };
+}
+
+async function resolvePaperInstructorId(params: {
+  user: User;
+  instructorId?: string | null;
+  isAdminOverride?: boolean;
+}): Promise<string | null> {
+  if (!params.instructorId || !params.instructorId.trim()) {
+    return null;
+  }
+  const candidateId = params.instructorId.trim();
+  if (params.user.role === 'INSTRUCTOR' && params.user.id === candidateId) {
+    return candidateId;
+  }
+  if (params.user.role === 'ADMIN' || params.isAdminOverride) {
+    return candidateId;
+  }
+  const enrollment = await prisma.studentInstructor.findFirst({
+    where: { studentId: params.user.id, instructorId: candidateId, status: 'APPROVED' },
+    select: { id: true }
+  });
+  if (!enrollment) {
+    throw new HttpError(
+      403,
+      'You can only submit to an instructor whose roster you are approved in.',
+      'FORBIDDEN'
+    );
+  }
+  return candidateId;
+}
+
+function parseDetectedSkillValue(raw: unknown): UniversalPaperSkill | 'UNKNOWN' {
+  const upper = String(raw ?? '')
+    .trim()
+    .toUpperCase();
+  if (upper === 'WRITING' || upper === 'READING' || upper === 'LISTENING') {
+    return upper;
+  }
+  return 'UNKNOWN';
+}
+
+async function inspectPaperIdentity(params: {
+  user: User;
+  skill: UniversalPaperSkill;
+  pdfBuffer: Buffer;
+  srcDoc: PDFDocument;
+  pageCount: number;
+  fileName: string;
+  resolvedInstructorId: string | null;
+  visionOverride: Awaited<ReturnType<typeof resolveInstructorModelOverride>>;
+  isEphemeral: boolean;
+}): Promise<{
+  detectedPaperCode: string | null;
+  detectedSkill: UniversalPaperSkill | 'UNKNOWN';
+  fromCache: boolean;
+  credits?: {
+    creditsDeducted: number;
+    balanceAfter: number;
+    isLowCredit: boolean;
+  };
+}> {
+  const pdfHash = crypto.createHash('sha256').update(params.pdfBuffer).digest('hex');
+  const cacheKey = `paper:preflight:${params.user.id}:${params.skill}:${pdfHash}`;
+  const cached = appCache.get<CachedPaperPreflight>(cacheKey);
+  if (cached) {
+    return {
+      detectedPaperCode: cached.detectedPaperCode,
+      detectedSkill: cached.detectedSkill,
+      fromCache: true
+    };
+  }
+
+  const pagesToInspect = params.pageCount >= 2 ? [1, 2] : [1];
+  const sampleBuffer =
+    params.pageCount <= 2
+      ? params.pdfBuffer
+      : await slicePdfPages(params.srcDoc, pagesToInspect);
+
+  const preflightAcc = createAccumulator();
+  const { parsed } = await invokePaperGraderJson(
+    {
+      taskType: 'vision',
+      operationName: `Paper Grader Preflight (${params.skill})`,
+      systemPrompt:
+        'You inspect the first 1-2 pages of an Oxford AQA IGCSE ESL (9280) exam script PDF ONLY to identify its exam paper code and skill. Return STRICT JSON ONLY.',
+      userPrompt: [
+        'Inspect these opening pages and identify:',
+        '1. "detectedPaperCode": The full Oxford AQA paper/session code from the cover sheet, header, or footer barcode (for example "Jun26/9280/R", "Jun22/9280/R", "Nov24/9280/L", "Jun25/9280/W"; convert "IB/M/Jun22/9280/R" -> "Jun22/9280/R"). If NO month/year session code is clearly legible, set "detectedPaperCode" to null.',
+        '2. "detectedSkill": "WRITING" (9280/W or Writing tasks), "READING" (9280/R or Reading comprehension passages/questions), "LISTENING" (9280/L or Listening tasks), or "UNKNOWN" if completely unclear.',
+        '',
+        'Return STRICT JSON ONLY:',
+        '{ "detectedPaperCode": string | null, "detectedSkill": "WRITING" | "READING" | "LISTENING" | "UNKNOWN" }'
+      ].join('\n'),
+      files: [
+        {
+          base64: sampleBuffer.toString('base64'),
+          mimeType: 'application/pdf',
+          filename: params.fileName || 'exam-preflight.pdf'
+        }
+      ],
+      temperature: 0,
+      maxOutputTokens: 256,
+      routeOverride: params.visionOverride
+    },
+    preflightAcc
+  );
+
+  const rawCode =
+    typeof parsed.detectedPaperCode === 'string' && parsed.detectedPaperCode.trim()
+      ? parsed.detectedPaperCode.trim()
+      : null;
+  const { detectedPaperCode, inferredSkill } = normalizeDetectedPaperCode(rawCode);
+  const rawSkill = parseDetectedSkillValue(parsed.detectedSkill);
+  const detectedSkill: UniversalPaperSkill | 'UNKNOWN' =
+    inferredSkill ?? rawSkill;
+
+  let creditsSummary:
+    | { creditsDeducted: number; balanceAfter: number; isLowCredit: boolean }
+    | undefined;
+
+  if (preflightAcc.hasUsage || preflightAcc.totalTokens > 0) {
+    try {
+      const bill = await deductCreditsForAiUsage({
+        studentUser: params.user,
+        instructorId: params.isEphemeral ? null : params.resolvedInstructorId,
+        ...(params.isEphemeral ? { directBilledUserId: params.user.id } : {}),
+        submissionId: null,
+        provider: preflightAcc.provider,
+        model: preflightAcc.model,
+        promptTokens: preflightAcc.hasUsage ? preflightAcc.promptTokens : null,
+        completionTokens: preflightAcc.hasUsage ? preflightAcc.completionTokens : null,
+        tokensUsed: preflightAcc.totalTokens,
+        operation: params.isEphemeral ? 'partner_api:paper_preflight' : 'paper_preflight'
       });
-      if (!enrollment) {
-        throw new HttpError(
-          403,
-          'You can only submit to an instructor whose roster you are approved in.',
-          'FORBIDDEN'
-        );
-      }
-      resolvedInstructorId = candidateId;
+      creditsSummary = {
+        creditsDeducted: bill.creditsDeducted,
+        balanceAfter: bill.balanceAfter,
+        isLowCredit: bill.isLowCredit
+      };
+    } catch (billingErr: unknown) {
+      logger.warn(
+        { err: billingErr, userId: params.user.id, skill: params.skill },
+        '[PaperGrader] Preflight credit deduction failed'
+      );
     }
   }
+
+  appCache.set(
+    cacheKey,
+    { detectedPaperCode, detectedSkill } satisfies CachedPaperPreflight,
+    PREFLIGHT_CACHE_TTL_MS
+  );
+
+  return {
+    detectedPaperCode,
+    detectedSkill,
+    fromCache: false,
+    ...(creditsSummary ? { credits: creditsSummary } : {})
+  };
+}
+
+export async function preflightUniversalPaper(params: {
+  user: User;
+  skill: UniversalPaperSkill;
+  pdfBuffer: Buffer;
+  fileName: string;
+  instructorId?: string | null;
+  markSchemeId?: string | null;
+  isAdminOverride?: boolean;
+}): Promise<PaperPreflightOutput> {
+  const { user, skill, pdfBuffer, fileName } = params;
+  const { srcDoc, pageCount } = await loadValidatedPdfDoc(pdfBuffer);
+  const resolvedInstructorId = await resolvePaperInstructorId({
+    user,
+    instructorId: params.instructorId,
+    isAdminOverride: params.isAdminOverride
+  });
+
+  await checkCreditEligibility(user, resolvedInstructorId);
+
+  const overrideInstructorId =
+    resolvedInstructorId ?? (user.role === 'INSTRUCTOR' ? user.id : null);
+  const visionOverride = await resolveInstructorModelOverride(overrideInstructorId, 'vision');
+
+  const identity = await inspectPaperIdentity({
+    user,
+    skill,
+    pdfBuffer,
+    srcDoc,
+    pageCount,
+    fileName,
+    resolvedInstructorId,
+    visionOverride,
+    isEphemeral: false
+  });
+
+  const { detectedPaperCode, detectedSkill } = identity;
+  const effectiveSkill =
+    extractPaperSkillFromCode(detectedPaperCode) ??
+    (detectedSkill !== 'UNKNOWN' ? detectedSkill : null);
+
+  if (effectiveSkill && effectiveSkill !== skill) {
+    const codePart = detectedPaperCode ? ` (${detectedPaperCode})` : '';
+    return {
+      status: 'wrong_skill',
+      skill,
+      detectedPaperCode,
+      detectedSkill,
+      pageCount,
+      matchedMarkSchemeId: null,
+      matchedMarkSchemeTitle: null,
+      matchedMarkSchemePaperCode: null,
+      requiresConfirmation: false,
+      message: `Uploaded PDF${codePart} is a ${formatSkillLabel(effectiveSkill)} exam paper, not ${formatSkillLabel(skill)}. Please open the ${effectiveSkill.charAt(0) + effectiveSkill.slice(1).toLowerCase()} Paper Grader to submit it.`,
+      fromCache: identity.fromCache,
+      ...(identity.credits ? { credits: identity.credits } : {})
+    };
+  }
+
+  if (skill === 'WRITING') {
+    return {
+      status: 'matched',
+      skill,
+      detectedPaperCode,
+      detectedSkill,
+      pageCount,
+      matchedMarkSchemeId: null,
+      matchedMarkSchemeTitle: null,
+      matchedMarkSchemePaperCode: null,
+      requiresConfirmation: false,
+      message: detectedPaperCode
+        ? `Verified Writing paper (${detectedPaperCode}) — ${pageCount} pages ready for grading.`
+        : `Writing PDF verified (${pageCount} pages) — ready for grading.`,
+      fromCache: identity.fromCache,
+      ...(identity.credits ? { credits: identity.credits } : {})
+    };
+  }
+
+  const allSchemes = await listReadingMarkSchemes({
+    viewerUser: user,
+    isAdmin: Boolean(params.isAdminOverride || user.role === 'ADMIN'),
+    instructorId: resolvedInstructorId,
+    onlyActive: true
+  });
+  const availableSchemes = allSchemes.filter((ms) => markSchemeMatchesSkill(ms, skill));
+
+  if (availableSchemes.length === 0) {
+    return {
+      status: 'no_mark_schemes',
+      skill,
+      detectedPaperCode,
+      detectedSkill,
+      pageCount,
+      matchedMarkSchemeId: null,
+      matchedMarkSchemeTitle: null,
+      matchedMarkSchemePaperCode: null,
+      requiresConfirmation: false,
+      message: `No active ${formatSkillLabel(skill)} Mark Schemes are available yet. Ask your administrator or instructor to add the matching Mark Scheme before grading.`,
+      fromCache: identity.fromCache,
+      ...(identity.credits ? { credits: identity.credits } : {})
+    };
+  }
+
+  const selectedScheme = params.markSchemeId?.trim()
+    ? availableSchemes.find((ms) => ms.id === params.markSchemeId!.trim()) ?? null
+    : null;
+
+  if (detectedPaperCode) {
+    if (
+      selectedScheme &&
+      doesMarkSchemeMatchDetectedPaper(detectedPaperCode, selectedScheme, skill)
+    ) {
+      return {
+        status: 'matched',
+        skill,
+        detectedPaperCode,
+        detectedSkill,
+        pageCount,
+        matchedMarkSchemeId: selectedScheme.id,
+        matchedMarkSchemeTitle: selectedScheme.title,
+        matchedMarkSchemePaperCode: selectedScheme.paperCode,
+        requiresConfirmation: false,
+        message: `Paper code ${detectedPaperCode} matches "${selectedScheme.title}" (${selectedScheme.paperCode}).`,
+        fromCache: identity.fromCache,
+        ...(identity.credits ? { credits: identity.credits } : {})
+      };
+    }
+
+    const autoMatch = availableSchemes.find((ms) =>
+      doesMarkSchemeMatchDetectedPaper(detectedPaperCode, ms, skill)
+    );
+    if (autoMatch) {
+      return {
+        status: 'auto_switched',
+        skill,
+        detectedPaperCode,
+        detectedSkill,
+        pageCount,
+        matchedMarkSchemeId: autoMatch.id,
+        matchedMarkSchemeTitle: autoMatch.title,
+        matchedMarkSchemePaperCode: autoMatch.paperCode,
+        requiresConfirmation: false,
+        message: selectedScheme
+          ? `Detected ${detectedPaperCode} in your PDF — automatically switched Mark Scheme from "${selectedScheme.title}" to "${autoMatch.title}" (${autoMatch.paperCode}).`
+          : `Detected ${detectedPaperCode} — automatically selected "${autoMatch.title}" (${autoMatch.paperCode}).`,
+        fromCache: identity.fromCache,
+        ...(identity.credits ? { credits: identity.credits } : {})
+      };
+    }
+
+    const detSession = extractSessionToken(detectedPaperCode);
+    return {
+      status: 'mismatch_no_scheme',
+      skill,
+      detectedPaperCode,
+      detectedSkill,
+      pageCount,
+      matchedMarkSchemeId: null,
+      matchedMarkSchemeTitle: null,
+      matchedMarkSchemePaperCode: null,
+      requiresConfirmation: false,
+      message: `No matching ${formatSkillLabel(skill)} Mark Scheme is available for detected paper ${detectedPaperCode}${detSession ? ` (session ${detSession})` : ''}. Grading is blocked until the matching Mark Scheme is added to the library.`,
+      fromCache: identity.fromCache,
+      ...(identity.credits ? { credits: identity.credits } : {})
+    };
+  }
+
+  return {
+    status: 'unreadable',
+    skill,
+    detectedPaperCode: null,
+    detectedSkill,
+    pageCount,
+    matchedMarkSchemeId: selectedScheme?.id ?? null,
+    matchedMarkSchemeTitle: selectedScheme?.title ?? null,
+    matchedMarkSchemePaperCode: selectedScheme?.paperCode ?? null,
+    requiresConfirmation: true,
+    message:
+      'Could not read the exam session code from pages 1–2 (cover sheet or footer may be cropped/unclear). Confirm below that this PDF matches your selected Mark Scheme to proceed.',
+    fromCache: identity.fromCache,
+    ...(identity.credits ? { credits: identity.credits } : {})
+  };
+}
+
+async function runPaperGradingPipeline(
+  params: GradeUniversalPaperParams
+): Promise<InternalPaperPipelineResult> {
+  const { user, skill, pdfBuffer, fileName } = params;
+  const isEphemeral = Boolean(params.ephemeral);
+
+  const { srcDoc, pageCount } = await loadValidatedPdfDoc(pdfBuffer);
+  const resolvedInstructorId = await resolvePaperInstructorId({
+    user,
+    instructorId: params.instructorId,
+    isAdminOverride: params.isAdminOverride
+  });
 
   await checkCreditEligibility(user, isEphemeral ? null : resolvedInstructorId);
 
@@ -538,11 +1039,31 @@ async function runPaperGradingPipeline(
     selectedMarkScheme = ms;
   }
 
+  if (skill === 'READING' && !selectedMarkScheme) {
+    throw new HttpError(
+      400,
+      'A matching Reading Mark Scheme (9280/R) is required to grade a Reading PDF. Please select a Reading Mark Scheme first.',
+      'READING_MARK_SCHEME_REQUIRED'
+    );
+  }
+
   if (skill === 'LISTENING' && !selectedMarkScheme) {
     throw new HttpError(
       400,
       'A matching Listening Mark Scheme (9280/L) is required to grade a Listening PDF because the audio recording is not printed on the exam paper. Please select a Listening Mark Scheme first.',
       'LISTENING_MARK_SCHEME_REQUIRED'
+    );
+  }
+
+  if (
+    (skill === 'READING' || skill === 'LISTENING') &&
+    selectedMarkScheme &&
+    !markSchemeMatchesSkill(selectedMarkScheme, skill)
+  ) {
+    throw new HttpError(
+      400,
+      `Selected Mark Scheme "${selectedMarkScheme.title}" (${selectedMarkScheme.paperCode}) does not match ${formatSkillLabel(skill)}.`,
+      'PAPER_MARK_SCHEME_MISMATCH'
     );
   }
 
@@ -552,6 +1073,41 @@ async function runPaperGradingPipeline(
     resolveInstructorModelOverride(overrideInstructorId, 'vision'),
     resolveInstructorModelOverride(overrideInstructorId, 'evaluation')
   ]);
+
+  // --- PREFLIGHT: Verify PDF paper code & skill BEFORE Stage 1 full-paper OCR ---
+  const preflight = await inspectPaperIdentity({
+    user,
+    skill,
+    pdfBuffer,
+    srcDoc,
+    pageCount,
+    fileName,
+    resolvedInstructorId,
+    visionOverride,
+    isEphemeral
+  });
+
+  const preflightValidationError = detectPaperValidationError({
+    detectedPaperCode: preflight.detectedPaperCode,
+    detectedSkill: preflight.detectedSkill,
+    markScheme: selectedMarkScheme,
+    skill
+  });
+  if (preflightValidationError) {
+    throw new HttpError(400, preflightValidationError.message, preflightValidationError.code);
+  }
+
+  if (
+    (skill === 'READING' || skill === 'LISTENING') &&
+    !preflight.detectedPaperCode &&
+    !params.confirmUnreadablePaperCode
+  ) {
+    throw new HttpError(
+      400,
+      'Could not read an exam session code from pages 1–2. Please verify that your PDF matches the selected Mark Scheme and confirm before grading.',
+      'UNREADABLE_PAPER_CODE_CONFIRMATION_REQUIRED'
+    );
+  }
 
   // --- STAGE 1: Chunked High-Resolution Vision OCR (ONLY Selected Exercises!) ---
   const ocrBatches: number[][] = [];
@@ -573,7 +1129,8 @@ async function runPaperGradingPipeline(
     .join('\n\n');
 
   const ocrUsageAcc = createAccumulator();
-  let detectedPaperCode: string | null = null;
+  let detectedPaperCode: string | null = preflight.detectedPaperCode;
+  let detectedOcrSkill: UniversalPaperSkill | 'UNKNOWN' = preflight.detectedSkill;
   let coverPageNumber: number | null = null;
 
   const chunkResults = await runWithConcurrency(ocrBatches, AI_CONCURRENCY, async (pageList) => {
@@ -656,8 +1213,14 @@ async function runPaperGradingPipeline(
       },
       ocrUsageAcc
     );
-    if (!detectedPaperCode && typeof parsed.detectedPaperCode === 'string' && parsed.detectedPaperCode.trim()) {
-      detectedPaperCode = parsed.detectedPaperCode.trim();
+    if (typeof parsed.detectedPaperCode === 'string' && parsed.detectedPaperCode.trim()) {
+      const normalized = normalizeDetectedPaperCode(parsed.detectedPaperCode.trim());
+      if (!detectedPaperCode && normalized.detectedPaperCode) {
+        detectedPaperCode = normalized.detectedPaperCode;
+      }
+      if (normalized.inferredSkill && detectedOcrSkill === 'UNKNOWN') {
+        detectedOcrSkill = normalized.inferredSkill;
+      }
     }
     if (coverPageNumber === null && typeof parsed.coverPageInSlice === 'number') {
       const idx = Math.trunc(parsed.coverPageInSlice) - 1;
@@ -743,19 +1306,40 @@ async function runPaperGradingPipeline(
   }
   const allOcrItems = Array.from(ocrItemMap.values());
 
-  // Check Reading/Listening Paper Code mismatch & fail safely on Listening or fallback on Reading
-  let paperMismatchWarning: string | null = null;
-  let activeMarkScheme: ReadingMarkSchemeView | null = selectedMarkScheme;
-  if ((skill === 'READING' || skill === 'LISTENING') && selectedMarkScheme) {
-    const warning = detectSessionPaperMismatch(detectedPaperCode, selectedMarkScheme, skill);
-    if (warning) {
-      if (skill === 'LISTENING') {
-        throw new HttpError(400, warning, 'PAPER_MARK_SCHEME_MISMATCH');
+  // Re-verify full-paper OCR detected paper code & skill BEFORE Stage 2 Evaluation (never fall back to unverified AI grading).
+  const postOcrValidationError = detectPaperValidationError({
+    detectedPaperCode,
+    detectedSkill: detectedOcrSkill,
+    markScheme: selectedMarkScheme,
+    skill
+  });
+  if (postOcrValidationError) {
+    if (ocrUsageAcc.hasUsage || ocrUsageAcc.totalTokens > 0) {
+      try {
+        await deductCreditsForAiUsage({
+          studentUser: user,
+          instructorId: isEphemeral ? null : resolvedInstructorId,
+          ...(isEphemeral ? { directBilledUserId: user.id } : {}),
+          submissionId: null,
+          provider: ocrUsageAcc.provider,
+          model: ocrUsageAcc.model,
+          promptTokens: ocrUsageAcc.hasUsage ? ocrUsageAcc.promptTokens : null,
+          completionTokens: ocrUsageAcc.hasUsage ? ocrUsageAcc.completionTokens : null,
+          tokensUsed: ocrUsageAcc.totalTokens,
+          operation: isEphemeral ? 'partner_api:ocr' : 'ocr'
+        });
+      } catch (billingErr: unknown) {
+        logger.warn(
+          { err: billingErr, userId: user.id, skill },
+          '[PaperGrader] Post-OCR mismatch billing failed'
+        );
       }
-      paperMismatchWarning = warning;
-      activeMarkScheme = null;
     }
+    throw new HttpError(400, postOcrValidationError.message, postOcrValidationError.code);
   }
+
+  const paperMismatchWarning: string | null = null;
+  const activeMarkScheme: ReadingMarkSchemeView | null = selectedMarkScheme;
 
   // --- STAGE 2: Parallel Per-Exercise Targeted Evaluation ---
   const evalUsageAcc = createAccumulator();

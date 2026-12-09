@@ -290,6 +290,7 @@ export type CreditDeductionOperation =
   | 'ocr'
   | 'evaluation'
   | 'ai_detection'
+  | 'paper_preflight'
   | 'assistant_chat'
   | 'co_teacher_turn'
   | 'co_teacher_ocr'
@@ -298,6 +299,7 @@ export type CreditDeductionOperation =
   | 'partner_api:ocr'
   | 'partner_api:grade_single'
   | 'partner_api:grade_paper'
+  | 'partner_api:paper_preflight'
   | 'partner_api:ai_detection';
 
 function getCreditTransactionNote(operation: CreditDeductionOperation): string {
@@ -306,6 +308,8 @@ function getCreditTransactionNote(operation: CreditDeductionOperation): string {
       return 'AI Handwriting OCR';
     case 'ai_detection':
       return 'Academic Integrity AI Screening';
+    case 'paper_preflight':
+      return 'Full-Paper PDF Verification';
     case 'assistant_chat':
       return 'Ask EdumenAI Writing Assistant';
     case 'co_teacher_turn':
@@ -322,6 +326,8 @@ function getCreditTransactionNote(operation: CreditDeductionOperation): string {
       return 'Partner API Single Evaluation';
     case 'partner_api:grade_paper':
       return 'Partner API Full-Paper Grading';
+    case 'partner_api:paper_preflight':
+      return 'Partner API Full-Paper Verification';
     case 'partner_api:ai_detection':
       return 'Partner API Integrity Screening';
     case 'evaluation':

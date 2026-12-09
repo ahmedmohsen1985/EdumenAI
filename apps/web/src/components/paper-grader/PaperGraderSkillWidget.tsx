@@ -47,8 +47,8 @@ export function PaperGraderSkillWidget({
   const description = isWriting
     ? 'Upload your completed handwritten Writing exam PDF, select only the exercises you answered to minimize credit usage, and get a 3-zone Examiner Annotated Marked PDF sent automatically to you, parents & your instructor.'
     : isListening
-      ? 'Upload your completed handwritten Listening exam PDF, pair it with an official or instructor Mark Scheme (or Universal AI), select attempted tasks (Tasks 1–5 · 40 marks), and receive sound-based spelling grading & an annotated Marked PDF.'
-      : 'Upload your completed handwritten Reading exam PDF, pair it with an official or instructor Mark Scheme (or Universal AI), select attempted sections, and receive question-level marks, revision focus & an annotated Marked PDF.';
+      ? 'Upload your completed handwritten Listening exam PDF, pair it with its matching official or instructor Mark Scheme (9280/L), select attempted tasks (Tasks 1–5 · 40 marks), and receive sound-based spelling grading & an annotated Marked PDF.'
+      : 'Upload your completed handwritten Reading exam PDF, pair it with its matching official or instructor Mark Scheme (9280/R), select attempted sections, and receive question-level marks, revision focus & an annotated Marked PDF.';
 
   const tags = isWriting
     ? [
@@ -59,13 +59,13 @@ export function PaperGraderSkillWidget({
       ]
     : isListening
       ? [
-          'Mark Scheme Library + AI Fallback',
+          'Verified Mark Scheme Required',
           'Selective Tasks 1–5 (40 Marks)',
           'Sound-Based Spelling Rules',
           '3-Zone Examiner Marked PDF'
         ]
       : [
-          'Mark Scheme Library + AI Fallback',
+          'Verified Mark Scheme Required',
           'Selective EX 1–4 Cost Control',
           'Question-by-Question Notes',
           '3-Zone Examiner Marked PDF'

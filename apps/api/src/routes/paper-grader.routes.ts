@@ -7,7 +7,10 @@ import { adminAuthMiddleware, isExplicitAdminAuthorized } from '../middleware/ad
 import { requireAuth, requireRole } from '../middleware/auth.middleware.js';
 import { prisma } from '../lib/prisma.js';
 import { HttpError } from '../services/exercise.service.js';
-import { gradeUniversalPaperSubmission } from '../services/paper-grader.service.js';
+import {
+  gradeUniversalPaperSubmission,
+  preflightUniversalPaper
+} from '../services/paper-grader.service.js';
 import {
   createReadingMarkScheme,
   createUniversalPromptExercise,
@@ -118,6 +121,52 @@ router.get('/config/:skill', async (req: Request, res: Response, next: NextFunct
 });
 
 router.post(
+  '/preflight',
+  requireAuth,
+  singlePdfUpload('pdf'),
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const authUser = res.locals.authUser as User;
+      if (authUser.accountStatus !== 'ACTIVE') {
+        throw new HttpError(403, 'Your account must be active to verify exam papers.', 'ACCOUNT_NOT_ACTIVE');
+      }
+
+      if (!req.file?.buffer) {
+        throw new HttpError(400, 'Please attach a PDF file to verify.', 'PDF_REQUIRED');
+      }
+
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const skill = parseSkillParam(typeof body.skill === 'string' ? body.skill : '');
+      const instructorId =
+        typeof body.instructorId === 'string' && body.instructorId.trim()
+          ? body.instructorId.trim()
+          : null;
+      const markSchemeId =
+        typeof body.markSchemeId === 'string' && body.markSchemeId.trim()
+          ? body.markSchemeId.trim()
+          : null;
+
+      const data = await preflightUniversalPaper({
+        user: authUser,
+        skill,
+        pdfBuffer: req.file.buffer,
+        fileName: req.file.originalname || `paper-${skill.toLowerCase()}.pdf`,
+        instructorId,
+        markSchemeId,
+        isAdminOverride: isExplicitAdminAuthorized(req, res)
+      });
+
+      res.json({
+        success: true,
+        data
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.post(
   '/submit',
   requireAuth,
   singlePdfUpload('pdf'),
@@ -143,6 +192,8 @@ router.post(
         typeof body.markSchemeId === 'string' && body.markSchemeId.trim()
           ? body.markSchemeId.trim()
           : null;
+      const confirmUnreadablePaperCode =
+        body.confirmUnreadablePaperCode === true || body.confirmUnreadablePaperCode === 'true';
 
       const data = await gradeUniversalPaperSubmission({
         user: authUser,
@@ -152,6 +203,7 @@ router.post(
         fileName: req.file.originalname || `paper-${skill.toLowerCase()}.pdf`,
         instructorId,
         markSchemeId,
+        confirmUnreadablePaperCode,
         isAdminOverride: isExplicitAdminAuthorized(req, res)
       });
 

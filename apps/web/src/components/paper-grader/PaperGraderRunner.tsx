@@ -72,48 +72,53 @@ function normalizePaperCodeClient(raw: string | null | undefined): string {
     .replace(/[^A-Z0-9]/g, '');
 }
 
-const MONTH_NAME_TO_TOKEN_CLIENT: Record<string, string> = {
-  JANUARY: 'JAN',
-  JAN: 'JAN',
-  FEBRUARY: 'FEB',
-  FEB: 'FEB',
-  MARCH: 'MAR',
-  MAR: 'MAR',
-  APRIL: 'APR',
-  APR: 'APR',
-  MAY: 'MAY',
-  JUNE: 'JUN',
-  JUN: 'JUN',
-  JULY: 'JUL',
-  JUL: 'JUL',
-  AUGUST: 'AUG',
-  AUG: 'AUG',
-  SEPTEMBER: 'SEP',
-  SEPT: 'SEP',
-  SEP: 'SEP',
-  OCTOBER: 'OCT',
-  OCT: 'OCT',
-  NOVEMBER: 'NOV',
-  NOV: 'NOV',
-  DECEMBER: 'DEC',
-  DEC: 'DEC'
-};
+const MONTH_ENTRIES_ORDERED_CLIENT: ReadonlyArray<readonly [string, string]> = [
+  ['JUNE', 'JUN'],
+  ['JUN', 'JUN'],
+  ['NOVEMBER', 'NOV'],
+  ['NOV', 'NOV'],
+  ['JANUARY', 'JAN'],
+  ['JAN', 'JAN'],
+  ['FEBRUARY', 'FEB'],
+  ['FEB', 'FEB'],
+  ['MARCH', 'MAR'],
+  ['MAR', 'MAR'],
+  ['APRIL', 'APR'],
+  ['APR', 'APR'],
+  ['MAY', 'MAY'],
+  ['JULY', 'JUL'],
+  ['JUL', 'JUL'],
+  ['AUGUST', 'AUG'],
+  ['AUG', 'AUG'],
+  ['SEPTEMBER', 'SEP'],
+  ['SEPT', 'SEP'],
+  ['SEP', 'SEP'],
+  ['OCTOBER', 'OCT'],
+  ['OCT', 'OCT'],
+  ['DECEMBER', 'DEC'],
+  ['DEC', 'DEC']
+];
 
 function extractSessionTokenClient(
   rawCode: string | null | undefined,
-  examSession?: string | null
+  examSession?: string | null,
+  title?: string | null
 ): string | null {
   const norm = normalizePaperCodeClient(rawCode);
   const direct = norm.match(/(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)(\d{2})/);
   if (direct) {
     return `${direct[1]}${direct[2]}`;
   }
-  if (examSession && examSession.trim()) {
-    const upper = examSession.toUpperCase();
+  for (const candidate of [rawCode, examSession, title]) {
+    if (!candidate || !candidate.trim()) continue;
+    const upper = candidate.toUpperCase();
+    if (/\b(?:SPECIMEN|SAMPLE)\b/.test(upper)) {
+      return 'SPECIMEN';
+    }
     const yearMatch = upper.match(/20(\d{2})|\b(\d{2})\b/);
     const yr = yearMatch?.[1] ?? yearMatch?.[2];
     if (yr) {
-      for (const [monthWord, token] of Object.entries(MONTH_NAME_TO_TOKEN_CLIENT)) {
+      for (const [monthWord, token] of MONTH_ENTRIES_ORDERED_CLIENT) {
         if (new RegExp(`\\b${monthWord}\\b`).test(upper)) {
           return `${token}${yr}`;
         }
@@ -128,7 +133,7 @@ function doesMarkSchemeMatchDetectedPaperClient(
   ms: ReadingMarkSchemeView
 ): boolean {
   const detSession = extractSessionTokenClient(detectedPaperCode);
-  const msSession = extractSessionTokenClient(ms.paperCode, ms.examSession);
+  const msSession = extractSessionTokenClient(ms.paperCode, ms.examSession, ms.title);
   if (detSession && msSession) {
     return detSession === msSession;
   }
@@ -223,11 +228,13 @@ export function PaperGraderRunner({ skill }: PaperGraderRunnerProps): React.Reac
     }
   }, [skill, resolvedInstructorId]);
 
+  const userId = user?.id ?? null;
+
   useEffect(() => {
-    if (!authLoading && user) {
+    if (!authLoading && userId) {
       void loadConfig();
     }
-  }, [authLoading, user, loadConfig]);
+  }, [authLoading, userId, loadConfig]);
 
   useEffect(() => {
     if (!isSubmitting) {
@@ -287,7 +294,7 @@ export function PaperGraderRunner({ skill }: PaperGraderRunnerProps): React.Reac
 
   const handlePickedFile = (file: File | undefined): void => {
     setSubmitError(null);
-    if (!file) return;
+    if (!file || isLoadingConfig) return;
     const isPdf =
       file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
     if (!isPdf) {
@@ -307,10 +314,24 @@ export function PaperGraderRunner({ skill }: PaperGraderRunnerProps): React.Reac
     if (skill === 'WRITING') return preflightResult;
     if (
       preflightResult.status === 'wrong_skill' ||
-      preflightResult.status === 'no_mark_schemes' ||
       preflightResult.status === 'unreadable'
     ) {
       return preflightResult;
+    }
+
+    if (preflightResult.status === 'no_mark_schemes') {
+      if (filteredMarkSchemes.length === 0) {
+        return preflightResult;
+      }
+      if (!preflightResult.detectedPaperCode) {
+        return {
+          ...preflightResult,
+          status: 'unreadable',
+          requiresConfirmation: true,
+          message:
+            'Could not read the exam session code from pages 1–2 (cover sheet or footer may be cropped/unclear). Confirm below that this PDF matches your selected Mark Scheme to proceed.'
+        };
+      }
     }
 
     const detected = preflightResult.detectedPaperCode;
@@ -1008,27 +1029,32 @@ export function PaperGraderRunner({ skill }: PaperGraderRunnerProps): React.Reac
             <div
               onDragOver={(e) => {
                 e.preventDefault();
-                setIsDragging(true);
+                if (!isLoadingConfig) setIsDragging(true);
               }}
               onDragLeave={() => setIsDragging(false)}
               onDrop={(e) => {
                 e.preventDefault();
                 setIsDragging(false);
-                handlePickedFile(e.dataTransfer.files?.[0]);
+                if (!isLoadingConfig) handlePickedFile(e.dataTransfer.files?.[0]);
               }}
-              onClick={() => fileInputRef.current?.click()}
+              onClick={() => {
+                if (!isLoadingConfig) fileInputRef.current?.click();
+              }}
               role="button"
-              tabIndex={0}
+              tabIndex={isLoadingConfig ? -1 : 0}
+              aria-disabled={isLoadingConfig}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
+                if (!isLoadingConfig && (e.key === 'Enter' || e.key === ' ')) {
                   e.preventDefault();
                   fileInputRef.current?.click();
                 }
               }}
-              className={`cursor-pointer rounded-2xl border-2 border-dashed px-6 py-10 text-center transition ${
-                isDragging
-                  ? 'border-zinc-950 bg-zinc-100/80'
-                  : 'border-zinc-300 bg-white/60 hover:border-zinc-500 hover:bg-white'
+              className={`rounded-2xl border-2 border-dashed px-6 py-10 text-center transition ${
+                isLoadingConfig
+                  ? 'cursor-not-allowed border-zinc-200 bg-zinc-50/70 opacity-60'
+                  : isDragging
+                    ? 'cursor-pointer border-zinc-950 bg-zinc-100/80'
+                    : 'cursor-pointer border-zinc-300 bg-white/60 hover:border-zinc-500 hover:bg-white'
               }`}
             >
               <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-zinc-950 text-white">

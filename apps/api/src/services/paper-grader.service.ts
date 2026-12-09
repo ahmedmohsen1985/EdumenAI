@@ -294,36 +294,37 @@ function extractPaperSkillFromCode(
   return null;
 }
 
-const MONTH_NAME_TO_TOKEN: Record<string, string> = {
-  JANUARY: 'JAN',
-  JAN: 'JAN',
-  FEBRUARY: 'FEB',
-  FEB: 'FEB',
-  MARCH: 'MAR',
-  MAR: 'MAR',
-  APRIL: 'APR',
-  APR: 'APR',
-  MAY: 'MAY',
-  JUNE: 'JUN',
-  JUN: 'JUN',
-  JULY: 'JUL',
-  JUL: 'JUL',
-  AUGUST: 'AUG',
-  AUG: 'AUG',
-  SEPTEMBER: 'SEP',
-  SEPT: 'SEP',
-  SEP: 'SEP',
-  OCTOBER: 'OCT',
-  OCT: 'OCT',
-  NOVEMBER: 'NOV',
-  NOV: 'NOV',
-  DECEMBER: 'DEC',
-  DEC: 'DEC'
-};
+const MONTH_ENTRIES_ORDERED: ReadonlyArray<readonly [string, string]> = [
+  ['JUNE', 'JUN'],
+  ['JUN', 'JUN'],
+  ['NOVEMBER', 'NOV'],
+  ['NOV', 'NOV'],
+  ['JANUARY', 'JAN'],
+  ['JAN', 'JAN'],
+  ['FEBRUARY', 'FEB'],
+  ['FEB', 'FEB'],
+  ['MARCH', 'MAR'],
+  ['MAR', 'MAR'],
+  ['APRIL', 'APR'],
+  ['APR', 'APR'],
+  ['MAY', 'MAY'],
+  ['JULY', 'JUL'],
+  ['JUL', 'JUL'],
+  ['AUGUST', 'AUG'],
+  ['AUG', 'AUG'],
+  ['SEPTEMBER', 'SEP'],
+  ['SEPT', 'SEP'],
+  ['SEP', 'SEP'],
+  ['OCTOBER', 'OCT'],
+  ['OCT', 'OCT'],
+  ['DECEMBER', 'DEC'],
+  ['DEC', 'DEC']
+];
 
 function extractSessionToken(
   rawCode: string | null | undefined,
-  examSession?: string | null
+  examSession?: string | null,
+  title?: string | null
 ): string | null {
   const sessionRegex = /(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)(\d{2})/;
   const norm = normalizePaperCode(rawCode);
@@ -332,12 +333,16 @@ function extractSessionToken(
     return `${direct[1]}${direct[2]}`;
   }
 
-  if (examSession && examSession.trim()) {
-    const upper = examSession.toUpperCase();
+  for (const candidate of [rawCode, examSession, title]) {
+    if (!candidate || !candidate.trim()) continue;
+    const upper = candidate.toUpperCase();
+    if (/\b(?:SPECIMEN|SAMPLE)\b/.test(upper)) {
+      return 'SPECIMEN';
+    }
     const yearMatch = upper.match(/20(\d{2})|\b(\d{2})\b/);
     const yr = yearMatch?.[1] ?? yearMatch?.[2];
     if (yr) {
-      for (const [monthWord, token] of Object.entries(MONTH_NAME_TO_TOKEN)) {
+      for (const [monthWord, token] of MONTH_ENTRIES_ORDERED) {
         if (new RegExp(`\\b${monthWord}\\b`).test(upper)) {
           return `${token}${yr}`;
         }
@@ -380,7 +385,7 @@ function doesMarkSchemeMatchDetectedPaper(
   if (detSkill && detSkill !== skill) return false;
 
   const detSession = extractSessionToken(detectedPaperCode);
-  const msSession = extractSessionToken(ms.paperCode, ms.examSession);
+  const msSession = extractSessionToken(ms.paperCode, ms.examSession, ms.title);
   if (detSession && msSession) {
     return detSession === msSession;
   }

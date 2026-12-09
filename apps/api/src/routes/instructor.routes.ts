@@ -16,7 +16,8 @@ import {
   listExercisesForInstructor,
   publishExerciseInstructor,
   saveClonedExerciseConfigInstructor,
-  saveExerciseDraftInstructor
+  saveExerciseDraftInstructor,
+  setExerciseVisibilityInstructor
 } from '../services/exercise.service.js';
 import {
   getInstructorOverviewStats,
@@ -239,6 +240,16 @@ router.post('/exercises/:code/duplicate', async (req: Request, res: Response, ne
       req.body
     );
     res.status(201).json({ success: true, data: duplicated });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/exercises/:code/visibility', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const reqUser = res.locals.authUser as User;
+    const data = await setExerciseVisibilityInstructor(reqUser.id, req.params.code ?? '', req.body);
+    res.json({ success: true, data });
   } catch (err) {
     next(err);
   }

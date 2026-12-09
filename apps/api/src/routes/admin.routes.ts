@@ -20,7 +20,8 @@ import {
   getExerciseAdmin,
   listAllExercisesAdmin,
   publishExerciseAdmin,
-  saveExerciseDraftAdmin
+  saveExerciseDraftAdmin,
+  setExerciseVisibilityAdmin
 } from '../services/exercise.service.js';
 import {
   clearAiProviderApiKey,
@@ -195,6 +196,16 @@ router.post('/exercises/:code/publish', async (req: Request, res: Response, next
     const code = String(req.params.code || '');
     const parsedBody = PublishExerciseBodySchema.parse(req.body);
     const data = await publishExerciseAdmin(code, parsedBody?.versionId);
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/exercises/:code/visibility', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const code = String(req.params.code || '');
+    const data = await setExerciseVisibilityAdmin(code, req.body);
     res.json({ success: true, data });
   } catch (err) {
     next(err);

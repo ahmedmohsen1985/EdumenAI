@@ -9,6 +9,8 @@ import {
   CheckCircle2,
   Copy,
   ExternalLink,
+  Eye,
+  EyeOff,
   FileEdit,
   Layers,
   Loader2,
@@ -23,6 +25,7 @@ import {
   deleteAdminExercise,
   duplicateAdminExercise,
   fetchAdminExercises,
+  setAdminExerciseVisibility,
   type AdminExerciseSummary
 } from '../../lib/admin-exercises-api';
 import { getCached, isCacheFresh } from '../../lib/client-cache';
@@ -84,6 +87,10 @@ export function AdminExercisesList(): React.ReactElement {
   const [confirmDeleteCode, setConfirmDeleteCode] = useState<string | null>(null);
   const [deletingCode, setDeletingCode] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  // Visibility toggle state
+  const [togglingVisibilityCode, setTogglingVisibilityCode] = useState<string | null>(null);
+  const [visibilityError, setVisibilityError] = useState<string | null>(null);
 
   const loadExercises = async (options?: { silent?: boolean; force?: boolean }): Promise<void> => {
     if (!options?.silent) {
@@ -238,6 +245,28 @@ export function AdminExercisesList(): React.ReactElement {
     }
   };
 
+  const handleToggleVisibility = async (ex: AdminExerciseSummary): Promise<void> => {
+    const nextVisible = ex.isVisible === false;
+    setTogglingVisibilityCode(ex.code);
+    setVisibilityError(null);
+    try {
+      const updated = await setAdminExerciseVisibility(ex.code, nextVisible);
+      setExercises((prev) =>
+        prev.map((item) =>
+          item.code === ex.code
+            ? { ...item, isVisible: updated.isVisible ?? nextVisible }
+            : item
+        )
+      );
+    } catch (err: unknown) {
+      setVisibilityError(
+        err instanceof Error ? err.message : 'Failed to update exercise visibility.'
+      );
+    } finally {
+      setTogglingVisibilityCode(null);
+    }
+  };
+
   return (
     <PageEntrance className="space-y-6">
       {/* Header */}
@@ -298,6 +327,27 @@ export function AdminExercisesList(): React.ReactElement {
         })}
       </div>
 
+      {/* Visibility Error */}
+      {visibilityError && (
+        <div
+          role="alert"
+          className="glass-panel flex items-center justify-between gap-3 border-rose-200/80 bg-rose-50/85 px-4 py-3 text-sm text-rose-800"
+        >
+          <div className="flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0 text-rose-600" />
+            <span>{visibilityError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setVisibilityError(null)}
+            className="rounded-lg p-1 hover:bg-black/5"
+            aria-label="Dismiss error"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* Content */}
       {isLoading ? (
         <div className="glass-panel flex items-center gap-3 p-8">
@@ -338,7 +388,11 @@ export function AdminExercisesList(): React.ReactElement {
         <StaggerGrid key={skillFilter} className="grid gap-4 md:grid-cols-2">
           {filteredExercises.map((ex) => (
             <StaggerCard key={ex.id}>
-              <div className="glass-card flex h-full flex-col justify-between p-5">
+              <div
+                className={`glass-card flex h-full flex-col justify-between p-5 ${
+                  ex.isVisible === false ? 'border-dashed border-zinc-300/90 opacity-90' : ''
+                }`}
+              >
                 <div>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
@@ -384,6 +438,13 @@ export function AdminExercisesList(): React.ReactElement {
                         Draft v{ex.latestDraft.version}
                       </span>
                     )}
+
+                    {ex.isVisible === false && (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-zinc-300 bg-zinc-100/90 px-2.5 py-0.5 text-xs font-semibold text-zinc-700 whitespace-nowrap">
+                        <EyeOff className="h-3.5 w-3.5" />
+                        Hidden
+                      </span>
+                    )}
                   </div>
                 </div>
 
@@ -397,7 +458,7 @@ export function AdminExercisesList(): React.ReactElement {
                       Open Builder
                     </Link>
 
-                    {ex.activeVersion && (
+                    {ex.activeVersion && ex.isVisible !== false && (
                       <Link
                         href={`/exercises/${encodeURIComponent(ex.code)}`}
                         target="_blank"
@@ -408,6 +469,31 @@ export function AdminExercisesList(): React.ReactElement {
                         <ExternalLink className="h-3.5 w-3.5" />
                       </Link>
                     )}
+
+                    <button
+                      type="button"
+                      disabled={togglingVisibilityCode === ex.code}
+                      onClick={() => void handleToggleVisibility(ex)}
+                      title={ex.isVisible === false ? 'Show on platform' : 'Hide from platform'}
+                      aria-label={
+                        ex.isVisible === false
+                          ? `Show ${ex.title} on platform`
+                          : `Hide ${ex.title} from platform`
+                      }
+                      className={
+                        ex.isVisible === false
+                          ? 'glass-btn-secondary !p-2 !bg-zinc-900 !text-white !border-zinc-900 hover:!bg-zinc-800 disabled:opacity-60'
+                          : 'glass-btn-secondary !p-2 disabled:opacity-60'
+                      }
+                    >
+                      {togglingVisibilityCode === ex.code ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : ex.isVisible === false ? (
+                        <EyeOff className="h-4 w-4" />
+                      ) : (
+                        <Eye className="h-4 w-4" />
+                      )}
+                    </button>
 
                     <button
                       type="button"

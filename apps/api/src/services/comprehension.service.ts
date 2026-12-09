@@ -782,7 +782,8 @@ export async function submitInteractiveComprehension(params: {
   const isPreview = Boolean(params.isPreview);
   const resolved = await resolveVersionForExecution(params.exerciseCode, {
     versionId: params.versionId,
-    allowDraft: Boolean(params.allowDraft)
+    allowDraft: Boolean(params.allowDraft),
+    allowHidden: Boolean((isPreview || params.versionId) && params.allowDraft)
   });
 
   const sections = extractComprehensionSections(resolved.templateSchema);
@@ -1171,7 +1172,8 @@ async function loadInteractiveSubmissionContext(params: {
 
   const resolved = await resolveVersionForExecution(params.exerciseCode, {
     versionId: submission.promptVersionId,
-    allowDraft: true
+    allowDraft: true,
+    allowHidden: true
   });
 
   const sections = extractComprehensionSections(resolved.templateSchema);

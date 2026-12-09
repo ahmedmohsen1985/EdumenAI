@@ -292,6 +292,7 @@ model Exercise {
   description      String?
   totalMarks       Int
   integrityEnabled Boolean         @default(true)
+  isVisible        Boolean         @default(true)
   isSystemPaperTool Boolean        @default(false)
   createdAt        DateTime        @default(now())
   updatedAt        DateTime        @default(now()) @updatedAt
@@ -300,6 +301,7 @@ model Exercise {
 
   @@index([ownerId])
   @@index([sourceExerciseId])
+  @@index([isVisible])
 }
 
 model PromptVersion {

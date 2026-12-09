@@ -101,6 +101,7 @@ export interface AdminExerciseSummary {
   description: string | null;
   totalMarks: number;
   integrityEnabled: boolean;
+  isVisible: boolean;
   versionCount: number;
   activeVersion: {
     id: string;
@@ -141,6 +142,7 @@ export interface AdminExerciseDetail {
   description: string | null;
   totalMarks: number;
   integrityEnabled: boolean;
+  isVisible: boolean;
   createdAt: string;
   updatedAt: string;
   versions: AdminPromptVersionView[];
@@ -167,10 +169,12 @@ export const CreateExerciseAdminSchema = z.object({
   title: z.string().min(1).max(200),
   description: z.string().max(2000).nullable().optional(),
   totalMarks: z.number().int().positive().max(500).default(23),
-  integrityEnabled: z.boolean().default(true)
+  integrityEnabled: z.boolean().default(true),
+  isVisible: z.boolean().default(true)
 });
 
-export type CreateExerciseAdminInput = z.infer<typeof CreateExerciseAdminSchema>;
+export type CreateExerciseAdminInput = z.input<typeof CreateExerciseAdminSchema>;
+export type ParsedCreateExerciseAdminInput = z.infer<typeof CreateExerciseAdminSchema>;
 
 export const SaveExerciseDraftAdminSchema = z.object({
   title: z.string().min(1).max(200).optional(),
@@ -178,6 +182,7 @@ export const SaveExerciseDraftAdminSchema = z.object({
   skill: ExerciseSkillSchema.optional(),
   totalMarks: z.number().int().positive().max(500).optional(),
   integrityEnabled: z.boolean().optional(),
+  isVisible: z.boolean().optional(),
   templateSchema: TemplateSchema.optional(),
   promptEntries: z.array(PromptEntrySchema).optional(),
   markingSchema: z.record(z.unknown()).optional()
@@ -192,6 +197,10 @@ export const DuplicateExerciseAdminSchema = z.object({
     .max(64)
     .regex(/^[a-z0-9-]+$/, 'Exercise code must be a lowercase slug (a-z, 0-9, -).'),
   title: z.string().min(1).max(200)
+});
+
+export const UpdateExerciseVisibilitySchema = z.object({
+  isVisible: z.boolean()
 });
 
 export type DuplicateExerciseAdminInput = z.infer<typeof DuplicateExerciseAdminSchema>;
@@ -581,6 +590,7 @@ export async function listPublishedExercises(options?: {
       where: {
         ...ownerWhere,
         isSystemPaperTool: false,
+        isVisible: true,
         promptVersions: {
           some: {
             status: 'PUBLISHED',
@@ -668,7 +678,7 @@ export async function getPublishedExerciseByCode(
       }
     });
 
-    if (!exercise || exercise.isSystemPaperTool || exercise.promptVersions.length === 0) {
+    if (!exercise || exercise.isSystemPaperTool || !exercise.isVisible || exercise.promptVersions.length === 0) {
       throw new HttpError(404, `Published exercise "${code}" not found.`, 'EXERCISE_NOT_FOUND');
     }
 
@@ -754,7 +764,7 @@ export async function getPublishedExerciseByCode(
 
 export async function resolveVersionForExecution(
   code: string,
-  options: { versionId?: string; allowDraft?: boolean } = {}
+  options: { versionId?: string; allowDraft?: boolean; allowHidden?: boolean } = {}
 ): Promise<ResolvedExecutionContext> {
   const exercise = await prisma.exercise.findUnique({
     where: { code }
@@ -762,6 +772,10 @@ export async function resolveVersionForExecution(
 
   if (!exercise) {
     throw new HttpError(404, `Exercise "${code}" not found.`, 'EXERCISE_NOT_FOUND');
+  }
+
+  if (!exercise.isVisible && !options.allowHidden) {
+    throw new HttpError(404, `Published exercise "${code}" not found.`, 'EXERCISE_NOT_FOUND');
   }
 
   let version: PromptVersion | null = null;
@@ -898,6 +912,7 @@ function mapAdminExerciseSummary(ex: ExerciseSummaryRow): AdminExerciseSummary {
     description: ex.description,
     totalMarks: ex.totalMarks,
     integrityEnabled: ex.integrityEnabled,
+    isVisible: ex.isVisible,
     versionCount: ex.promptVersions.length,
     activeVersion: active
       ? {
@@ -931,6 +946,7 @@ function mapAdminExerciseDetail(ex: ExerciseWithOwnerAndVersions): AdminExercise
     description: ex.description,
     totalMarks: ex.totalMarks,
     integrityEnabled: ex.integrityEnabled,
+    isVisible: ex.isVisible,
     createdAt: ex.createdAt.toISOString(),
     updatedAt: ex.updatedAt.toISOString(),
     versions: ex.promptVersions.map((v) => mapAdminVersion(v))
@@ -982,7 +998,7 @@ export async function listAllExercisesAdmin(): Promise<AdminExerciseSummary[]> {
 
 async function createExerciseCore(
   code: string,
-  input: Omit<CreateExerciseAdminInput, 'code'>,
+  input: Omit<ParsedCreateExerciseAdminInput, 'code'>,
   ownerId: string | null
 ): Promise<AdminExerciseDetail> {
   const defaultTemplate = buildDefaultTemplateForNewExercise(input.title, input.totalMarks);
@@ -1000,7 +1016,8 @@ async function createExerciseCore(
         title: input.title,
         description: input.description ?? null,
         totalMarks: input.totalMarks,
-        integrityEnabled: input.integrityEnabled
+        integrityEnabled: input.integrityEnabled,
+        isVisible: input.isVisible
       },
       include: {
         owner: { select: OWNER_SELECT },
@@ -1111,7 +1128,8 @@ async function saveExerciseDraftCore(
       input.description !== undefined ||
       input.skill !== undefined ||
       input.totalMarks !== undefined ||
-      input.integrityEnabled !== undefined
+      input.integrityEnabled !== undefined ||
+      input.isVisible !== undefined
     ) {
       exercise = await tx.exercise.update({
         where: { id: exercise.id },
@@ -1122,7 +1140,8 @@ async function saveExerciseDraftCore(
           ...(input.totalMarks !== undefined ? { totalMarks: input.totalMarks } : {}),
           ...(input.integrityEnabled !== undefined
             ? { integrityEnabled: input.integrityEnabled }
-            : {})
+            : {}),
+          ...(input.isVisible !== undefined ? { isVisible: input.isVisible } : {})
         },
         include: {
           promptVersions: {
@@ -1495,6 +1514,7 @@ export async function listExercisesForInstructor(
       where: {
         ownerId: null,
         isSystemPaperTool: false,
+        isVisible: true,
         promptVersions: {
           some: {
             status: 'PUBLISHED',
@@ -1605,7 +1625,7 @@ export async function cloneOfficialExerciseInstructor(
     }
   });
 
-  if (!source) {
+  if (!source || !source.isVisible) {
     throw new HttpError(404, `Official exercise "${sourceCode}" not found.`, 'EXERCISE_NOT_FOUND');
   }
 
@@ -1842,7 +1862,8 @@ export async function saveClonedExerciseConfigInstructor(
         totalMarks: nextTotalMarks,
         ...(input.integrityEnabled !== undefined
           ? { integrityEnabled: input.integrityEnabled }
-          : {})
+          : {}),
+        ...(input.isVisible !== undefined ? { isVisible: input.isVisible } : {})
       }
     });
 
@@ -1938,4 +1959,65 @@ export async function deleteExerciseInstructor(
   code: string
 ): Promise<{ deleted: true; code: string }> {
   return deleteExerciseCore(code, instructorId);
+}
+
+async function setExerciseVisibilityCore(
+  code: string,
+  isVisible: boolean,
+  expectedOwnerId?: string
+): Promise<AdminExerciseDetail> {
+  const existing = await prisma.exercise.findUnique({
+    where: { code },
+    select: { id: true, ownerId: true, isSystemPaperTool: true }
+  });
+
+  if (!existing || existing.isSystemPaperTool) {
+    throw new HttpError(404, `Exercise "${code}" not found.`, 'EXERCISE_NOT_FOUND');
+  }
+
+  if (expectedOwnerId !== undefined && existing.ownerId !== expectedOwnerId) {
+    throw new HttpError(403, 'You can only update visibility for your own exercises.', 'FORBIDDEN');
+  }
+
+  const updated = await prisma.exercise.update({
+    where: { id: existing.id },
+    data: { isVisible },
+    include: {
+      owner: { select: OWNER_SELECT },
+      sourceExercise: { select: SOURCE_EXERCISE_SELECT },
+      promptVersions: {
+        orderBy: { version: 'desc' },
+        take: 3
+      }
+    }
+  });
+
+  const rawDetail = mapAdminExerciseDetail(updated);
+  const detail = rawDetail.sourceExerciseId
+    ? await buildSanitizedClonedDetail(rawDetail)
+    : rawDetail;
+
+  appCache.delPrefix('exercises:');
+  if (expectedOwnerId === undefined) {
+    appCache.set(`exercises:admin:code:${code}`, detail, 60_000);
+  }
+
+  return detail;
+}
+
+export async function setExerciseVisibilityAdmin(
+  code: string,
+  rawInput: unknown
+): Promise<AdminExerciseDetail> {
+  const input = UpdateExerciseVisibilitySchema.parse(rawInput ?? {});
+  return setExerciseVisibilityCore(code, input.isVisible);
+}
+
+export async function setExerciseVisibilityInstructor(
+  instructorId: string,
+  code: string,
+  rawInput: unknown
+): Promise<AdminExerciseDetail> {
+  const input = UpdateExerciseVisibilitySchema.parse(rawInput ?? {});
+  return setExerciseVisibilityCore(code, input.isVisible, instructorId);
 }

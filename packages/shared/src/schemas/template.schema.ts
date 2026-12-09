@@ -97,6 +97,7 @@ export const SaveClonedExerciseConfigSchema = z.object({
   contentMax: z.number().int().positive().max(500).nullable().optional(),
   languageMax: z.number().int().positive().max(500).nullable().optional(),
   integrityEnabled: z.boolean().optional(),
+  isVisible: z.boolean().optional(),
   telegramTargetIds: z.array(z.string().trim().min(1)).max(50).optional(),
   promptOverrides: z.array(ClonePromptOverrideSchema).optional()
 });

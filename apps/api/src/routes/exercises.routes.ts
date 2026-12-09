@@ -369,7 +369,8 @@ router.post(
 
       const resolved = await resolveVersionForExecution(code, {
         versionId,
-        allowDraft: Boolean(authorized || isActiveInstructor)
+        allowDraft: Boolean(authorized || isActiveInstructor),
+        allowHidden: Boolean((isPreview || versionId) && (authorized || isActiveInstructor))
       });
 
       if ((isPreview || versionId) && !authorized && resolved.exercise.ownerId !== authUser?.id) {
@@ -526,7 +527,10 @@ router.post(
     try {
       const resolved = await resolveVersionForExecution(code, {
         versionId: parsedBody.versionId,
-        allowDraft: Boolean(authorized || isActiveInstructor)
+        allowDraft: Boolean(authorized || isActiveInstructor),
+        allowHidden: Boolean(
+          (isPreview || parsedBody.versionId) && (authorized || isActiveInstructor)
+        )
       });
 
       if (
@@ -925,7 +929,8 @@ router.post(
     try {
       const resolved = await resolveVersionForExecution(code, {
         versionId,
-        allowDraft: Boolean(authorized || isActiveInstructor)
+        allowDraft: Boolean(authorized || isActiveInstructor),
+        allowHidden: Boolean((isPreview || versionId) && (authorized || isActiveInstructor))
       });
 
       if ((isPreview || versionId) && !authorized && resolved.exercise.ownerId !== authUser?.id) {

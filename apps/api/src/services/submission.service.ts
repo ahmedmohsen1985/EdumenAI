@@ -836,6 +836,7 @@ export async function getInstructorOverviewStats(
     prisma.exercise.count({
       where: {
         ownerId: instructorId,
+        isVisible: true,
         promptVersions: {
           some: {
             status: 'PUBLISHED',

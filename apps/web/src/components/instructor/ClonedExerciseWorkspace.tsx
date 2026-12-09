@@ -13,6 +13,7 @@ import {
   Award,
   CheckCircle2,
   Eye,
+  EyeOff,
   FileCode2,
   Loader2,
   Lock,
@@ -32,7 +33,8 @@ import type {
 import {
   fetchInstructorTelegram,
   publishInstructorExercise,
-  saveClonedExerciseConfig
+  saveClonedExerciseConfig,
+  setInstructorExerciseVisibility
 } from '../../lib/instructor-api';
 import { LivePreviewPane } from '../admin/builder/LivePreviewPane';
 import { PageEntrance, SlidingTabButton } from '../ui/MotionPrimitives';
@@ -96,6 +98,8 @@ export function ClonedExerciseWorkspace({
   const [integrityEnabled, setIntegrityEnabled] = useState<boolean>(
     initialDetail.integrityEnabled ?? true
   );
+  const [isVisible, setIsVisible] = useState<boolean>(initialDetail.isVisible ?? true);
+  const [isTogglingVisibility, setIsTogglingVisibility] = useState<boolean>(false);
   const [selectedTelegramIds, setSelectedTelegramIds] = useState<string[]>(
     initialDetail.cloneTelegramTargetIds ?? []
   );
@@ -122,6 +126,7 @@ export function ClonedExerciseWorkspace({
       setContentMax(detail.cloneMarksSplit?.contentMax);
       setLanguageMax(detail.cloneMarksSplit?.languageMax);
       setIntegrityEnabled(detail.integrityEnabled ?? true);
+      setIsVisible(detail.isVisible ?? true);
       setSelectedTelegramIds(detail.cloneTelegramTargetIds ?? []);
       setSlots(
         (detail.clonePromptSlots ?? []).map((slot) => ({
@@ -286,6 +291,33 @@ export function ClonedExerciseWorkspace({
     setActiveTab(nextTab);
   };
 
+  const handleToggleVisibility = async (): Promise<void> => {
+    if (isTogglingVisibility) return;
+    const nextVisible = !isVisible;
+    setIsTogglingVisibility(true);
+    setBanner(null);
+    try {
+      const updated = await setInstructorExerciseVisibility(code, nextVisible);
+      setIsVisible(updated.isVisible ?? nextVisible);
+      setExercise((prev) =>
+        prev ? { ...prev, isVisible: updated.isVisible ?? nextVisible } : updated
+      );
+      setBanner({
+        type: 'success',
+        message: (updated.isVisible ?? nextVisible)
+          ? 'Exercise is now visible on the platform.'
+          : 'Exercise hidden from the platform.'
+      });
+    } catch (err: unknown) {
+      setBanner({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Failed to update exercise visibility.'
+      });
+    } finally {
+      setIsTogglingVisibility(false);
+    }
+  };
+
   const overriddenCount = useMemo(
     () => slots.filter((slot) => slot.customContent.trim().length > 0).length,
     [slots]
@@ -349,6 +381,13 @@ export function ClonedExerciseWorkspace({
                 </span>
               )}
 
+              {!isVisible && (
+                <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-zinc-300 bg-zinc-100/90 px-2.5 py-0.5 text-[11px] font-semibold text-zinc-700">
+                  <EyeOff className="h-3 w-3" />
+                  HIDDEN
+                </span>
+              )}
+
               {isDirty && (
                 <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-amber-200/90 bg-amber-50/90 px-2.5 py-0.5 text-[11px] font-semibold text-amber-900">
                   <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
@@ -384,6 +423,33 @@ export function ClonedExerciseWorkspace({
                   <ShieldOff className="h-3.5 w-3.5 text-zinc-400" />
                 )}
                 <span>Integrity {integrityEnabled ? 'ON' : 'OFF'}</span>
+              </button>
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={isVisible}
+                disabled={isTogglingVisibility}
+                title={
+                  isVisible
+                    ? 'Visible on platform (click to hide from students)'
+                    : 'Hidden from platform (click to make visible to students)'
+                }
+                onClick={() => void handleToggleVisibility()}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors disabled:opacity-60 ${
+                  isVisible
+                    ? 'border-emerald-200/90 bg-emerald-50/90 text-emerald-800 hover:bg-emerald-100/85'
+                    : 'border-zinc-300 bg-zinc-200/80 text-zinc-800 hover:bg-zinc-200'
+                }`}
+              >
+                {isTogglingVisibility ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : isVisible ? (
+                  <Eye className="h-3.5 w-3.5 text-emerald-600" />
+                ) : (
+                  <EyeOff className="h-3.5 w-3.5 text-zinc-600" />
+                )}
+                <span>{isVisible ? 'Visible' : 'Hidden'}</span>
               </button>
 
               <button

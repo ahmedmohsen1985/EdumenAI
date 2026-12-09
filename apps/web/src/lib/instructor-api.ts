@@ -272,6 +272,23 @@ export async function deleteInstructorExercise(
   return unwrapData<{ deleted: boolean; code: string }>(res);
 }
 
+export async function setInstructorExerciseVisibility(
+  code: string,
+  isVisible: boolean
+): Promise<AdminExerciseDetail> {
+  const res = await apiFetch<unknown>(
+    `/api/instructor/exercises/${encodeURIComponent(code)}/visibility`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ isVisible })
+    }
+  );
+  const detail = unwrapData<AdminExerciseDetail>(res);
+  invalidateInstructorExerciseCaches();
+  setCached(INSTRUCTOR_CACHE_KEYS.exercise(detail.code), detail);
+  return detail;
+}
+
 export async function fetchInstructorTelegram(options?: {
   force?: boolean;
 }): Promise<InstructorTelegramData> {

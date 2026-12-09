@@ -37,6 +37,7 @@ export interface AdminExerciseSummary {
   description: string | null;
   totalMarks: number;
   integrityEnabled?: boolean;
+  isVisible?: boolean;
   versionCount: number;
   activeVersion: {
     id: string;
@@ -75,6 +76,7 @@ export interface AdminExerciseDetail {
   description: string | null;
   totalMarks: number;
   integrityEnabled?: boolean;
+  isVisible?: boolean;
   createdAt: string;
   updatedAt: string;
   versions: AdminPromptVersionView[];
@@ -92,6 +94,7 @@ export interface CreateExerciseAdminInput {
   title: string;
   description?: string | null;
   totalMarks?: number;
+  isVisible?: boolean;
 }
 
 export interface SaveExerciseDraftAdminInput {
@@ -100,6 +103,7 @@ export interface SaveExerciseDraftAdminInput {
   skill?: ExerciseSkill;
   totalMarks?: number;
   integrityEnabled?: boolean;
+  isVisible?: boolean;
   templateSchema?: TemplateConfig;
   promptEntries?: PromptEntry[];
   markingSchema?: Record<string, unknown>;
@@ -232,6 +236,25 @@ export async function deleteAdminExercise(
   invalidateCache('admin:exercise:');
   invalidateCache('admin:stats');
   invalidateCache('pub:');
+  return res.data;
+}
+
+export async function setAdminExerciseVisibility(
+  code: string,
+  isVisible: boolean
+): Promise<AdminExerciseDetail> {
+  const res = await adminFetch<{ success: true; data: AdminExerciseDetail }>(
+    `/api/admin/exercises/${encodeURIComponent(code)}/visibility`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ isVisible })
+    }
+  );
+  invalidateCache('admin:exercises');
+  invalidateCache('admin:exercise:');
+  invalidateCache('admin:stats');
+  invalidateCache('pub:');
+  setCached(ADMIN_EXERCISES_CACHE_KEYS.exercise(res.data.code), res.data);
   return res.data;
 }
 

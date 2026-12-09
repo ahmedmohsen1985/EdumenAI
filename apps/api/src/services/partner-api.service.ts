@@ -342,11 +342,13 @@ export async function getPartnerCatalog(owner: User): Promise<PartnerCatalogPayl
     owner.role === 'INSTRUCTOR'
       ? {
           isSystemPaperTool: false,
+          isVisible: true,
           OR: [{ ownerId: null }, { ownerId: owner.id }],
           promptVersions: { some: { status: 'PUBLISHED' as const, isActive: true } }
         }
       : {
           isSystemPaperTool: false,
+          isVisible: true,
           ownerId: null,
           promptVersions: { some: { status: 'PUBLISHED' as const, isActive: true } }
         };

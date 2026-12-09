@@ -32,6 +32,7 @@ import {
   ArrowLeft,
   CheckCircle2,
   Eye,
+  EyeOff,
   FileCode2,
   FileUp,
   GripVertical,
@@ -51,6 +52,7 @@ import {
   importLegacyHtmlExerciseAdmin,
   publishAdminExercise,
   saveAdminExerciseDraft,
+  setAdminExerciseVisibility,
   type AdminExerciseDetail,
   type AdminPromptVersionView
 } from '../../../lib/admin-exercises-api';
@@ -59,7 +61,8 @@ import {
   fetchInstructorTelegram,
   INSTRUCTOR_CACHE_KEYS,
   publishInstructorExercise,
-  saveInstructorExerciseDraft
+  saveInstructorExerciseDraft,
+  setInstructorExerciseVisibility
 } from '../../../lib/instructor-api';
 import { getCached, isCacheFresh } from '../../../lib/client-cache';
 import {
@@ -284,6 +287,8 @@ export function ExerciseBuilderWorkspace({
   const [description, setDescription] = useState<string>('');
   const [totalMarks, setTotalMarks] = useState<number>(23);
   const [integrityEnabled, setIntegrityEnabled] = useState<boolean>(true);
+  const [isVisible, setIsVisible] = useState<boolean>(true);
+  const [isTogglingVisibility, setIsTogglingVisibility] = useState<boolean>(false);
   const [templateSchema, setTemplateSchema] = useState<TemplateConfig>({
     schemaVersion: 1,
     settings: {
@@ -343,6 +348,7 @@ export function ExerciseBuilderWorkspace({
       setDescription(detail.description ?? '');
       setTotalMarks(detail.totalMarks);
       setIntegrityEnabled(detail.integrityEnabled ?? true);
+      setIsVisible(detail.isVisible ?? true);
 
       const chosen =
         preferredVersion ??
@@ -492,6 +498,35 @@ export function ExerciseBuilderWorkspace({
 
   const handleSaveDraft = async (): Promise<void> => {
     await saveDraftInternal();
+  };
+
+  const handleToggleVisibility = async (): Promise<void> => {
+    if (isTogglingVisibility) return;
+    const nextVisible = !isVisible;
+    setIsTogglingVisibility(true);
+    setStatusBanner(null);
+    try {
+      const updated = isInstructorMode
+        ? await setInstructorExerciseVisibility(code, nextVisible)
+        : await setAdminExerciseVisibility(code, nextVisible);
+      setIsVisible(updated.isVisible ?? nextVisible);
+      setExercise((prev) =>
+        prev ? { ...prev, isVisible: updated.isVisible ?? nextVisible } : updated
+      );
+      setStatusBanner({
+        type: 'success',
+        message: (updated.isVisible ?? nextVisible)
+          ? 'Exercise is now visible on the platform.'
+          : 'Exercise hidden from the platform.'
+      });
+    } catch (err: unknown) {
+      setStatusBanner({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Failed to update exercise visibility.'
+      });
+    } finally {
+      setIsTogglingVisibility(false);
+    }
   };
 
   const handleImportLegacyHtml = async (
@@ -871,6 +906,13 @@ export function ExerciseBuilderWorkspace({
               {activeVersion.status === 'DRAFT' ? 'Draft' : 'Published'} v{activeVersion.version}
             </span>
 
+            {!isVisible && (
+              <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-zinc-300 bg-zinc-100/90 px-2.5 py-0.5 text-xs font-semibold text-zinc-700">
+                <EyeOff className="h-3 w-3" />
+                Hidden
+              </span>
+            )}
+
             <span
               className="hidden max-w-[160px] truncate rounded-full border border-zinc-200/80 bg-white/60 px-2.5 py-0.5 font-mono text-[11px] text-zinc-500 xl:inline-block"
               title={exercise.code}
@@ -927,6 +969,38 @@ export function ExerciseBuilderWorkspace({
                   className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-emerald-500 ring-2 ring-emerald-50"
                 />
               )}
+            </button>
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={isVisible}
+              aria-label={
+                isVisible
+                  ? 'Exercise is visible on the platform (click to hide)'
+                  : 'Exercise is hidden from the platform (click to show)'
+              }
+              title={
+                isVisible
+                  ? 'Visible on platform (click to hide from students)'
+                  : 'Hidden from platform (click to make visible to students)'
+              }
+              disabled={isTogglingVisibility}
+              onClick={() => void handleToggleVisibility()}
+              className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-all duration-200 focus:outline-none focus-visible:ring-4 focus-visible:ring-zinc-900/15 disabled:opacity-60 ${
+                isVisible
+                  ? 'border-emerald-200/90 bg-emerald-50/90 text-emerald-700 shadow-sm hover:bg-emerald-100/85'
+                  : 'border-zinc-300 bg-zinc-200/80 text-zinc-800 hover:bg-zinc-200'
+              }`}
+            >
+              {isTogglingVisibility ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : isVisible ? (
+                <Eye className="h-3.5 w-3.5" />
+              ) : (
+                <EyeOff className="h-3.5 w-3.5" />
+              )}
+              <span>{isVisible ? 'Visible' : 'Hidden'}</span>
             </button>
 
             <button
@@ -1023,6 +1097,16 @@ export function ExerciseBuilderWorkspace({
             </span>
           </span>
         </div>
+
+        {!isVisible && (
+          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-zinc-300/80 bg-zinc-100/85 px-3 py-2 text-[11px] text-zinc-800">
+            <EyeOff className="h-3.5 w-3.5 shrink-0 text-zinc-600" />
+            <span>
+              Hidden from platform: students cannot see or access this exercise until visibility is
+              turned back on. Live Preview remains available here.
+            </span>
+          </div>
+        )}
 
         {/* Collapsible Metadata & Badges Drawer */}
         <AnimatePresence initial={false}>

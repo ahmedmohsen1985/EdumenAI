@@ -19,6 +19,7 @@ import { extractAndParseJson } from '../ai-gateway/evaluation.pipeline.js';
 import {
   AiServiceError,
   invokeAiModel,
+  isLengthTruncated,
   type InvokeAiModelParams,
   type InvokeAiModelResult
 } from '../ai-gateway/index.js';
@@ -50,6 +51,23 @@ const OCR_CHUNK_THRESHOLD = 8;
 const OCR_CHUNK_SIZE = 6;
 const AI_CONCURRENCY = 3;
 const PREFLIGHT_CACHE_TTL_MS = 15 * 60 * 1000;
+
+const PAPER_PREFLIGHT_JSON_SCHEMA: Record<string, unknown> = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['detectedPaperCode', 'detectedSkill'],
+  properties: {
+    detectedPaperCode: {
+      type: 'string',
+      description:
+        'Full Oxford AQA paper/session code like "Jun26/9280/R", "Jun22/9280/R", "Nov24/9280/L", or empty string "" if no session code is legible.'
+    },
+    detectedSkill: {
+      type: 'string',
+      enum: ['WRITING', 'READING', 'LISTENING', 'UNKNOWN']
+    }
+  }
+};
 
 export type PaperPreflightStatus =
   | 'matched'
@@ -150,11 +168,18 @@ async function invokePaperGraderJson(
   params: InvokeAiModelParams,
   usageAcc: TokenAccumulator
 ): Promise<{ parsed: Record<string, unknown>; res: InvokeAiModelResult }> {
+  let lastFinishReason: string | undefined;
+
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const isRetry = attempt > 0;
+    const retryMaxTokens =
+      isRetry && isLengthTruncated(lastFinishReason)
+        ? Math.min(16384, Math.max((params.maxOutputTokens ?? 4096) * 2, 4096))
+        : params.maxOutputTokens;
     const effectiveParams: InvokeAiModelParams = isRetry
       ? {
           ...params,
+          maxOutputTokens: retryMaxTokens,
           temperature: 0,
           userPrompt: params.userPrompt
             ? `${params.userPrompt}\n\nCRITICAL: Return ONLY one valid RFC-8259 JSON object with all newlines and quotes inside strings properly escaped, and no markdown code fences.`
@@ -163,6 +188,7 @@ async function invokePaperGraderJson(
       : params;
 
     const res = await invokeAiModel(effectiveParams);
+    lastFinishReason = res.finishReason;
     addUsage(usageAcc, res.provider, res.model, res.usage);
 
     try {
@@ -176,7 +202,12 @@ async function invokePaperGraderJson(
         throw err;
       }
       logger.warn(
-        { operationName: params.operationName, provider: res.provider, model: res.model },
+        {
+          operationName: params.operationName,
+          provider: res.provider,
+          model: res.model,
+          finishReason: res.finishReason
+        },
         '[PaperGrader] Invalid/empty AI JSON on first attempt; retrying once with strict JSON reminder'
       );
     }
@@ -706,11 +737,11 @@ async function inspectPaperIdentity(params: {
         'You inspect the first 1-2 pages of an Oxford AQA IGCSE ESL (9280) exam script PDF ONLY to identify its exam paper code and skill. Return STRICT JSON ONLY.',
       userPrompt: [
         'Inspect these opening pages and identify:',
-        '1. "detectedPaperCode": The full Oxford AQA paper/session code from the cover sheet, header, or footer barcode (for example "Jun26/9280/R", "Jun22/9280/R", "Nov24/9280/L", "Jun25/9280/W"; convert "IB/M/Jun22/9280/R" -> "Jun22/9280/R"). If NO month/year session code is clearly legible, set "detectedPaperCode" to null.',
+        '1. "detectedPaperCode": The full Oxford AQA paper/session code from the cover sheet, header, or footer barcode (for example "Jun26/9280/R", "Jun22/9280/R", "Nov24/9280/L", "Jun25/9280/W"; convert "IB/M/Jun22/9280/R" -> "Jun22/9280/R"). If NO month/year session code is clearly legible, set "detectedPaperCode" to "" (empty string).',
         '2. "detectedSkill": "WRITING" (9280/W or Writing tasks), "READING" (9280/R or Reading comprehension passages/questions), "LISTENING" (9280/L or Listening tasks), or "UNKNOWN" if completely unclear.',
         '',
         'Return STRICT JSON ONLY:',
-        '{ "detectedPaperCode": string | null, "detectedSkill": "WRITING" | "READING" | "LISTENING" | "UNKNOWN" }'
+        '{ "detectedPaperCode": "", "detectedSkill": "WRITING" | "READING" | "LISTENING" | "UNKNOWN" }'
       ].join('\n'),
       files: [
         {
@@ -719,8 +750,10 @@ async function inspectPaperIdentity(params: {
           filename: params.fileName || 'exam-preflight.pdf'
         }
       ],
+      jsonSchema: PAPER_PREFLIGHT_JSON_SCHEMA,
+      schemaName: 'paper_preflight',
       temperature: 0,
-      maxOutputTokens: 256,
+      maxOutputTokens: 2048,
       routeOverride: params.visionOverride
     },
     preflightAcc

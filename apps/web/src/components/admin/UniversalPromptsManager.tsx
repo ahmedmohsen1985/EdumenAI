@@ -894,7 +894,7 @@ export function UniversalPromptsManager(): React.ReactElement {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-zinc-950">
-            Universal Prompts & Reading Mark Schemes
+            Universal Prompts & Mark Schemes
           </h1>
           <p className="mt-1 text-sm text-zinc-600">
             Manage per-exercise OCR, Marker Protocol, and Rubric prompts so Full-Paper grading
@@ -926,7 +926,7 @@ export function UniversalPromptsManager(): React.ReactElement {
               }`}
             >
               <BookOpen className="h-3.5 w-3.5" />
-              Reading Mark Schemes Library
+              Reading & Listening Mark Schemes
             </button>
           </div>
 

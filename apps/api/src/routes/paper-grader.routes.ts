@@ -343,7 +343,7 @@ router.post(
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       if (!req.file?.buffer) {
-        throw new HttpError(400, 'Please upload a Reading Mark Scheme PDF.', 'PDF_REQUIRED');
+        throw new HttpError(400, 'Please upload a Reading or Listening Mark Scheme PDF.', 'PDF_REQUIRED');
       }
       const data = await extractReadingMarkSchemeFromPdf(
         req.file.buffer,
@@ -435,7 +435,7 @@ router.post(
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       if (!req.file?.buffer) {
-        throw new HttpError(400, 'Please upload a Reading Mark Scheme PDF.', 'PDF_REQUIRED');
+        throw new HttpError(400, 'Please upload a Reading or Listening Mark Scheme PDF.', 'PDF_REQUIRED');
       }
       const data = await extractReadingMarkSchemeFromPdf(
         req.file.buffer,

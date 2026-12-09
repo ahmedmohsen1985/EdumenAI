@@ -126,7 +126,7 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
         setExpandedSections({ 0: true });
       }
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Failed to load Reading mark schemes.');
+      setError(err instanceof Error ? err.message : 'Failed to load Reading & Listening mark schemes.');
     } finally {
       setIsLoading(false);
     }
@@ -319,7 +319,7 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
   };
 
   const handleDelete = async (scheme: ReadingMarkSchemeView): Promise<void> => {
-    if (!window.confirm(`Delete Reading Mark Scheme "${scheme.title}"?`)) return;
+    if (!window.confirm(`Delete Mark Scheme "${scheme.title}"?`)) return;
     setDeletingId(scheme.id);
     setError(null);
     setStatusMessage(null);
@@ -348,12 +348,12 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-bold tracking-tight text-zinc-950">
-            Reading Mark Schemes Library
+            Reading & Listening Mark Schemes Library
           </h2>
           <p className="mt-0.5 text-sm text-zinc-600">
             {scope === 'admin'
-              ? 'Manage official platform mark schemes visible to all students and instructors, or auto-extract from an Oxford AQA Reading MS PDF.'
-              : 'View official platform mark schemes and create private mark schemes for your enrolled students.'}
+              ? 'Manage official platform Reading & Listening mark schemes visible to all students and instructors, or auto-extract from an Oxford AQA Reading (9280/R) or Listening (9280/L) MS PDF.'
+              : 'View official Reading & Listening mark schemes and create private mark schemes for your enrolled students.'}
           </p>
         </div>
 
@@ -439,7 +439,7 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
             </div>
           ) : schemes.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-zinc-300 px-4 py-8 text-center text-xs text-zinc-500">
-              No Reading mark schemes yet. Upload an official MS PDF or create one manually.
+              No Reading or Listening mark schemes yet. Upload an official MS PDF or create one manually.
             </div>
           ) : (
             <div className="space-y-2">
@@ -511,7 +511,7 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
               <div>
                 <h3 className="text-base font-bold text-zinc-950">
                   {isCreating
-                    ? 'New Reading Mark Scheme Draft'
+                    ? 'New Mark Scheme Draft'
                     : selectedScheme?.title || 'Edit Mark Scheme'}
                 </h3>
                 <p className="text-xs text-zinc-500">
@@ -589,7 +589,7 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
                 disabled={isOfficialLocked}
                 value={draft.title}
                 onChange={(e) => setDraft((p) => ({ ...p, title: e.target.value }))}
-                placeholder="Oxford AQA 9280/R — June 2026"
+                placeholder="Oxford AQA 9280/R or 9280/L — June 2026"
                 className="w-full rounded-xl border border-zinc-900/10 bg-white/80 px-3 py-2 text-sm text-zinc-950 outline-none focus:border-zinc-950 disabled:bg-zinc-100"
               />
             </div>
@@ -603,7 +603,7 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
                 disabled={isOfficialLocked}
                 value={draft.paperCode}
                 onChange={(e) => setDraft((p) => ({ ...p, paperCode: e.target.value }))}
-                placeholder="Jun26/9280/R"
+                placeholder="Jun26/9280/R or Jun26/9280/L"
                 className="w-full rounded-xl border border-zinc-900/10 bg-white/80 px-3 py-2 font-mono text-sm text-zinc-950 outline-none focus:border-zinc-950 disabled:bg-zinc-100"
               />
             </div>

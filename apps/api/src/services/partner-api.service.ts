@@ -368,7 +368,7 @@ export async function getPartnerCatalog(owner: User): Promise<PartnerCatalogPayl
           take: 1
         }
       },
-      orderBy: [{ ownerId: 'asc' }, { createdAt: 'asc' }]
+      orderBy: [{ ownerId: 'asc' }, { sortOrder: 'asc' }, { createdAt: 'asc' }]
     }),
     listUniversalPromptExercises(undefined, { onlyActive: true }),
     prisma.readingMarkScheme.findMany({

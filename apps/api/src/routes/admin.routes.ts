@@ -20,6 +20,7 @@ import {
   getExerciseAdmin,
   listAllExercisesAdmin,
   publishExerciseAdmin,
+  reorderExercisesAdmin,
   saveExerciseDraftAdmin,
   setExerciseVisibilityAdmin
 } from '../services/exercise.service.js';
@@ -167,6 +168,15 @@ router.post('/exercises', async (req: Request, res: Response, next: NextFunction
   try {
     const data = await createExerciseAdmin(req.body);
     res.status(201).json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.put('/exercises/reorder', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const data = await reorderExercisesAdmin(req.body);
+    res.json({ success: true, data });
   } catch (err) {
     next(err);
   }

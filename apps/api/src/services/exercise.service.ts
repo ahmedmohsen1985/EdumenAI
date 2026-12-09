@@ -42,6 +42,7 @@ export interface PublishedExerciseSummary {
   description: string | null;
   totalMarks: number;
   integrityEnabled: boolean;
+  sortOrder: number;
   owner: PublishedExerciseOwner | null;
   activeVersion: {
     id: string;
@@ -65,6 +66,7 @@ export interface PublishedExerciseDetail {
   description: string | null;
   totalMarks: number;
   integrityEnabled: boolean;
+  sortOrder: number;
   owner: PublishedExerciseOwner | null;
   activeVersion: {
     id: string;
@@ -102,6 +104,7 @@ export interface AdminExerciseSummary {
   totalMarks: number;
   integrityEnabled: boolean;
   isVisible: boolean;
+  sortOrder: number;
   versionCount: number;
   activeVersion: {
     id: string;
@@ -143,6 +146,7 @@ export interface AdminExerciseDetail {
   totalMarks: number;
   integrityEnabled: boolean;
   isVisible: boolean;
+  sortOrder: number;
   createdAt: string;
   updatedAt: string;
   versions: AdminPromptVersionView[];
@@ -201,6 +205,10 @@ export const DuplicateExerciseAdminSchema = z.object({
 
 export const UpdateExerciseVisibilitySchema = z.object({
   isVisible: z.boolean()
+});
+
+export const ReorderExercisesSchema = z.object({
+  orderedIds: z.array(z.string().min(1)).min(1).max(500)
 });
 
 export type DuplicateExerciseAdminInput = z.infer<typeof DuplicateExerciseAdminSchema>;
@@ -620,7 +628,7 @@ export async function listPublishedExercises(options?: {
           take: 1
         }
       },
-      orderBy: { createdAt: 'asc' }
+      orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }]
     });
 
     return exercises
@@ -635,6 +643,7 @@ export async function listPublishedExercises(options?: {
           description: ex.description,
           totalMarks: ex.totalMarks,
           integrityEnabled: ex.integrityEnabled,
+          sortOrder: ex.sortOrder,
           owner: ex.owner
             ? {
                 id: ex.owner.id,
@@ -703,6 +712,7 @@ export async function getPublishedExerciseByCode(
       description: exercise.description,
       totalMarks: exercise.totalMarks,
       integrityEnabled: exercise.integrityEnabled,
+      sortOrder: exercise.sortOrder,
       owner: exercise.owner
         ? {
             id: exercise.owner.id,
@@ -913,6 +923,7 @@ function mapAdminExerciseSummary(ex: ExerciseSummaryRow): AdminExerciseSummary {
     totalMarks: ex.totalMarks,
     integrityEnabled: ex.integrityEnabled,
     isVisible: ex.isVisible,
+    sortOrder: ex.sortOrder,
     versionCount: ex.promptVersions.length,
     activeVersion: active
       ? {
@@ -947,6 +958,7 @@ function mapAdminExerciseDetail(ex: ExerciseWithOwnerAndVersions): AdminExercise
     totalMarks: ex.totalMarks,
     integrityEnabled: ex.integrityEnabled,
     isVisible: ex.isVisible,
+    sortOrder: ex.sortOrder,
     createdAt: ex.createdAt.toISOString(),
     updatedAt: ex.updatedAt.toISOString(),
     versions: ex.promptVersions.map((v) => mapAdminVersion(v))
@@ -989,7 +1001,7 @@ export async function listAllExercisesAdmin(): Promise<AdminExerciseSummary[]> {
           orderBy: { version: 'desc' }
         }
       },
-      orderBy: { createdAt: 'asc' }
+      orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }]
     });
 
     return exercises.map(mapAdminExerciseSummary);
@@ -1008,6 +1020,11 @@ async function createExerciseCore(
   }) as unknown as Prisma.InputJsonValue;
 
   const created = await prisma.$transaction(async (tx) => {
+    const maxOrder = await tx.exercise.aggregate({
+      where: { isSystemPaperTool: false },
+      _max: { sortOrder: true }
+    });
+
     const exercise = await tx.exercise.create({
       data: {
         ownerId,
@@ -1017,7 +1034,8 @@ async function createExerciseCore(
         description: input.description ?? null,
         totalMarks: input.totalMarks,
         integrityEnabled: input.integrityEnabled,
-        isVisible: input.isVisible
+        isVisible: input.isVisible,
+        sortOrder: (maxOrder._max.sortOrder ?? 0) + 1
       },
       include: {
         owner: { select: OWNER_SELECT },
@@ -1432,6 +1450,11 @@ async function duplicateExerciseCore(
     (buildMarkingJsonSchema({ totalMax: source.totalMarks }) as unknown as Prisma.InputJsonValue);
 
   const created = await prisma.$transaction(async (tx) => {
+    const maxOrder = await tx.exercise.aggregate({
+      where: { isSystemPaperTool: false },
+      _max: { sortOrder: true }
+    });
+
     const exercise = await tx.exercise.create({
       data: {
         ownerId: options.newOwnerId,
@@ -1441,7 +1464,8 @@ async function duplicateExerciseCore(
         title: title.trim(),
         description: source.description,
         totalMarks: source.totalMarks,
-        integrityEnabled: source.integrityEnabled
+        integrityEnabled: source.integrityEnabled,
+        sortOrder: (maxOrder._max.sortOrder ?? 0) + 1
       },
       include: {
         owner: { select: OWNER_SELECT },
@@ -1508,7 +1532,7 @@ export async function listExercisesForInstructor(
           orderBy: { version: 'desc' }
         }
       },
-      orderBy: { createdAt: 'desc' }
+      orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }]
     }),
     prisma.exercise.findMany({
       where: {
@@ -1538,7 +1562,7 @@ export async function listExercisesForInstructor(
           take: 1
         }
       },
-      orderBy: { createdAt: 'asc' }
+      orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }]
     })
   ]);
 
@@ -1556,6 +1580,7 @@ export async function listExercisesForInstructor(
           description: ex.description,
           totalMarks: ex.totalMarks,
           integrityEnabled: ex.integrityEnabled,
+          sortOrder: ex.sortOrder,
           owner: mapOwner(ex.owner),
           activeVersion: {
             id: active.id,
@@ -1669,6 +1694,11 @@ export async function cloneOfficialExerciseInstructor(
   });
 
   const created = await prisma.$transaction(async (tx) => {
+    const maxOrder = await tx.exercise.aggregate({
+      where: { isSystemPaperTool: false },
+      _max: { sortOrder: true }
+    });
+
     const exercise = await tx.exercise.create({
       data: {
         ownerId: instructorId,
@@ -1678,7 +1708,8 @@ export async function cloneOfficialExerciseInstructor(
         title: input.title,
         description: source.description,
         totalMarks: source.totalMarks,
-        integrityEnabled: source.integrityEnabled
+        integrityEnabled: source.integrityEnabled,
+        sortOrder: (maxOrder._max.sortOrder ?? 0) + 1
       },
       include: {
         owner: { select: OWNER_SELECT },
@@ -2020,4 +2051,34 @@ export async function setExerciseVisibilityInstructor(
 ): Promise<AdminExerciseDetail> {
   const input = UpdateExerciseVisibilitySchema.parse(rawInput ?? {});
   return setExerciseVisibilityCore(code, input.isVisible, instructorId);
+}
+
+export async function reorderExercisesAdmin(rawInput: unknown): Promise<AdminExerciseSummary[]> {
+  const input = ReorderExercisesSchema.parse(rawInput ?? {});
+  const uniqueIds = Array.from(new Set(input.orderedIds));
+
+  await prisma.$transaction(async (tx) => {
+    const existing = await tx.exercise.findMany({
+      where: { id: { in: uniqueIds }, isSystemPaperTool: false },
+      select: { id: true }
+    });
+    const existingSet = new Set(existing.map((item) => item.id));
+    const validIds = uniqueIds.filter((id) => existingSet.has(id));
+
+    if (validIds.length === 0) {
+      throw new HttpError(400, 'No valid exercises provided for reordering.', 'INVALID_EXERCISE_ORDER');
+    }
+
+    await Promise.all(
+      validIds.map((id, idx) =>
+        tx.exercise.update({
+          where: { id },
+          data: { sortOrder: idx + 1 }
+        })
+      )
+    );
+  }, TX_OPTIONS);
+
+  appCache.delPrefix('exercises:');
+  return listAllExercisesAdmin();
 }

@@ -38,6 +38,7 @@ export interface AdminExerciseSummary {
   totalMarks: number;
   integrityEnabled?: boolean;
   isVisible?: boolean;
+  sortOrder?: number;
   versionCount: number;
   activeVersion: {
     id: string;
@@ -77,6 +78,7 @@ export interface AdminExerciseDetail {
   totalMarks: number;
   integrityEnabled?: boolean;
   isVisible?: boolean;
+  sortOrder?: number;
   createdAt: string;
   updatedAt: string;
   versions: AdminPromptVersionView[];
@@ -274,6 +276,23 @@ export async function duplicateAdminExercise(
   invalidateCache('admin:stats');
   invalidateCache('pub:');
   setCached(ADMIN_EXERCISES_CACHE_KEYS.exercise(res.data.code), res.data);
+  return res.data;
+}
+
+export async function reorderAdminExercises(
+  orderedIds: string[]
+): Promise<AdminExerciseSummary[]> {
+  const res = await adminFetch<{ success: true; data: AdminExerciseSummary[] }>(
+    '/api/admin/exercises/reorder',
+    {
+      method: 'PUT',
+      body: JSON.stringify({ orderedIds })
+    }
+  );
+  invalidateCache('admin:exercises');
+  invalidateCache('admin:exercise:');
+  invalidateCache('pub:');
+  setCached(ADMIN_EXERCISES_CACHE_KEYS.exercises, res.data);
   return res.data;
 }
 

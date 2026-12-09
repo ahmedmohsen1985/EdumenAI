@@ -293,6 +293,7 @@ model Exercise {
   totalMarks       Int
   integrityEnabled Boolean         @default(true)
   isVisible        Boolean         @default(true)
+  sortOrder        Int             @default(0)
   isSystemPaperTool Boolean        @default(false)
   createdAt        DateTime        @default(now())
   updatedAt        DateTime        @default(now()) @updatedAt
@@ -302,6 +303,7 @@ model Exercise {
   @@index([ownerId])
   @@index([sourceExerciseId])
   @@index([isVisible])
+  @@index([sortOrder, createdAt])
 }
 
 model PromptVersion {

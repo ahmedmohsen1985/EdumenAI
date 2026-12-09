@@ -211,6 +211,7 @@ export interface PublishedExerciseSummary {
   };
   owner?: { id: string; name: string | null; school: string | null } | null;
   integrityEnabled?: boolean;
+  sortOrder?: number;
 }
 
 export interface PublishedExerciseDetail extends PublishedExerciseSummary {

@@ -521,9 +521,14 @@ export function ExerciseBuilderWorkspace({
         imported.exercise.versions.find((v) => v.status === 'DRAFT')?.templateSchema.blocks
           .length ??
         0;
+      const stats = imported.stats;
+      const statsLabel =
+        stats && typeof stats.skill === 'string' && typeof stats.totalMarks === 'number'
+          ? `${stats.skill} · ${stats.totalMarks} marks · `
+          : '';
       setStatusBanner({
         type: 'success',
-        message: `Imported "${file.name}" into Draft (${blockCount} blocks loaded).`
+        message: `Imported "${file.name}" into Draft (${statsLabel}${blockCount} blocks loaded).`
       });
     } catch (err: unknown) {
       setStatusBanner({
@@ -949,7 +954,7 @@ export function ExerciseBuilderWorkspace({
                   onClick={() => legacyHtmlInputRef.current?.click()}
                   disabled={isSaving || isPublishing || isImportingHtml}
                   className="glass-btn-secondary !inline-flex !items-center !gap-1.5 !px-3 !py-2 !text-xs disabled:opacity-60"
-                  title="Import a legacy Reading or Listening HTML assessment into this draft"
+                  title="Import a legacy Reading, Listening, or Writing (Exercise 1-4) HTML worksheet into this draft"
                 >
                   {isImportingHtml ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />

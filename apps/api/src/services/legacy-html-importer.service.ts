@@ -4,7 +4,9 @@ import {
   ComprehensionPartSchema,
   ComprehensionQuestionSchema,
   ComprehensionSectionPropsSchema,
+  DEFAULT_TASK_EXTRACTION_PROMPT,
   ListeningAudioPlayerPropsSchema,
+  PromptEntrySchema,
   TemplateSchema,
   type AudioExtractCue,
   type ComprehensionOption,
@@ -63,6 +65,21 @@ function stripLegacyBranding(input: string): string {
     .trim();
 }
 
+function stripLegacyBrandingMultiline(input: string): string {
+  return String(input || '')
+    .replace(/\r\n/g, '\n')
+    .replace(/EdumenAI\s+powered\s+by\s+EDUMENIA/gi, 'EdumenAI')
+    .replace(/EDUMENIA\s*&\s*EdumenAI/gi, 'EdumenAI')
+    .replace(/\bEDUMENIA\b/gi, 'EdumenAI')
+    .replace(/https?:\/\/(?:www\.)?theigcourses\.com[^\s"'<>]*/gi, '')
+    .replace(/(?:www\.)?theigcourses\.com/gi, '')
+    .replace(/Teacher:\s*Mr\.?\s*Mohamed\s+AbdelSalam/gi, '')
+    .replace(/Mr\.?\s*Mohamed\s+AbdelSalam/gi, 'Examiner')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 function decodeHtmlEntities(text: string): string {
   return text
     .replace(/&amp;/g, '&')
@@ -85,6 +102,100 @@ function extractJsNumberConst(html: string, constName: string): number | null {
   if (!match?.[1]) return null;
   const num = Number.parseInt(match[1], 10);
   return Number.isFinite(num) && num > 0 ? num : null;
+}
+
+function scanQuotedJsStringEnd(source: string, openQuoteIdx: number, quote: "'" | '"' | '`'): number {
+  let escaped = false;
+  for (let i = openQuoteIdx + 1; i < source.length; i += 1) {
+    const ch = source[i]!;
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (ch === '\\') {
+      escaped = true;
+      continue;
+    }
+    if (quote === '`' && ch === '$' && source[i + 1] === '{') {
+      const exprEnd = scanJsTemplateExprEnd(source, i + 2);
+      if (exprEnd === -1) return -1;
+      i = exprEnd;
+      continue;
+    }
+    if (ch === quote) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+function scanJsTemplateExprEnd(source: string, startAfterBraceIdx: number): number {
+  let depth = 1;
+  for (let i = startAfterBraceIdx; i < source.length; i += 1) {
+    const ch = source[i]!;
+    if (ch === "'" || ch === '"' || ch === '`') {
+      const end = scanQuotedJsStringEnd(source, i, ch);
+      if (end === -1) return -1;
+      i = end;
+      continue;
+    }
+    if (ch === '{') {
+      depth += 1;
+    } else if (ch === '}') {
+      depth -= 1;
+      if (depth === 0) {
+        return i;
+      }
+    }
+  }
+  return -1;
+}
+
+function scanJsTemplateLiteralFrom(
+  source: string,
+  openBacktickIdx: number
+): { raw: string; closeIdx: number } | null {
+  if (source[openBacktickIdx] !== '`') return null;
+  const closeIdx = scanQuotedJsStringEnd(source, openBacktickIdx, '`');
+  if (closeIdx <= openBacktickIdx) return null;
+  const raw = source
+    .slice(openBacktickIdx + 1, closeIdx)
+    .replace(/\\`/g, '`')
+    .replace(/\\\$\{/g, '${')
+    .replace(/\\\\/g, '\\');
+  return { raw, closeIdx };
+}
+
+function extractAllJsTemplateLiteralsByPattern(
+  html: string,
+  declPattern: RegExp
+): Array<{ name: string; content: string }> {
+  const flags = declPattern.flags.includes('g') ? declPattern.flags : `${declPattern.flags}g`;
+  const rx = new RegExp(declPattern.source, flags);
+  const results: Array<{ name: string; content: string }> = [];
+  let match: RegExpExecArray | null;
+
+  while ((match = rx.exec(html)) !== null) {
+    const openBacktickIdx = match.index + match[0].length - 1;
+    const scanned = scanJsTemplateLiteralFrom(html, openBacktickIdx);
+    if (!scanned) continue;
+    results.push({
+      name: (match[1] ?? '').trim(),
+      content: scanned.raw
+    });
+    if (scanned.closeIdx + 1 > rx.lastIndex) {
+      rx.lastIndex = scanned.closeIdx + 1;
+    }
+  }
+
+  return results;
+}
+
+function extractLongestJsTemplateLiteralByPattern(html: string, declPattern: RegExp): string | null {
+  const matches = extractAllJsTemplateLiteralsByPattern(html, declPattern);
+  if (matches.length === 0) return null;
+  matches.sort((a, b) => b.content.length - a.content.length);
+  return matches[0]!.content;
 }
 
 function extractBalancedArrayLiteral(source: string, startBracketIdx: number): string | null {
@@ -403,12 +514,467 @@ function extractInlineAudioDataUrl(
   return buffer.length > 0 ? { mimeType, buffer } : null;
 }
 
+// ---------------------------------------------------------------------------
+// Writing (Oxford AQA 9280/W Exercise 1-4) legacy worksheet support
+// ---------------------------------------------------------------------------
+
+const WRITING_OCR_OVERRIDE = `## EDUMENAI OUTPUT OVERRIDE (this section wins over every earlier rule about markers or output format)
+Return the result in the system's structured JSON schema. In the "transcription" field: omit crossed-out text entirely; place student insertions inline in their intended position without markers; do not output [?word?], [?], [case?], [punctuation?], [unclear: ...] or PAGE_TYPE tags, give the most likely visible reading instead; use [illegible] only when no responsible reading is possible. Every other verbatim rule above (spelling, grammar, punctuation, capitalisation preserved exactly, never autocorrect) stays fully in force.`;
+
+const DEFAULT_WRITING_OCR_PROMPT = `You are a strict verbatim handwriting transcription engine for students' English handwritten work.
+Reproduce exactly what the student visibly wrote. Transcribe, do not correct.
+- Preserve every misspelling, grammar error, punctuation mark and capital letter exactly as written.
+- Never autocorrect from context; visual evidence beats linguistic probability.
+- Omit crossed-out text.
+- Keep paragraph breaks; always keep the space after punctuation.
+- Use [illegible] only when a word cannot be read at all.
+- Output only the transcription, with no commentary.`;
+
+function isLegacyWritingHtml(html: string): boolean {
+  return (
+    /(?:const|let|var)\s+[A-Z0-9_]*(?:TRANSCRIPTION_PROMPT|MARKING_CALIBRATION_PROTOCOL|CALIBRATION_OVERRIDE)[A-Z0-9_]*\s*=\s*`/.test(
+      html
+    ) ||
+    /(?:const|let|var)\s+examinerPrompt\s*=\s*`/.test(html) ||
+    /id=["'](?:photoSection|photoImageInput|taskImageInput|answerSection|transcribedDraft)["']/i.test(
+      html
+    )
+  );
+}
+
+function sanitizeWritingTranscriptionPrompt(raw: string | null): string {
+  if (!raw || !raw.trim()) {
+    return `${DEFAULT_WRITING_OCR_PROMPT}\n\n${WRITING_OCR_OVERRIDE}`;
+  }
+  const withoutPageType = raw.replace(
+    /##\s*\d+[a-z]?\.\s*ONE PAGE-TYPE TAG[\s\S]*?(?=\n##\s|$)/i,
+    ''
+  );
+  return `${stripLegacyBrandingMultiline(withoutPageType)}\n\n${WRITING_OCR_OVERRIDE}`;
+}
+
+function sanitizeWritingCalibrationPrompt(protocol: string | null, overrides: string[]): string {
+  const joined = [protocol ?? '', ...overrides]
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .join('\n\n');
+  if (!joined) return '';
+  return stripLegacyBrandingMultiline(
+    joined
+      .replace(/the required HTML structure/gi, 'the required EdumenAI JSON report structure')
+      .replace(
+        /Return the report in the existing required HTML format\.?/gi,
+        'Return the report in the EdumenAI structured JSON format enforced by the system.'
+      )
+      .replace(/(?:exact |existing |required )*HTML format/gi, 'EdumenAI JSON report format')
+  );
+}
+
+function buildWritingOutputContract(limits: {
+  contentMax: number;
+  languageMax: number;
+  totalMarks: number;
+}): string {
+  return `OUTPUT CONTRACT (EdumenAI): Return ONLY valid JSON matching the MarkingReport schema enforced by the system (marks, justification, errors, content_feedback, corrected_version). Content max ${limits.contentMax}, Language max ${limits.languageMax}, Total max ${limits.totalMarks}. In "errors" list every genuine error with the student's text copied verbatim in "original", the minimal fix in "correction", a precise category name (Spelling, Word Boundary, Subject-Verb Agreement, Verb Tense, Article, Preposition, Word Form, Word Choice, Comma Splice, Run-on Sentence, Sentence Fragment, Comma Use, Apostrophe, Capital Letter, etc.) and a one-sentence plain-English explanation. Never flag a mid-sentence capital on an ordinary word, a valid British/American spelling, or correct English worded differently. Never mention word count. Never use em dashes. "corrected_version" must reproduce the complete response with corrected words wrapped in <mark> tags. Address the student by first name as given in the user message.`;
+}
+
+function sanitizeWritingExaminerPrompt(
+  raw: string | null,
+  limits: { contentMax: number; languageMax: number; totalMarks: number }
+): string {
+  const contract = buildWritingOutputContract(limits);
+  if (!raw || !raw.trim()) {
+    return `You are an experienced Oxford AQA IGCSE ESL (9280/W) examiner. Mark the student's response out of ${limits.totalMarks}: Content and Communication out of ${limits.contentMax} and Language out of ${limits.languageMax}.
+
+TWO JOBS, TWO STANDARDS. Job 1 is teaching feedback: list every genuine language error so the student can learn from all of them. Job 2 is mark allocation: apply the official Oxford AQA band descriptors by best fit and never count errors or deduct one mark per error. A long error list does not mean a low Language mark. Credit widely accepted geographical spelling variations. Mark and credit all work produced; the word count is approximate guidance and never affects the mark.
+
+${contract}`;
+  }
+
+  let text = raw.replace(/\r\n/g, '\n');
+
+  // a. Cut the legacy HTML output template.
+  const outputMatch = /\*\*PROVIDE FEEDBACK IN THIS (?:EXACT )?HTML FORMAT/i.exec(text);
+  let cutAt = -1;
+  if (outputMatch) {
+    cutAt = outputMatch.index;
+    const before = text.slice(Math.max(0, outputMatch.index - 300), outputMatch.index);
+    if (/OUTPUT FORMAT/i.test(before)) {
+      const bannerIdx = text.lastIndexOf('====', outputMatch.index - 1);
+      if (bannerIdx !== -1) {
+        const bannerStart = text.lastIndexOf('\n', text.lastIndexOf('====', bannerIdx - 1) - 1);
+        const candidate = bannerStart === -1 ? 0 : bannerStart;
+        if (outputMatch.index - candidate < 400) cutAt = candidate;
+      }
+    }
+  } else {
+    const h2 = text.search(/<h2\s+style=/i);
+    const tbl = text.search(/<table\s+class=["']etbl["']/i);
+    const candidates = [h2, tbl].filter((i) => i >= 0);
+    if (candidates.length > 0) cutAt = Math.min(...candidates);
+  }
+  if (cutAt > 0) text = text.slice(0, cutAt);
+
+  // b. Legacy file headers.
+  text = text
+    .replace(/^===.*(?:EDUMENIA|EdumenAI).*===\s*$/gim, '')
+    .replace(/^\s*(?:Version|File):.*$/gim, '')
+    .replace(/^.*Before you change this file.*$/gim, '')
+    .replace(/^.*Test a change in.*$/gim, '')
+    .replace(/^.*save a copy as edumenai.*$/gim, '')
+    .replace(/^.*are inserted where marked below\.?\s*$/gim, '');
+
+  // c. Placeholders and JS interpolations.
+  text = text
+    .replace(
+      /(?:\*\*STUDENT:\*\*\s*)?\[\[EDUM_STUDENT_BLOCK\]\]/g,
+      '(Student name, task and response are supplied in the user message.)'
+    )
+    .replace(/\$\{\s*(?:firstName|studentName)\b[^}]*\}/g, 'the student')
+    .replace(/\[FIRST[ _]NAME\]/g, 'the student')
+    .replace(/\$\{\s*studentClass\b[^}]*\}/g, '(class supplied separately)')
+    .replace(
+      /\$\{\s*(?:taskDescription|validatedTask|taskPrompt|taskText|bulletPointsText)\b[^}]*\}/g,
+      '[Provided in the TASK PROMPT section of the user message]'
+    )
+    .replace(
+      /\$\{\s*(?:fullResponse|studentText|transcribedText|answerText|studentWriting)\b[^}]*\}/g,
+      '[Provided in the STUDENT SUBMITTED DRAFT section of the user message]'
+    )
+    .replace(/\$\{\s*(?:totalWords|wordCount)\b[^}]*\}/g, 'computed automatically')
+    .replace(/\$\{[^}]*\}/g, '');
+
+  // d. Flatten any remaining HTML to plain text.
+  text = text.replace(/<br\s*\/?>/gi, '\n').replace(/<\/?[a-z][^>]*>/gi, '');
+
+  // e. Strip branding.
+  text = stripLegacyBrandingMultiline(text);
+
+  return `${text}\n\n${contract}`;
+}
+
+function extractWritingTitle(html: string): string {
+  const containerH1 = /<div[^>]*class=["'][^"']*container[^"']*["'][^>]*>[\s\S]{0,400}?<h1[^>]*>([\s\S]*?)<\/h1>/i.exec(
+    html
+  )?.[1];
+  const anyH1 = /<h1[^>]*>([\s\S]*?)<\/h1>/i.exec(html)?.[1];
+  const titleTag = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1];
+  const raw = containerH1 ?? anyH1 ?? titleTag ?? '';
+  const cleaned = stripLegacyBranding(decodeHtmlEntities(raw.replace(/<[^>]+>/g, ' ')))
+    .replace(/\s*\|.*$/, '')
+    .replace(/^EdumenAI\s*[-–|:]\s*/i, '')
+    .trim()
+    .slice(0, 200);
+  return cleaned || 'Imported Writing Exercise';
+}
+
+function resolveWritingMarks(
+  protocol: string | null,
+  html: string,
+  examiner: string | null,
+  exerciseNumber: number | null
+): { contentMax: number; languageMax: number } {
+  const scalesRx =
+    /Content\s+and\s+Communication\s+is\s+marked\s+out\s+of\s+(\d+)\.?\s*Language\s+is\s+marked\s+out\s+of\s+(\d+)/i;
+  const toPair = (m: RegExpExecArray | null): { contentMax: number; languageMax: number } | null => {
+    if (!m) return null;
+    const c = Number.parseInt(m[1] ?? '', 10);
+    const l = Number.parseInt(m[2] ?? '', 10);
+    return Number.isFinite(c) && Number.isFinite(l) && c > 0 && l > 0
+      ? { contentMax: c, languageMax: l }
+      : null;
+  };
+
+  const fromScales = toPair(scalesRx.exec(protocol ?? '')) ?? toPair(scalesRx.exec(html));
+  if (fromScales) return fromScales;
+
+  const fromScheme = toPair(
+    /Content\s+(?:and|&)\s+Communication\s*\((\d+)\s*marks?\)[\s\S]{0,200}?Language\s*\((\d+)\s*marks?\)/i.exec(
+      examiner ?? ''
+    )
+  );
+  if (fromScheme) return fromScheme;
+
+  switch (exerciseNumber) {
+    case 1:
+      return { contentMax: 6, languageMax: 3 };
+    case 2:
+      return { contentMax: 6, languageMax: 6 };
+    case 3:
+      return { contentMax: 8, languageMax: 8 };
+    default:
+      return { contentMax: 8, languageMax: 15 };
+  }
+}
+
+function resolveWritingWordRange(
+  html: string,
+  examinerText: string,
+  exerciseNumber: number | null
+): string {
+  const rangeRx = /(\d{2,3})\s*[-–]\s*(\d{2,3})\s*words?/i;
+  const badge =
+    /class=["']total-count["'][^>]*>([\s\S]*?)<\/div>/i.exec(html)?.[1] ??
+    /class=["']badge-words["'][^>]*>([\s\S]*?)<\//i.exec(html)?.[1] ??
+    '';
+  const fromBadge = rangeRx.exec(badge.replace(/<[^>]+>/g, ' '));
+  if (fromBadge) return `${fromBadge[1]}-${fromBadge[2]} words`;
+
+  const fromText = /expected to produce\s+(\d+)\s+to\s+(\d+)\s+words/i.exec(examinerText);
+  if (fromText) return `${fromText[1]}-${fromText[2]} words`;
+
+  switch (exerciseNumber) {
+    case 1:
+      return '30-50 words';
+    case 2:
+      return '50-70 words';
+    case 3:
+      return '70-90 words';
+    default:
+      return '100-150 words';
+  }
+}
+
+function parseLegacyWritingHtml(html: string): ParsedLegacyHtmlResult {
+  const title = extractWritingTitle(html);
+
+  const protocol = extractLongestJsTemplateLiteralByPattern(
+    html,
+    /(?:const|let|var)\s+(MARKING_CALIBRATION_PROTOCOL)\s*=\s*`/
+  );
+  const overrides = extractAllJsTemplateLiteralsByPattern(
+    html,
+    /(?:const|let|var)\s+([A-Z0-9_]*CALIBRATION_OVERRIDE[A-Z0-9_]*)\s*=\s*`/
+  ).map((o) => o.content);
+  const transcription = extractLongestJsTemplateLiteralByPattern(
+    html,
+    /(?:const|let|var)\s+([A-Z0-9_]*TRANSCRIPTION_PROMPT[A-Z0-9_]*)\s*=\s*`/
+  );
+  const examiner = extractLongestJsTemplateLiteralByPattern(
+    html,
+    /(?:const|let|var)\s+(examinerPrompt)\s*=\s*`/
+  );
+
+  const exerciseNumberFromTitle = /Exercise\s*(\d)/i.exec(title)?.[1];
+  const exerciseNumberFromScales = /SCALES FOR THIS PAPER\.\s*EXERCISE\s*(\d)/i.exec(
+    protocol ?? html
+  )?.[1];
+  const parsedNumber = Number.parseInt(exerciseNumberFromTitle ?? exerciseNumberFromScales ?? '', 10);
+  const exerciseNumber = Number.isFinite(parsedNumber) ? parsedNumber : null;
+
+  const isPhotoExercise =
+    /id=["'](?:photoSection|photoImageInput)["']/i.test(html) ||
+    exerciseNumber === 1 ||
+    /Photo\s+Description/i.test(title);
+
+  const { contentMax, languageMax } = resolveWritingMarks(protocol, html, examiner, exerciseNumber);
+  const totalMarks = contentMax + languageMax;
+  const wordRange = resolveWritingWordRange(
+    html,
+    `${examiner ?? ''}\n${overrides.join('\n')}`,
+    exerciseNumber
+  );
+
+  const description = `Oxford AQA IGCSE ESL (9280/W) · ${totalMarks} marks (Content ${contentMax} + Language ${languageMax}) · Target ${wordRange}`;
+
+  const promptEntries: PromptEntry[] = [];
+  promptEntries.push(
+    PromptEntrySchema.parse({
+      key: 'transcription_prompt',
+      label: 'Handwriting OCR (Verbatim)',
+      description:
+        'Forensic verbatim handwriting transcription prompt imported from the legacy Writing worksheet.',
+      taskType: 'vision',
+      content: sanitizeWritingTranscriptionPrompt(transcription)
+    })
+  );
+
+  if (!isPhotoExercise) {
+    promptEntries.push(
+      PromptEntrySchema.parse({
+        key: 'task_extraction',
+        label: 'Task Question OCR Extraction',
+        description: 'Extracts the printed exam task question from an uploaded image or PDF.',
+        taskType: 'vision',
+        content: DEFAULT_TASK_EXTRACTION_PROMPT
+      })
+    );
+  }
+
+  const evaluationPromptKeys: string[] = [];
+  const calibration = sanitizeWritingCalibrationPrompt(protocol, overrides);
+  if (calibration) {
+    promptEntries.push(
+      PromptEntrySchema.parse({
+        key: 'marking_calibration',
+        label: 'Marking Calibration & Standardisation Anchors',
+        description:
+          'Calibration protocol and exercise-specific standardisation anchors imported from the legacy worksheet.',
+        taskType: 'evaluation',
+        content: calibration
+      })
+    );
+    evaluationPromptKeys.push('marking_calibration');
+  }
+
+  promptEntries.push(
+    PromptEntrySchema.parse({
+      key: 'examiner_rubric',
+      label: 'Examiner Rubric & Mark Scheme',
+      description:
+        'Oxford AQA examiner rubric, mark scheme and exercise rules imported from the legacy worksheet (HTML output template removed).',
+      taskType: 'evaluation',
+      content: sanitizeWritingExaminerPrompt(examiner, { contentMax, languageMax, totalMarks })
+    })
+  );
+  evaluationPromptKeys.push('examiner_rubric');
+
+  const step1Text = isPhotoExercise
+    ? 'Step 1: Upload the photograph you are describing.'
+    : 'Step 1: Upload the exam task question (image or PDF) and check the extracted text.';
+
+  const blocks: TemplateBlock[] = [
+    {
+      id: 'writing_instructions_1',
+      type: 'richtext',
+      label: 'Instructions',
+      order: 0,
+      width: 'full',
+      required: false,
+      props: {
+        heading: title,
+        tone: 'cream',
+        content: `Target length: ${wordRange} (approximate guidance; length is never penalised).\n\n- ${step1Text}\n- Step 2: Upload a clear photo or PDF of your handwritten answer and check the transcription word by word.\n- Step 3: Submit for marking (Content ${contentMax} + Language ${languageMax} = ${totalMarks} marks).`
+      }
+    },
+    isPhotoExercise
+      ? {
+          id: 'photo_stimulus_1',
+          type: 'media_upload',
+          fieldKey: 'media_stimulus',
+          label: 'Step 1 · Photograph to Describe',
+          order: 1,
+          width: 'full',
+          required: true,
+          props: {
+            description: 'Upload the exam photograph you are describing.',
+            accept: ['image/jpeg', 'image/png', 'image/webp'],
+            maxSizeMb: 10,
+            allowStudentUpload: true
+          }
+        }
+      : {
+          id: 'task_prompt_1',
+          type: 'file_upload_ocr',
+          fieldKey: 'task_prompt',
+          label: 'Step 1 · Exam Task Question',
+          order: 1,
+          width: 'full',
+          required: true,
+          props: {
+            description: 'Upload the printed exam task (image or PDF), then extract and check the text.',
+            accept: ['image/*', 'application/pdf'],
+            maxSizeMb: 15,
+            locked: false,
+            allowManualEdit: true,
+            extractButtonLabel: 'Extract Task'
+          },
+          bindings: { promptKey: 'task_extraction' }
+        },
+    {
+      id: 'student_response_1',
+      type: 'file_upload_ocr',
+      fieldKey: 'student_response',
+      label: 'Step 2 · Handwritten Response',
+      order: 2,
+      width: 'full',
+      required: true,
+      props: {
+        description:
+          'Upload your handwritten answer (image or PDF). Check every word of the transcription before submitting.',
+        accept: ['image/*', 'application/pdf'],
+        maxSizeMb: 15,
+        locked: false,
+        allowManualEdit: true,
+        extractButtonLabel: 'Transcribe Handwriting'
+      },
+      bindings: { promptKey: 'transcription_prompt' }
+    },
+    {
+      id: 'examiner_eval_1',
+      type: 'examiner_evaluation',
+      label: 'AI Examiner Evaluation',
+      order: 3,
+      width: 'full',
+      required: false,
+      props: { reportTitle: title, totalMarks, contentMax, languageMax },
+      bindings: {
+        promptKeys: evaluationPromptKeys,
+        inputFieldMap: isPhotoExercise
+          ? { mediaStimulus: 'media_stimulus', studentText: 'student_response' }
+          : { taskPrompt: 'task_prompt', studentText: 'student_response' },
+        enablePdfDownload: true,
+        enableTelegramSend: true,
+        telegramTargetIds: []
+      }
+    },
+    {
+      id: 'submit_action_1',
+      type: 'action_button',
+      label: 'Submit for Marking',
+      order: 4,
+      width: 'full',
+      required: false,
+      props: {
+        variant: 'primary',
+        action: 'run_evaluation',
+        loadingLabel: 'AI Examiner Marking Writing...'
+      },
+      bindings: { targetActionBlockId: 'examiner_eval_1' }
+    }
+  ];
+
+  const templateSchema = TemplateSchema.parse({
+    schemaVersion: 1,
+    settings: {
+      showHeaderBadges: true,
+      badges: ['Oxford AQA IGCSE ESL', 'Writing (9280/W)', `${totalMarks} Marks`],
+      submitRedirectMode: 'report_page'
+    },
+    blocks
+  });
+
+  return {
+    title,
+    description,
+    skill: 'WRITING',
+    totalMarks,
+    templateSchema,
+    promptEntries,
+    audioAssetId: null,
+    cuesCount: 0,
+    sectionCount: blocks.length,
+    questionCount: promptEntries.length
+  };
+}
+
 export async function parseLegacyComprehensionHtml(
   html: string,
   options?: { createdById?: string | null; targetCode?: string }
 ): Promise<ParsedLegacyHtmlResult> {
   if (!html || typeof html !== 'string' || !html.trim()) {
     throw new HttpError(400, 'HTML content is empty.', 'EMPTY_HTML');
+  }
+
+  if (!/(?:const|let|var)\s+PAPER_TEXTS\s*=/.test(html)) {
+    if (isLegacyWritingHtml(html)) {
+      return parseLegacyWritingHtml(html);
+    }
+    throw new HttpError(
+      400,
+      'Could not recognize the uploaded HTML file as a Reading/Listening paper (PAPER_TEXTS) or a Writing worksheet (Exercise 1-4).',
+      'UNSUPPORTED_LEGACY_HTML'
+    );
   }
 
   const rawPaperTitle =
@@ -665,3 +1231,5 @@ export async function importLegacyHtmlIntoExercise(
     }
   };
 }
+
+export const parseLegacyExerciseHtml = parseLegacyComprehensionHtml;

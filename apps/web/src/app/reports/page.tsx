@@ -115,13 +115,13 @@ export default function ReportsArchivePage(): React.ReactElement {
             className="pointer-events-none absolute -right-16 -top-16 h-44 w-44 rounded-full bg-gradient-to-br from-white via-zinc-200/70 to-transparent blur-2xl"
           />
           <div className="relative">
-            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-zinc-900 text-white shadow-glass-lg">
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-brand-navy text-brand-goldLight ring-1 ring-brand-gold/30 shadow-glass-lg">
               <Lock className="h-6 w-6" />
             </div>
             <div className="mt-4 flex justify-center">
               <span className="glass-pill">Private Reports</span>
             </div>
-            <h1 className="mt-3 text-2xl font-extrabold tracking-tight text-zinc-950">
+            <h1 className="mt-3 text-2xl font-extrabold tracking-tight text-brand-navy">
               Sign In to View Your Reports
             </h1>
             <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed text-zinc-600">

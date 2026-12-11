@@ -375,7 +375,7 @@ export function ListeningAudioInspector({
           <div className="space-y-2 rounded-lg border border-zinc-200/90 bg-white/90 p-2.5">
             <div className="flex items-start justify-between gap-2">
               <div className="flex min-w-0 items-center gap-2">
-                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-zinc-900 text-white">
+                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-brand-navy text-white">
                   <FileAudio className="h-3.5 w-3.5" />
                 </div>
                 <div className="min-w-0">

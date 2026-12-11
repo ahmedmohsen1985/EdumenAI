@@ -422,7 +422,7 @@ export function InteractiveComprehensionReportBreakdown({
                   }
                   className={`rounded-2xl border p-3.5 text-left transition-all duration-150 ${
                     isSelected
-                      ? 'border-zinc-900 bg-zinc-900 text-white shadow-glass'
+                      ? 'border-brand-navy bg-brand-navy text-white ring-1 ring-brand-gold/30 shadow-glass'
                       : 'border-zinc-900/[0.08] bg-white/75 text-zinc-900 hover:border-zinc-400 hover:bg-white'
                   }`}
                 >
@@ -516,7 +516,7 @@ export function InteractiveComprehensionReportBreakdown({
                 isActive={statusFilter === tab.id}
                 onClick={() => setStatusFilter(tab.id)}
                 asTab
-                pillClassName="rounded-full bg-zinc-900 shadow-sm"
+                pillClassName="rounded-full bg-brand-navy ring-1 ring-brand-gold/30 shadow-sm"
                 className="!shrink-0 !whitespace-nowrap !rounded-full !px-3.5 !py-1.5 !text-xs"
               >
                 <span>{tab.label}</span>
@@ -547,9 +547,9 @@ export function InteractiveComprehensionReportBreakdown({
                   className="overflow-hidden rounded-2xl border border-zinc-900/[0.08] bg-white/70"
                 >
                   {/* Section Banner */}
-                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-900/[0.06] bg-zinc-900 px-4 py-3 text-white sm:px-5">
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-brand-gold/30 bg-brand-navy px-4 py-3 text-white sm:px-5">
                     <div className="min-w-0">
-                      <div className="text-xs font-bold uppercase tracking-wider text-zinc-300">
+                      <div className="text-xs font-bold uppercase tracking-wider text-brand-goldLight">
                         {section.title}
                       </div>
                       <div className="truncate text-sm font-bold text-white">{section.name}</div>
@@ -630,7 +630,7 @@ export function InteractiveComprehensionReportBreakdown({
                           {/* Question Header */}
                           <div className="flex flex-wrap items-start justify-between gap-2">
                             <div className="flex flex-wrap items-center gap-2">
-                              <span className="inline-flex items-center rounded-lg bg-zinc-900 px-2.5 py-0.5 text-xs font-extrabold text-white">
+                              <span className="inline-flex items-center rounded-lg bg-brand-navy px-2.5 py-0.5 text-xs font-extrabold text-white">
                                 Q{q.num}
                               </span>
                               <span className="glass-pill !text-[11px]">

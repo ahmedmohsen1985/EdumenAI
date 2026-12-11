@@ -191,7 +191,7 @@ export function AssistantMessageFormatter({
                 const body = m ? m[2] : line;
                 return (
                   <li key={`ol-${bIdx}-${lIdx}`} className="flex items-start gap-2.5">
-                    <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-zinc-900 text-[10px] font-bold text-white">
+                    <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-brand-navy text-[10px] font-bold text-white">
                       {num}
                     </span>
                     <span className="flex-1">

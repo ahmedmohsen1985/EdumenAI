@@ -157,7 +157,7 @@ export default function InstructorCoTeacherPage(): React.ReactElement {
               setTab('tasks');
               setShowBuilder((v) => !v);
             }}
-            className="inline-flex items-center gap-2 rounded-xl bg-zinc-950 px-4 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-zinc-800"
+            className="inline-flex items-center gap-2 rounded-xl bg-brand-navy px-4 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-brand-navyHover"
           >
             <Plus className="h-4 w-4" />
             {showBuilder ? 'Close Task Builder' : 'Quick Co-Teacher Task'}
@@ -171,7 +171,7 @@ export default function InstructorCoTeacherPage(): React.ReactElement {
             onClick={() => setTab('sessions')}
             className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${
               tab === 'sessions'
-                ? 'bg-zinc-950 text-white'
+                ? 'bg-brand-navy text-white'
                 : 'text-zinc-600 hover:bg-zinc-100'
             }`}
           >
@@ -182,7 +182,7 @@ export default function InstructorCoTeacherPage(): React.ReactElement {
             onClick={() => setTab('tasks')}
             className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${
               tab === 'tasks'
-                ? 'bg-zinc-950 text-white'
+                ? 'bg-brand-navy text-white'
                 : 'text-zinc-600 hover:bg-zinc-100'
             }`}
           >
@@ -346,7 +346,7 @@ export default function InstructorCoTeacherPage(): React.ReactElement {
                           className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
                             s.sessionMode === 'RL_QUESTION'
                               ? s.rlSkill === 'LISTENING'
-                                ? 'bg-zinc-900 text-white'
+                                ? 'bg-brand-navy text-white'
                                 : 'bg-sky-100 text-sky-900'
                               : 'bg-zinc-100 text-zinc-900'
                           }`}
@@ -431,7 +431,7 @@ export default function InstructorCoTeacherPage(): React.ReactElement {
                         href={getCoTeacherPdfUrl(s.id, 'teacher')}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-zinc-950 px-3 py-2 text-xs font-semibold text-white hover:bg-zinc-800"
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-brand-navy px-3 py-2 text-xs font-semibold text-white hover:bg-brand-navyHover"
                       >
                         <Download className="h-3.5 w-3.5" /> Teacher PDF
                       </a>
@@ -470,7 +470,7 @@ export default function InstructorCoTeacherPage(): React.ReactElement {
                     href={getCoTeacherPdfUrl(selectedDetail.id, 'teacher')}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-zinc-950 px-3 py-1.5 text-xs font-semibold text-white hover:bg-zinc-800"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-brand-navy px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-navyHover"
                   >
                     <Download className="h-3.5 w-3.5" /> Teacher PDF
                   </a>

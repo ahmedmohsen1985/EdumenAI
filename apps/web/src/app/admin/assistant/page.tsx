@@ -9,7 +9,7 @@ export default function AdminAssistantPage(): React.ReactElement {
     <PageEntrance className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-zinc-900 text-white shadow-sm">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-navy text-white shadow-sm">
             <MessageSquare className="h-5 w-5" />
           </span>
           <div>

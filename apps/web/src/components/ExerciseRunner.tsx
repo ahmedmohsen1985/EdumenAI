@@ -22,7 +22,8 @@ import {
   type MediaAttachment,
   type TemplateBlock,
   type TemplateConfig,
-  type TranscriptionMeta
+  type TranscriptionMeta,
+  type WritingMismatchWarning
 } from '@edumenai/shared';
 import {
   AlertTriangle,
@@ -40,6 +41,7 @@ import {
   LogIn,
   MessageSquare,
   Pencil,
+  RefreshCw,
   Send,
   ShieldCheck,
   Sparkles,
@@ -265,7 +267,13 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
   const [retryingQuestionId, setRetryingQuestionId] = useState<string | null>(null);
   const [isFinishingInteractive, setIsFinishingInteractive] = useState<boolean>(false);
   const [confirmInteractiveSubmit, setConfirmInteractiveSubmit] = useState<boolean>(false);
+  const [writingMismatch, setWritingMismatch] = useState<WritingMismatchWarning | null>(null);
+  const [confirmWritingMismatch, setConfirmWritingMismatch] = useState<boolean>(false);
   const draftRestoredRef = useRef<boolean>(false);
+  const valuesRef = useRef<BlockFormValues>(values);
+  valuesRef.current = values;
+  const lastSubmitBlockRef = useRef<TemplateBlock | null>(null);
+  const mismatchBannerRef = useRef<HTMLDivElement | null>(null);
 
   const isIntegrityActive = Boolean(user && exercise && exercise.integrityEnabled !== false);
   const integrityRef = useRef<IntegrityLog>({
@@ -548,7 +556,13 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
   }, [approvedInstructors, exercise?.owner?.id, selectedInstructorId]);
 
   const setValue = useCallback((fieldKey: string, value: unknown) => {
+    const prevVal = valuesRef.current[fieldKey];
+    valuesRef.current = { ...valuesRef.current, [fieldKey]: value };
     setValues((prev) => ({ ...prev, [fieldKey]: value }));
+    if (prevVal !== value && typeof value === 'string') {
+      setWritingMismatch(null);
+      setConfirmWritingMismatch(false);
+    }
     if (typeof value === 'string' && value === '') {
       setRawOcrTexts((prev) => {
         if (!(fieldKey in prev)) return prev;
@@ -578,6 +592,10 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
       if (res.transcriptionMeta) {
         setFieldMeta(fieldKey, res.transcriptionMeta);
       }
+      if (res.writingMismatchWarning) {
+        setWritingMismatch(res.writingMismatchWarning);
+        setConfirmWritingMismatch(false);
+      }
       return {
         text: res.text,
         ...(res.transcriptionMeta ? { transcriptionMeta: res.transcriptionMeta } : {}),
@@ -588,10 +606,37 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
     [code, setFieldMeta, setValue]
   );
 
+  const handleReplaceMismatchedFile = useCallback(() => {
+    if (!writingMismatch) return;
+    const desiredPromptKey =
+      writingMismatch.source === 'task' ? 'task_extraction' : 'transcription_prompt';
+    const matchingOcrBlock = filteredTemplateSchema?.blocks.find(
+      (b) => b.type === 'file_upload_ocr' && b.bindings?.promptKey === desiredPromptKey
+    );
+    const fallbackKey = writingMismatch.source === 'task' ? 'task_prompt' : 'student_response';
+    const targetFieldKey = matchingOcrBlock?.fieldKey || matchingOcrBlock?.id || fallbackKey;
+
+    setValue(targetFieldKey, '');
+    setFieldMeta(targetFieldKey, undefined);
+    setWritingMismatch(null);
+    setConfirmWritingMismatch(false);
+    setSubmitError(null);
+  }, [filteredTemplateSchema, setFieldMeta, setValue, writingMismatch]);
+
   const onTriggerAction: BlockActionHandler = useCallback(
     async ({ block }) => {
       if (!exercise || !filteredTemplateSchema || !user) return;
+      lastSubmitBlockRef.current = block;
       setSubmitError(null);
+
+      if (!isComprehensionExercise && writingMismatch && !confirmWritingMismatch) {
+        if (mismatchBannerRef.current) {
+          mismatchBannerRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        } else {
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+        return;
+      }
 
       if (isComprehensionExercise) {
         if (interactiveProgress.missingNums.length > 0) {
@@ -728,6 +773,7 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
           ...(evalBlock?.bindings?.telegramTargetIds
             ? { telegramTargetIds: evalBlock.bindings.telegramTargetIds }
             : {}),
+          ...(confirmWritingMismatch ? { confirmWritingMismatch: true } : {}),
           ...(isIntegrityActive
             ? {
                 integrityLog: {
@@ -742,6 +788,22 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
         void refreshAuth();
         router.push(`/reports/${encodeURIComponent(result.reportId)}`);
       } catch (err: unknown) {
+        if (
+          err instanceof ApiError &&
+          err.status === 409 &&
+          err.code === 'WRITING_EXERCISE_MISMATCH' &&
+          err.mismatch
+        ) {
+          setWritingMismatch(err.mismatch);
+          setConfirmWritingMismatch(false);
+          setSubmitError(null);
+          if (mismatchBannerRef.current) {
+            mismatchBannerRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          } else {
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }
+          return;
+        }
         const isQuota = err instanceof ApiError && Boolean(err.isQuotaError || err.status === 429);
         const message =
           err instanceof Error ? err.message : 'Evaluation failed. Please try again.';
@@ -753,6 +815,7 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
     },
     [
       code,
+      confirmWritingMismatch,
       exercise,
       filteredTemplateSchema,
       interactiveProgress.missingNums,
@@ -764,7 +827,8 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
       resolvedInstructorId,
       router,
       user,
-      values
+      values,
+      writingMismatch
     ]
   );
 
@@ -1242,6 +1306,103 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
         >
           <ShieldCheck className="h-4 w-4 shrink-0 text-amber-700" />
           <span>{integrityToast}</span>
+        </div>
+      )}
+
+      {/* Writing Exercise Mismatch Soft Warning Panel */}
+      {writingMismatch && (
+        <div
+          ref={mismatchBannerRef}
+          role="alert"
+          className="mb-6 rounded-2xl border border-amber-300/90 bg-amber-50/90 p-5 text-amber-950 shadow-glass backdrop-blur-xl"
+        >
+          <div className="flex items-start gap-3">
+            <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-200/70 text-amber-900 ring-1 ring-amber-400/50">
+              <AlertTriangle className="h-5 w-5" />
+            </div>
+            <div className="min-w-0 flex-1 space-y-3">
+              <div>
+                <h2 className="text-sm font-bold tracking-tight text-amber-950">
+                  Possible Writing Exercise Mismatch
+                </h2>
+                <p className="mt-1 text-xs leading-relaxed text-amber-900 sm:text-sm">
+                  {writingMismatch.reason}
+                </p>
+              </div>
+
+              <div className="grid gap-2 sm:grid-cols-2">
+                <div className="rounded-xl border border-amber-300/70 bg-white/75 px-3.5 py-2 text-xs">
+                  <div className="font-semibold uppercase tracking-wider text-amber-700">
+                    Expected Exercise
+                  </div>
+                  <div className="mt-0.5 font-semibold text-zinc-900">
+                    {writingMismatch.expectedLabel}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-amber-300/70 bg-white/75 px-3.5 py-2 text-xs">
+                  <div className="font-semibold uppercase tracking-wider text-amber-700">
+                    Detected ({writingMismatch.source === 'task' ? 'Task Question' : 'Student Answer'})
+                  </div>
+                  <div className="mt-0.5 font-semibold text-zinc-900">
+                    {writingMismatch.detectedLabel}
+                  </div>
+                </div>
+              </div>
+
+              <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-amber-300/80 bg-white/70 px-3.5 py-2.5 text-xs font-medium text-amber-950 transition-colors hover:bg-white/90">
+                <input
+                  type="checkbox"
+                  checked={confirmWritingMismatch}
+                  onChange={(e) => setConfirmWritingMismatch(e.target.checked)}
+                  disabled={isSubmitting}
+                  className="mt-0.5 h-4 w-4 shrink-0 rounded border-amber-400 text-zinc-900 focus:ring-amber-500"
+                />
+                <span>
+                  I understand this may not match the exercise type, proceed with marking anyway
+                </span>
+              </label>
+
+              <div className="flex flex-wrap items-center gap-2.5 pt-0.5">
+                <button
+                  type="button"
+                  onClick={handleReplaceMismatchedFile}
+                  disabled={isSubmitting}
+                  className="glass-btn-secondary !py-2 !text-xs"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Replace Uploaded File
+                </button>
+
+                {confirmWritingMismatch && (
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={() => {
+                      const actionBlock =
+                        lastSubmitBlockRef.current ??
+                        filteredTemplateSchema.blocks.find((b) => b.type === 'action_button');
+                      if (actionBlock) {
+                        void onTriggerAction({ block: actionBlock });
+                      }
+                    }}
+                    className="glass-btn-primary !py-2 !text-xs"
+                  >
+                    {isSubmitting ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        Submitting for Marking...
+                      </>
+                    ) : (
+                      <>
+                        <Send className="h-3.5 w-3.5" />
+                        Proceed with Marking Anyway
+                      </>
+                    )}
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
         </div>
       )}
 

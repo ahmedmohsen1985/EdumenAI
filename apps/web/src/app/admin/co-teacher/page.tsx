@@ -541,7 +541,7 @@ export default function AdminCoTeacherPage(): React.ReactElement {
               onClick={() => setTab(t.id)}
               className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
                 tab === t.id
-                  ? 'bg-zinc-950 text-white'
+                  ? 'bg-brand-navy text-white'
                   : 'text-zinc-600 hover:bg-zinc-100'
               }`}
             >
@@ -601,7 +601,7 @@ export default function AdminCoTeacherPage(): React.ReactElement {
                 <button
                   type="button"
                   onClick={() => setEditingPreset({ ...EMPTY_PRESET_FORM })}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-zinc-950 px-4 py-2 text-xs font-semibold text-white hover:bg-zinc-800"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-brand-navy px-4 py-2 text-xs font-semibold text-white hover:bg-brand-navyHover"
                 >
                   <Plus className="h-4 w-4" /> Add New Preset / Skill
                 </button>
@@ -863,7 +863,7 @@ export default function AdminCoTeacherPage(): React.ReactElement {
                     <button
                       type="submit"
                       disabled={savingPreset}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-zinc-950 px-4 py-2 text-xs font-semibold text-white hover:bg-zinc-800 disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-brand-navy px-4 py-2 text-xs font-semibold text-white hover:bg-brand-navyHover disabled:opacity-50"
                     >
                       {savingPreset ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -942,7 +942,7 @@ export default function AdminCoTeacherPage(): React.ReactElement {
                 <button
                   type="button"
                   onClick={() => setShowPlatformBuilder((v) => !v)}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-zinc-950 px-4 py-2 text-xs font-semibold text-white hover:bg-zinc-800"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-brand-navy px-4 py-2 text-xs font-semibold text-white hover:bg-brand-navyHover"
                 >
                   <Plus className="h-4 w-4" />
                   {showPlatformBuilder ? 'Close Task Builder' : 'Publish Platform Task'}
@@ -1097,7 +1097,7 @@ export default function AdminCoTeacherPage(): React.ReactElement {
                   <button
                     type="submit"
                     disabled={addingExtract}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-950 px-3.5 py-2 text-xs font-semibold text-white hover:bg-zinc-800 disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-brand-navy px-3.5 py-2 text-xs font-semibold text-white hover:bg-brand-navyHover disabled:opacity-50"
                   >
                     {addingExtract ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1256,7 +1256,7 @@ export default function AdminCoTeacherPage(): React.ReactElement {
                     rows={field.rows}
                     value={field.value}
                     onChange={(e) => field.setter(e.target.value)}
-                    className="w-full rounded-xl border border-zinc-200 bg-zinc-50/40 px-3.5 py-2.5 font-mono text-xs leading-relaxed focus:border-zinc-900 focus:bg-white focus:outline-none"
+                    className="w-full rounded-xl border border-zinc-200 bg-zinc-50/40 px-3.5 py-2.5 font-mono text-xs leading-relaxed focus:border-brand-gold focus:bg-white focus:outline-none"
                   />
                 </div>
               );
@@ -1354,7 +1354,7 @@ export default function AdminCoTeacherPage(): React.ReactElement {
                                   [mod.key]: e.target.value
                                 }))
                               }
-                              className="w-full rounded-xl border border-zinc-200 bg-zinc-50/40 px-3 py-2 font-mono text-[11px] leading-relaxed focus:border-zinc-900 focus:bg-white focus:outline-none"
+                              className="w-full rounded-xl border border-zinc-200 bg-zinc-50/40 px-3 py-2 font-mono text-[11px] leading-relaxed focus:border-brand-gold focus:bg-white focus:outline-none"
                             />
                           </div>
                         );
@@ -1431,7 +1431,7 @@ export default function AdminCoTeacherPage(): React.ReactElement {
                     rows={field.rows}
                     value={field.value}
                     onChange={(e) => field.setter(e.target.value)}
-                    className="w-full rounded-xl border border-zinc-200 bg-zinc-50/40 px-3.5 py-2.5 font-mono text-xs leading-relaxed focus:border-zinc-900 focus:bg-white focus:outline-none"
+                    className="w-full rounded-xl border border-zinc-200 bg-zinc-50/40 px-3.5 py-2.5 font-mono text-xs leading-relaxed focus:border-brand-gold focus:bg-white focus:outline-none"
                   />
                 </div>
               );
@@ -1441,7 +1441,7 @@ export default function AdminCoTeacherPage(): React.ReactElement {
           <button
             type="submit"
             disabled={saving}
-            className="inline-flex items-center gap-2 rounded-xl bg-zinc-950 px-5 py-2.5 text-sm font-semibold text-white hover:bg-zinc-800 disabled:opacity-50"
+            className="inline-flex items-center gap-2 rounded-xl bg-brand-navy px-5 py-2.5 text-sm font-semibold text-white hover:bg-brand-navyHover disabled:opacity-50"
           >
             {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
             Save Prompt Manager
@@ -1584,7 +1584,7 @@ export default function AdminCoTeacherPage(): React.ReactElement {
           <button
             type="submit"
             disabled={saving}
-            className="inline-flex items-center gap-2 rounded-xl bg-zinc-950 px-5 py-2.5 text-sm font-semibold text-white hover:bg-zinc-800 disabled:opacity-50"
+            className="inline-flex items-center gap-2 rounded-xl bg-brand-navy px-5 py-2.5 text-sm font-semibold text-white hover:bg-brand-navyHover disabled:opacity-50"
           >
             {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
             Save General Settings

@@ -477,7 +477,7 @@ export function AdminCoTeacherRLBankPanel(): React.ReactElement {
             Overwrite existing papers
           </label>
 
-          <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-zinc-950 px-4 py-2 text-xs font-bold text-white transition hover:bg-zinc-800">
+          <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-brand-navy px-4 py-2 text-xs font-bold text-white transition hover:bg-brand-navyHover">
             {importing ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" /> Importing...
@@ -516,7 +516,7 @@ export function AdminCoTeacherRLBankPanel(): React.ReactElement {
               onClick={() => setSkillFilterView(sk)}
               className={`rounded-xl px-3.5 py-1.5 text-xs font-bold transition ${
                 skillFilterView === sk
-                  ? 'bg-zinc-950 text-white'
+                  ? 'bg-brand-navy text-white'
                   : 'border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50'
               }`}
             >
@@ -528,7 +528,7 @@ export function AdminCoTeacherRLBankPanel(): React.ReactElement {
         <button
           type="button"
           onClick={() => setShowNewPaper((v) => !v)}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-900 bg-white px-3.5 py-2 text-xs font-bold text-zinc-950 hover:bg-zinc-100"
+          className="inline-flex items-center gap-1.5 rounded-xl border border-brand-navy bg-white px-3.5 py-2 text-xs font-bold text-zinc-950 hover:bg-zinc-100"
         >
           <Plus className="h-3.5 w-3.5" /> Add Paper Manually
         </button>
@@ -566,7 +566,7 @@ export function AdminCoTeacherRLBankPanel(): React.ReactElement {
           <button
             type="submit"
             disabled={creatingPaper}
-            className="rounded-xl bg-zinc-950 px-4 py-2 text-xs font-bold text-white hover:bg-zinc-800 disabled:opacity-50"
+            className="rounded-xl bg-brand-navy px-4 py-2 text-xs font-bold text-white hover:bg-brand-navyHover disabled:opacity-50"
           >
             {creatingPaper ? 'Saving...' : 'Create Paper'}
           </button>
@@ -591,7 +591,7 @@ export function AdminCoTeacherRLBankPanel(): React.ReactElement {
                 key={paper.id}
                 className={`flex flex-col justify-between rounded-2xl border p-4 transition ${
                   isSelected
-                    ? 'border-zinc-900 bg-zinc-50'
+                    ? 'border-brand-navy bg-zinc-50'
                     : 'border-zinc-200 bg-white'
                 }`}
               >
@@ -600,7 +600,7 @@ export function AdminCoTeacherRLBankPanel(): React.ReactElement {
                     <span
                       className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
                         paper.skill === 'LISTENING'
-                          ? 'bg-zinc-900 text-white'
+                          ? 'bg-brand-navy text-white'
                           : 'bg-sky-100 text-sky-900'
                       }`}
                     >
@@ -655,7 +655,7 @@ export function AdminCoTeacherRLBankPanel(): React.ReactElement {
                   <button
                     type="button"
                     onClick={() => void openPaperQuestions(paper)}
-                    className="inline-flex items-center gap-1 rounded-lg bg-zinc-950 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-zinc-800"
+                    className="inline-flex items-center gap-1 rounded-lg bg-brand-navy px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-brand-navyHover"
                   >
                     <Edit3 className="h-3 w-3" /> Questions
                   </button>
@@ -729,7 +729,7 @@ export function AdminCoTeacherRLBankPanel(): React.ReactElement {
               <button
                 type="button"
                 onClick={() => setEditingQuestion(emptyQuestionForm(questions.length))}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-zinc-950 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-zinc-800"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-brand-navy px-3.5 py-1.5 text-xs font-bold text-white hover:bg-brand-navyHover"
               >
                 <Plus className="h-3.5 w-3.5" /> Add Question
               </button>
@@ -1042,7 +1042,7 @@ export function AdminCoTeacherRLBankPanel(): React.ReactElement {
                 <button
                   type="submit"
                   disabled={savingQuestion}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-zinc-950 px-4 py-2 text-xs font-bold text-white hover:bg-zinc-800 disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-brand-navy px-4 py-2 text-xs font-bold text-white hover:bg-brand-navyHover disabled:opacity-50"
                 >
                   <Save className="h-3.5 w-3.5" /> {savingQuestion ? 'Saving...' : 'Save Question'}
                 </button>

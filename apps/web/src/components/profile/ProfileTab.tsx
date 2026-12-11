@@ -345,7 +345,7 @@ export function ProfileTab({ user, onSaved }: ProfileTabProps): React.ReactEleme
                 aria-describedby="sponsor-desc"
                 onClick={() => setSponsor((v) => !v)}
                 className={`relative mt-0.5 inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors duration-200 focus:outline-none focus-visible:ring-4 focus-visible:ring-zinc-900/15 ${
-                  sponsor ? 'bg-zinc-900' : 'bg-zinc-300'
+                  sponsor ? 'bg-brand-navy' : 'bg-zinc-300'
                 }`}
               >
                 <span

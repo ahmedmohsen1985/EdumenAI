@@ -256,7 +256,7 @@ export function CoTeacherRLSessionWorkspace({ initialSession }: Props): React.Re
   return (
     <div className="mx-auto max-w-4xl space-y-4 px-4 py-6 sm:px-6">
       {/* Header Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-zinc-950 px-5 py-4 text-white shadow-sm">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-brand-gold/30 bg-brand-navy px-5 py-4 text-white shadow-sm">
         <div className="flex items-center gap-3">
           <Link
             href={backHref}
@@ -377,7 +377,7 @@ export function CoTeacherRLSessionWorkspace({ initialSession }: Props): React.Re
                 className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm shadow-2xs ${
                   isCoach
                     ? 'rounded-tl-sm border border-zinc-200 bg-white text-zinc-800'
-                    : 'rounded-tr-sm bg-zinc-900 text-white'
+                    : 'rounded-tr-sm bg-brand-navy text-white'
                 }`}
               >
                 <div
@@ -428,7 +428,7 @@ export function CoTeacherRLSessionWorkspace({ initialSession }: Props): React.Re
                 ? 'Insufficient credits to continue.'
                 : 'Type your answer here... (Enter to send, Shift+Enter for new line)'
             }
-            className="flex-1 resize-none rounded-xl border border-zinc-300 bg-white px-3.5 py-2.5 text-sm focus:border-zinc-900 focus:outline-none disabled:bg-zinc-100"
+            className="flex-1 resize-none rounded-xl border border-zinc-300 bg-white px-3.5 py-2.5 text-sm focus:border-brand-gold focus:outline-none disabled:bg-zinc-100"
           />
           <button
             type="button"
@@ -457,7 +457,7 @@ export function CoTeacherRLSessionWorkspace({ initialSession }: Props): React.Re
           type="button"
           disabled={finishing || busy}
           onClick={() => void handleNewQuestion()}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-900 bg-white px-4 py-2 text-xs font-bold text-zinc-950 transition hover:bg-zinc-50 disabled:opacity-50"
+          className="inline-flex items-center gap-1.5 rounded-xl border border-brand-navy bg-white px-4 py-2 text-xs font-bold text-zinc-950 transition hover:bg-zinc-50 disabled:opacity-50"
         >
           <PlusCircle className="h-4 w-4" /> New question
         </button>

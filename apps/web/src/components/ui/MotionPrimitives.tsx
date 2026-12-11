@@ -185,7 +185,7 @@ export function AnimatedModal({
       {open && (
         <motion.div
           key="animated-modal-backdrop"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-900/25 p-4 backdrop-blur-md print:hidden"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-brand-navyDeep/30 p-4 backdrop-blur-md print:hidden"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
@@ -228,7 +228,7 @@ export interface SlidingTabButtonProps {
   href?: string;
   onClick?: () => void;
   className?: string;
-  /** Classes for the sliding pill (default: charcoal pill). */
+  /** Classes for the sliding pill (default: executive navy pill with gold ring). */
   pillClassName?: string;
   /** Text classes when active. */
   activeClassName?: string;
@@ -247,13 +247,13 @@ export function SlidingTabButton({
   href,
   onClick,
   className = '',
-  pillClassName = 'bg-zinc-900 shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_6px_14px_-6px_rgba(15,17,21,0.45)]',
+  pillClassName = 'bg-brand-navy ring-1 ring-brand-gold/30 shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_6px_14px_-6px_rgba(16,36,61,0.45)]',
   activeClassName = 'text-white',
-  inactiveClassName = 'text-zinc-600 hover:text-zinc-900',
+  inactiveClassName = 'text-zinc-600 hover:text-brand-navy',
   asTab = false,
   ariaLabel
 }: SlidingTabButtonProps): React.ReactElement {
-  const composedClassName = `relative isolate inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-sm font-semibold transition-colors duration-200 focus:outline-none focus-visible:ring-4 focus-visible:ring-zinc-900/15 ${
+  const composedClassName = `relative isolate inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-sm font-semibold transition-colors duration-200 focus:outline-none focus-visible:ring-4 focus-visible:ring-brand-gold/30 ${
     isActive ? activeClassName : inactiveClassName
   } ${className}`;
 

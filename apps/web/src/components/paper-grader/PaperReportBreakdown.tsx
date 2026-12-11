@@ -311,8 +311,8 @@ export function PaperReportBreakdown({
 
       {/* Compact Monochrome Editorial KPI Bar */}
       <div className="grid gap-4 sm:grid-cols-3">
-        <div className="relative overflow-hidden rounded-2xl border border-zinc-800/80 bg-zinc-900 p-5 text-white shadow-glass-lg">
-          <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+        <div className="relative overflow-hidden rounded-2xl border border-brand-gold/30 bg-brand-navy p-5 text-white shadow-glass-lg">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-brand-goldLight">
             Total Paper Score
           </div>
           <div className="mt-2 flex items-baseline gap-2">
@@ -773,7 +773,7 @@ function WritingTaskEditorialCard({ q }: { q: PaperQuestion }): React.ReactEleme
       {/* 1. Clean Editorial Task Header */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-900/[0.06] bg-zinc-50/80 px-6 py-4">
         <div className="flex flex-wrap items-center gap-2.5">
-          <span className="rounded-lg bg-zinc-900 px-2.5 py-1 font-mono text-xs font-bold uppercase text-white">
+          <span className="rounded-lg bg-brand-navy px-2.5 py-1 font-mono text-xs font-bold uppercase text-white">
             {formatExerciseLabel(q.exerciseCode)} · Q{q.qNum}
           </span>
           <h3 className="text-base font-bold tracking-tight text-zinc-950">

@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import { ArrowLeft, CheckCircle2, Loader2, Mail } from 'lucide-react';
 import { requestPasswordReset } from '../../lib/api';
+import { BrandLogo } from '../../components/BrandLogo';
 import { PageEntrance } from '../../components/ui/MotionPrimitives';
 
 const FALLBACK_MESSAGE =
@@ -34,7 +35,10 @@ export default function ForgotPasswordPage(): React.ReactElement {
     <PageEntrance className="mx-auto w-full max-w-md px-4 py-12 sm:py-16">
       <div className="glass-panel-strong p-6 sm:p-8">
         <div className="mb-6">
-          <h1 className="text-2xl font-bold tracking-tight text-zinc-900">Forgot password?</h1>
+          <div className="mb-5 flex justify-center">
+            <BrandLogo size="lg" />
+          </div>
+          <h1 className="text-2xl font-bold tracking-tight text-brand-navy">Forgot password?</h1>
           <p className="mt-1 text-sm text-zinc-600">
             Enter your email and we will send you a link to reset it.
           </p>
@@ -90,7 +94,7 @@ export default function ForgotPasswordPage(): React.ReactElement {
         <p className="mt-6 text-center text-sm">
           <Link
             href="/login"
-            className="inline-flex items-center gap-1.5 font-semibold text-zinc-700 underline-offset-4 hover:text-zinc-900 hover:underline"
+            className="inline-flex items-center gap-1.5 font-semibold text-brand-navy underline-offset-4 hover:text-brand-goldHover hover:underline"
           >
             <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
             Back to sign in

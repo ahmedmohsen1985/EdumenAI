@@ -334,7 +334,7 @@ export function TelegramSettingsManager(): React.ReactElement {
           <section className="glass-panel p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200/70 pb-3">
               <div className="flex items-center gap-2.5">
-                <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-zinc-900 text-white shadow-sm">
+                <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-navy text-white shadow-sm">
                   <MessageSquare className="h-5 w-5" />
                 </span>
                 <div>
@@ -565,7 +565,7 @@ export function TelegramSettingsManager(): React.ReactElement {
                                   {target.chatId}
                                 </span>
                                 {target.isDefault && (
-                                  <span className="glass-pill !bg-zinc-900 !text-white !border-zinc-900 text-[11px]">
+                                  <span className="glass-pill !bg-brand-navy !text-white !border-brand-navy text-[11px]">
                                     Default
                                   </span>
                                 )}

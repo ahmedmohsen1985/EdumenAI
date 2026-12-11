@@ -179,13 +179,103 @@ export function extractAndParseJson(
   });
 }
 
+const TITLE_CASE_MINOR_WORDS = new Set([
+  'a',
+  'an',
+  'the',
+  'and',
+  'or',
+  'but',
+  'for',
+  'nor',
+  'of',
+  'in',
+  'on',
+  'at',
+  'to',
+  'by',
+  'with',
+  'from',
+  'about',
+  'as',
+  'into',
+  'per',
+  'vs'
+]);
+
+function isShortStandaloneSubheading(line: string): boolean {
+  const trimmed = line.trim();
+  if (!trimmed || trimmed.length > 45) return false;
+  if (!/[A-Za-z]/.test(trimmed)) return false;
+  if (trimmed.endsWith(':')) {
+    return true;
+  }
+  if (/[.!?,;]\s*$/.test(trimmed)) return false;
+
+  const words = trimmed.split(/\s+/).filter(Boolean);
+  if (words.length === 0 || words.length > 7) return false;
+  if (words.length === 1 && trimmed.length < 4) return false;
+
+  return words.every((word, idx) => {
+    const clean = word.replace(/^["'“‘(\[]+|["'”’)\]]+$/g, '');
+    if (!clean) return true;
+    const lower = clean.toLowerCase();
+    if (idx > 0 && TITLE_CASE_MINOR_WORDS.has(lower)) {
+      return true;
+    }
+    return /^[A-Z0-9]/.test(clean);
+  });
+}
+
+/**
+ * Reflows physical margin line-wraps from handwritten exam pages into natural prose
+ * paragraphs while preserving blank-line paragraph boundaries, list items, greetings,
+ * sentence-ending breaks, and short report subheadings.
+ * Strictly NEVER alters any student word, spelling, capitalization, or punctuation.
+ */
+export function reflowHandwritingLines(text: string): string {
+  if (!text) return '';
+  const paragraphs = text.split(/\n{2,}/);
+  const reflowed = paragraphs.map((paragraph) => {
+    const rawLines = paragraph
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0);
+
+    if (rawLines.length <= 1) {
+      return rawLines[0] ?? '';
+    }
+
+    const outLines: string[] = [rawLines[0]!];
+    for (let i = 1; i < rawLines.length; i += 1) {
+      const current = rawLines[i]!;
+      const prev = outLines[outLines.length - 1]!;
+
+      const currentIsList = /^(?:[-*•]\s|\d+[.)]\s)/.test(current);
+      const prevEndsSentence = /[.!?]["'”’)\]]*\s*$/.test(prev);
+      const prevIsSalutation = /^(?:Dear|Hi|Hello|Hey)\b.{0,40}[,!:]$/i.test(prev);
+      const prevIsSubheading = isShortStandaloneSubheading(prev);
+
+      if (currentIsList || prevEndsSentence || prevIsSalutation || prevIsSubheading) {
+        outLines.push(current);
+      } else {
+        outLines[outLines.length - 1] = `${prev} ${current}`;
+      }
+    }
+
+    return outLines.join('\n');
+  });
+
+  return reflowed.filter((p) => p.length > 0).join('\n\n');
+}
+
 /**
  * Generic whitespace and meta-tag cleanup for OCR output.
  * Strictly avoids altering student words, spellings, or submission-specific text.
  */
 export function sanitizeTranscription(text: string): string {
   if (!text) return '';
-  return String(text)
+  const cleaned = String(text)
     .replace(/\r\n/g, '\n')
     .replace(/^```(?:text|txt|markdown|json)?\s*/i, '')
     .replace(/\s*```$/i, '')
@@ -194,6 +284,7 @@ export function sanitizeTranscription(text: string): string {
     .replace(/\n{3,}/g, '\n\n')
     .replace(/[ \t]{2,}/g, ' ')
     .trim();
+  return reflowHandwritingLines(cleaned);
 }
 
 function extractPartialJsonStringField(
@@ -630,6 +721,14 @@ function countPlainWords(text: string): number {
 export function normalizeCorrectedHtml(rawHtml: string, fallbackText = ''): string {
   let corrected = String(rawHtml || fallbackText || '').trim();
   corrected = corrected.replace(
+    /<span\s+[^>]*class=["'][^"']*\bbl\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/gi,
+    '<ins>$1</ins>'
+  );
+  corrected = corrected.replace(
+    /<span\s+[^>]*class=["'][^"']*\by\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/gi,
+    '<mark class="correction">$1</mark>'
+  );
+  corrected = corrected.replace(
     /<mark\s+[^>]*class=["']?(?:suggestion|addition)["']?[^>]*>([\s\S]*?)<\/mark>/gi,
     '<ins>$1</ins>'
   );
@@ -680,21 +779,36 @@ export function isCorrectedVersionTruncated(studentText: string, correctedHtml: 
 async function recoverCompleteCorrectedVersion(
   studentText: string,
   errors: Array<{ original?: string; correction?: string }> = [],
-  routeOverride?: { provider: AiProviderId; model: string } | null
+  routeOverride?: { provider: AiProviderId; model: string } | null,
+  options?: {
+    partialCorrected?: string;
+    contentFeedback?: string[];
+    needsEnhancements?: boolean;
+  }
 ): Promise<{ text: string; usage: AiUsageMetrics }> {
   const errorsSummary =
     Array.isArray(errors) && errors.length
       ? errors.map((e) => `- "${e.original ?? ''}" -> "${e.correction ?? ''}"`).join('\n')
       : 'Fix all spelling, grammar, capitalisation, punctuation, and awkward phrasing slips.';
 
+  const partialDraftSection = options?.partialCorrected?.trim()
+    ? `\n\nPARTIAL CORRECTED VERSION (preserve any existing <ins>...</ins> suggested enhancements):\n${options.partialCorrected.trim()}`
+    : '';
+
+  const contentFeedbackSection =
+    options?.needsEnhancements && options?.contentFeedback && options.contentFeedback.length > 0
+      ? `\n\nCONTENT FEEDBACK (include 1 to 3 concise A2-B1 <ins>...</ins> suggested detail/phrasing enhancements addressing these notes):\n${options.contentFeedback.map((item) => `- ${item}`).join('\n')}`
+      : '';
+
   const recoverySystemPrompt = `You are an expert English assessment copy-editor.
 Output ONLY the COMPLETE corrected version of the student's entire submission from the very first word to the very last concluding sentence.
 Rules:
 1. Cover 100% of the student's paragraphs and sentences without cutting off or summarizing.
 2. Wrap every corrected word or phrase in plain <mark>word</mark> tags (no class attribute, always wrap whole words, never single letters).
-3. Output ONLY the corrected HTML/text response itself—no JSON, no markdown code blocks, and no intro or outro commentary.`;
+3. Preserve any <ins>...</ins> suggested enhancements already present (never drop them). Whenever Content is below full marks and content feedback notes are supplied, include 1 to 3 concise, level-appropriate (A2-B1) suggested detail or phrasing additions wrapped in plain <ins>phrase</ins> tags tied to those content feedback notes.
+4. Output ONLY the corrected HTML/text response itself—no JSON, no markdown code blocks, and no intro or outro commentary.`;
 
-  const recoveryUserPrompt = `ORIGINAL STUDENT DRAFT:\n${studentText}\n\nERRORS IDENTIFIED:\n${errorsSummary}\n\nWrite the complete corrected version from start to finish:`;
+  const recoveryUserPrompt = `ORIGINAL STUDENT DRAFT:\n${studentText}\n\nERRORS IDENTIFIED:\n${errorsSummary}${partialDraftSection}${contentFeedbackSection}\n\nWrite the complete corrected version from start to finish:`;
 
   const result = await invokeAiModel({
     taskType: 'evaluation',
@@ -780,7 +894,7 @@ STUDENT SUBMITTED DRAFT:
 ${studentText}
 
 CRITICAL REQUIREMENT FOR 'corrected_version':
-Rewrite and polish the student's submission from start to finish. You MUST NOT cut off, shorten, or stop early. Every single paragraph and sentence down to the closing line must be included in 'corrected_version', using <mark>...</mark> tags for error corrections and <ins>...</ins> tags for optional suggested enhancements if specified by the prompt.
+Rewrite and polish the student's submission from start to finish. You MUST NOT cut off, shorten, or stop early. Every single paragraph and sentence down to the closing line must be included in 'corrected_version', using <mark>...</mark> tags for direct error corrections. Whenever Content is below full marks (marks.content < marks.content_max), you MUST also include 1 to 3 concise, level-appropriate (A2-B1) suggested detail or phrasing enhancements wrapped in <ins>...</ins> tags tied directly to your 'content_feedback' notes (omit <ins> tags only when the student earned full Content marks).
 
 OUTPUT REQUIREMENT:
 Return strictly valid JSON with keys: marks, justification, errors, content_feedback, corrected_version.
@@ -861,7 +975,11 @@ Return strictly valid JSON with keys: marks, justification, errors, content_feed
     );
 
     try {
-      const recovered = await recoverCompleteCorrectedVersion(studentText, errors, routeOverride);
+      const recovered = await recoverCompleteCorrectedVersion(studentText, errors, routeOverride, {
+        partialCorrected: corrected,
+        contentFeedback,
+        needsEnhancements: normalizedMarks.content < normalizedMarks.content_max
+      });
       aggregatedUsage = mergeUsageMetrics(aggregatedUsage, recovered.usage);
       if (countPlainWords(recovered.text) > currWords) {
         corrected = recovered.text;

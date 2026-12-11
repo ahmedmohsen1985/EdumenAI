@@ -138,10 +138,10 @@ export default function CoTeacherHubPage(): React.ReactElement {
   return (
       <div className="mx-auto max-w-lg px-4 py-16 text-center sm:px-6">
         <div className="glass-panel-strong rounded-2xl p-8">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-zinc-950 text-white">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-brand-navy text-brand-goldLight ring-1 ring-brand-gold/30">
             <Sparkles className="h-6 w-6" />
           </div>
-          <h1 className="mt-4 text-xl font-extrabold text-zinc-950">EdumenAI Co-Teacher</h1>
+          <h1 className="mt-4 text-xl font-extrabold text-brand-navy">EdumenAI Co-Teacher</h1>
           <p className="mt-2 text-sm text-zinc-600">
             Sign in to start your one-to-one Oxford AQA IGCSE ESL coaching session.
           </p>
@@ -178,12 +178,12 @@ export default function CoTeacherHubPage(): React.ReactElement {
   return (
     <div className="mx-auto max-w-5xl space-y-6 px-4 py-8 sm:px-6">
       {/* Hero */}
-      <div className="rounded-2xl bg-zinc-950 p-6 text-white shadow-sm sm:p-8">
+      <div className="rounded-2xl border border-brand-gold/30 bg-brand-navy p-6 text-white shadow-glass-lg sm:p-8">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-zinc-100">
-                <Sparkles className="h-3.5 w-3.5" /> One-to-One AI Study Coach
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-brand-gold/30 bg-white/10 px-3 py-1 text-xs font-semibold text-zinc-100">
+                <Sparkles className="h-3.5 w-3.5 text-brand-goldLight" /> One-to-One AI Study Coach
               </span>
             </div>
             <h1 className="mt-3 text-2xl font-extrabold tracking-tight sm:text-3xl">
@@ -206,7 +206,7 @@ export default function CoTeacherHubPage(): React.ReactElement {
             onClick={() => setActiveSkillTab('WRITING')}
             className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold transition ${
               activeSkillTab === 'WRITING'
-                ? 'bg-zinc-950 text-white shadow-sm'
+                ? 'bg-brand-navy text-white ring-1 ring-brand-gold/30 shadow-sm'
                 : 'border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50'
             }`}
           >
@@ -224,7 +224,7 @@ export default function CoTeacherHubPage(): React.ReactElement {
             onClick={() => setActiveSkillTab('READING')}
             className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold transition ${
               activeSkillTab === 'READING'
-                ? 'bg-zinc-950 text-white shadow-sm'
+                ? 'bg-brand-navy text-white ring-1 ring-brand-gold/30 shadow-sm'
                 : 'border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50'
             }`}
           >
@@ -242,7 +242,7 @@ export default function CoTeacherHubPage(): React.ReactElement {
             onClick={() => setActiveSkillTab('LISTENING')}
             className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold transition ${
               activeSkillTab === 'LISTENING'
-                ? 'bg-zinc-950 text-white shadow-sm'
+                ? 'bg-brand-navy text-white ring-1 ring-brand-gold/30 shadow-sm'
                 : 'border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50'
             }`}
           >

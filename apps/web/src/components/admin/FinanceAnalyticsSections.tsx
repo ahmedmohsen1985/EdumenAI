@@ -449,7 +449,7 @@ export function FinanceOverviewSection({
                     </div>
                     <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-zinc-900/[0.07]">
                       <div
-                        className="h-full rounded-full bg-zinc-900 transition-all duration-300"
+                        className="h-full rounded-full bg-brand-navy transition-all duration-300"
                         style={{ width: `${pct}%` }}
                       />
                     </div>
@@ -544,7 +544,7 @@ function RoleSummaryCard({
           <h3 className="text-sm font-extrabold text-zinc-950">{title}</h3>
           <p className="text-[11px] text-zinc-500">{subtitle}</p>
         </div>
-        <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-zinc-900 text-white">
+        <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-brand-navy text-white">
           <Icon className="h-4 w-4" />
         </span>
       </div>
@@ -683,7 +683,7 @@ export function FinanceUsersProfitSection({
                   onClick={() => setRoleFilter(r)}
                   className={`rounded-lg px-2.5 py-1 transition-colors ${
                     roleFilter === r
-                      ? 'bg-zinc-900 text-white'
+                      ? 'bg-brand-navy text-white'
                       : 'text-zinc-600 hover:text-zinc-900'
                   }`}
                 >

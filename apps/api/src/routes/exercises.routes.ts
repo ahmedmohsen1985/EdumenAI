@@ -9,7 +9,8 @@ import {
   RetryInteractiveRequestSchema,
   SubmitInteractiveRequestSchema,
   type MediaAttachment,
-  type StudentInfo
+  type StudentInfo,
+  type WritingMismatchWarning
 } from '@edumenai/shared';
 import { streamAudioAsset } from '../services/audio-asset.service.js';
 import {
@@ -40,6 +41,10 @@ import { prisma } from '../lib/prisma.js';
 import { evaluateAssessment, runDynamicOcr } from '../ai-gateway/evaluation.pipeline.js';
 import { AiServiceError, type AiFilePayload } from '../ai-gateway/index.js';
 import { dispatchReportToTelegramById } from '../services/report-telegram-dispatch.service.js';
+import {
+  detectWritingMismatch,
+  inferExpectedWritingKind
+} from '../services/writing-guard.service.js';
 import {
   sendTeacherError,
   sendTeacherQuotaAlert
@@ -424,6 +429,30 @@ router.post(
         }
       }
 
+      let writingMismatchWarning: WritingMismatchWarning | null = null;
+      if (resolved.exercise.skill === 'WRITING') {
+        const expectedKind = inferExpectedWritingKind({
+          code: resolved.exercise.code,
+          title: resolved.exercise.title,
+          skill: resolved.exercise.skill,
+          totalMarks: resolved.exercise.totalMarks,
+          templateSchema: resolved.templateSchema
+        });
+        const mismatchSource =
+          promptKey === 'task_extraction'
+            ? 'task'
+            : promptKey === 'transcription_prompt'
+              ? 'response'
+              : null;
+        if (mismatchSource) {
+          writingMismatchWarning = detectWritingMismatch({
+            expectedKind,
+            source: mismatchSource,
+            text: ocrResult.text
+          });
+        }
+      }
+
       res.json({
         success: true,
         data: {
@@ -431,6 +460,7 @@ router.post(
           mimeType,
           promptKey,
           transcriptionMeta: ocrResult.transcriptionMeta ?? null,
+          writingMismatchWarning,
           provider: ocrResult.provider,
           model: ocrResult.model,
           usage: ocrResult.usage,
@@ -636,6 +666,38 @@ router.post(
       };
       // Output schema for AI evaluation is strictly system-managed to protect report rendering & mark limits.
       const markingSchema = buildMarkingJsonSchema(marksLimits) as unknown as Record<string, unknown>;
+
+      if (resolved.exercise.skill === 'WRITING' && !parsedBody.confirmWritingMismatch) {
+        const expectedKind = inferExpectedWritingKind({
+          code: resolved.exercise.code,
+          title: resolved.exercise.title,
+          skill: resolved.exercise.skill,
+          totalMarks: resolved.exercise.totalMarks,
+          templateSchema: resolved.templateSchema
+        });
+        const taskMismatch = parsedBody.taskPrompt.trim()
+          ? detectWritingMismatch({
+              expectedKind,
+              source: 'task',
+              text: parsedBody.taskPrompt
+            })
+          : null;
+        const responseMismatch = detectWritingMismatch({
+          expectedKind,
+          source: 'response',
+          text: parsedBody.finalText
+        });
+        const mismatch = taskMismatch ?? responseMismatch;
+        if (mismatch) {
+          res.status(409).json({
+            success: false,
+            code: 'WRITING_EXERCISE_MISMATCH',
+            error: mismatch.reason,
+            mismatch
+          });
+          return;
+        }
+      }
 
       if (!isPreview && authUser) {
         await checkCreditEligibility(authUser, resolvedInstructorId);

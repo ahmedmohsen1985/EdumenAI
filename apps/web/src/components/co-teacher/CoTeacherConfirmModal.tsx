@@ -25,7 +25,7 @@ const TONE_STYLES: Record<
 > = {
   indigo: {
     iconWrap: 'bg-zinc-100 text-zinc-700 border-zinc-200',
-    confirmBtn: 'bg-zinc-950 text-white hover:bg-zinc-800 focus-visible:ring-zinc-900',
+    confirmBtn: 'bg-brand-navy text-white hover:bg-brand-navyHover focus-visible:ring-brand-gold/40',
     Icon: Sparkles
   },
   danger: {

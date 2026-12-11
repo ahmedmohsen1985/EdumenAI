@@ -326,7 +326,7 @@ export function AskEdumenAiWidget(): React.ReactElement | null {
             aria-label="Open Ask EdumenAI Assistant"
             className="glass-btn-primary fixed bottom-5 right-5 z-40 !rounded-full !px-4 !py-3 shadow-glass-lg"
           >
-            <Sparkles className="h-4 w-4 text-zinc-200" />
+            <Sparkles className="h-4 w-4 text-brand-goldLight" />
             <span className="text-sm font-semibold">Ask EdumenAI</span>
           </motion.button>
         )}
@@ -352,12 +352,12 @@ export function AskEdumenAiWidget(): React.ReactElement | null {
             <header className="border-b border-zinc-200/80 bg-white/85 px-4 py-3 backdrop-blur-xl">
               <div className="flex items-start justify-between gap-3">
                 <div className="flex min-w-0 items-center gap-2.5">
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-zinc-900 text-white shadow-sm">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-navy text-brand-goldLight ring-1 ring-brand-gold/30 shadow-sm">
                     <Sparkles className="h-4 w-4" />
                   </div>
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
-                      <h2 className="truncate text-sm font-bold tracking-tight text-zinc-950">
+                      <h2 className="truncate text-sm font-bold tracking-tight text-brand-navy">
                         {activeProfile.title}
                       </h2>
                       {!config.isEnabled && user?.role === 'ADMIN' && (
@@ -427,8 +427,8 @@ export function AskEdumenAiWidget(): React.ReactElement | null {
                         onClick={() => handleSelectProfile(profile.slug)}
                         className={`shrink-0 rounded-full px-3 py-1 text-[11.5px] font-semibold transition-all ${
                           isSelected
-                            ? 'bg-zinc-900 text-white shadow-sm'
-                            : 'border border-zinc-200/90 bg-white/80 text-zinc-600 hover:border-zinc-400 hover:text-zinc-900'
+                            ? 'bg-brand-navy text-white ring-1 ring-brand-gold/30 shadow-sm'
+                            : 'border border-zinc-200/90 bg-white/80 text-zinc-600 hover:border-brand-gold/50 hover:text-brand-navy'
                         }`}
                       >
                         {profile.name}
@@ -442,7 +442,7 @@ export function AskEdumenAiWidget(): React.ReactElement | null {
             {/* Scope Notice Strip */}
             {activeProfile.scopeNotice && (
               <div className="flex items-center gap-2 border-b border-zinc-200/70 bg-zinc-50/90 px-4 py-2 text-[11.5px] text-zinc-600">
-                <span className="shrink-0 rounded bg-zinc-900 px-1.5 py-0.5 text-[9.5px] font-bold uppercase tracking-wider text-white">
+                <span className="shrink-0 rounded bg-brand-navy px-1.5 py-0.5 text-[9.5px] font-bold uppercase tracking-wider text-white">
                   Scope
                 </span>
                 <p className="line-clamp-2 leading-snug">{activeProfile.scopeNotice}</p>
@@ -470,7 +470,7 @@ export function AskEdumenAiWidget(): React.ReactElement | null {
                         type="button"
                         disabled={isSending || outOfCredits}
                         onClick={() => void handleSend(q)}
-                        className="rounded-full border border-zinc-200/90 bg-zinc-50/90 px-3 py-1.5 text-left text-[11.5px] font-medium text-zinc-700 transition-colors hover:border-zinc-900 hover:bg-zinc-900 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                        className="rounded-full border border-zinc-200/90 bg-zinc-50/90 px-3 py-1.5 text-left text-[11.5px] font-medium text-zinc-700 transition-colors hover:border-brand-navy hover:bg-brand-navy hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         {q}
                       </button>
@@ -490,7 +490,7 @@ export function AskEdumenAiWidget(): React.ReactElement | null {
                     <div
                       className={
                         isUser
-                          ? 'max-w-[88%] rounded-2xl rounded-tr-sm bg-zinc-900 px-3.5 py-2.5 text-[13.5px] leading-relaxed text-white shadow-sm'
+                          ? 'max-w-[88%] rounded-2xl rounded-tr-sm bg-brand-navy px-3.5 py-2.5 text-[13.5px] leading-relaxed text-white shadow-sm'
                           : 'w-full rounded-2xl rounded-tl-sm border border-zinc-200/80 bg-white/95 px-4 py-3 shadow-sm'
                       }
                     >

@@ -114,7 +114,7 @@ export function TwoFactorChallengeCard({
       </button>
 
       <div className="flex items-start gap-3">
-        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-zinc-900 text-white shadow-sm">
+        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-brand-navy text-white shadow-sm">
           {isTotp ? <Smartphone className="h-5 w-5" /> : <Mail className="h-5 w-5" />}
         </span>
         <div>

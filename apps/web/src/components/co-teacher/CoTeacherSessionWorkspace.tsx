@@ -262,11 +262,11 @@ function CoTeacherWritingSessionWorkspace({ initialSession }: Props): React.Reac
       {/* Main Shell */}
       <div className="overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-sm">
         {/* Header */}
-        <div className="bg-zinc-950 px-6 py-5 text-white">
+        <div className="border-b border-brand-gold/30 bg-brand-navy px-6 py-5 text-white">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <div className="flex items-center gap-2">
-                <Sparkles className="h-5 w-5 text-zinc-300" />
+                <Sparkles className="h-5 w-5 text-brand-goldLight" />
                 <h1 className="text-lg font-bold tracking-tight">EdumenAI CO-TEACHER</h1>
               </div>
               <p className="mt-0.5 text-xs text-zinc-300">
@@ -355,7 +355,7 @@ function CoTeacherWritingSessionWorkspace({ initialSession }: Props): React.Reac
                   <div
                     className={`max-w-[88%] rounded-2xl px-4 py-3 shadow-xs ${
                       isUser
-                        ? 'rounded-br-sm bg-zinc-900 text-white'
+                        ? 'rounded-br-sm bg-brand-navy text-white'
                         : 'rounded-bl-sm border border-zinc-200 bg-white text-zinc-800'
                     }`}
                   >
@@ -459,13 +459,13 @@ function CoTeacherWritingSessionWorkspace({ initialSession }: Props): React.Reac
                   spellCheck={false}
                   autoCorrect="off"
                   autoCapitalize="off"
-                  className="flex-1 rounded-xl border-2 border-zinc-200 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-zinc-900 disabled:bg-zinc-100"
+                  className="flex-1 rounded-xl border-2 border-zinc-200 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-brand-gold disabled:bg-zinc-100"
                 />
                 <button
                   type="button"
                   disabled={busy || finishing || !inputText.trim() || !session.canSendMessage || outOfCredits}
                   onClick={() => handleSend()}
-                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-zinc-950 px-5 py-3 text-sm font-semibold text-white transition hover:bg-zinc-800 disabled:opacity-50 sm:self-end"
+                  className="inline-flex items-center justify-center gap-2 rounded-xl border border-brand-gold/25 bg-brand-navy px-5 py-3 text-sm font-semibold text-white transition hover:bg-brand-navyHover disabled:opacity-50 sm:self-end"
                 >
                   {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
                   Send
@@ -538,7 +538,7 @@ function CoTeacherWritingSessionWorkspace({ initialSession }: Props): React.Reac
                         className="flex items-center justify-between rounded-lg border border-amber-200 bg-white px-3 py-2 text-xs"
                       >
                         <span className="flex items-center gap-2 font-medium text-zinc-700">
-                          <span className="rounded bg-zinc-950 px-1.5 py-0.5 text-[11px] font-bold text-white">
+                          <span className="rounded bg-brand-navy px-1.5 py-0.5 text-[11px] font-bold text-white">
                             {idx + 1}
                           </span>
                           <FileText className="h-3.5 w-3.5 text-zinc-400" />
@@ -559,7 +559,7 @@ function CoTeacherWritingSessionWorkspace({ initialSession }: Props): React.Reac
                       type="button"
                       disabled={scanning}
                       onClick={handleRunTranscribe}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 px-4 py-2 text-xs font-semibold text-white hover:bg-zinc-950 disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-brand-navy px-4 py-2 text-xs font-semibold text-white hover:bg-brand-navyHover disabled:opacity-50"
                     >
                       {scanning && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                       Type out my answer ({scanFiles.length}{' '}
@@ -600,7 +600,7 @@ function CoTeacherWritingSessionWorkspace({ initialSession }: Props): React.Reac
                       spellCheck={false}
                       autoCorrect="off"
                       autoCapitalize="off"
-                      className="mt-2 w-full rounded-xl border border-amber-300 bg-white p-3 text-sm leading-relaxed outline-none focus:border-zinc-900"
+                      className="mt-2 w-full rounded-xl border border-amber-300 bg-white p-3 text-sm leading-relaxed outline-none focus:border-brand-gold"
                     />
                   </div>
                   <div className="flex flex-wrap gap-2">
@@ -608,7 +608,7 @@ function CoTeacherWritingSessionWorkspace({ initialSession }: Props): React.Reac
                       type="button"
                       disabled={busy || !scanEditableText.trim()}
                       onClick={handleSendScannedText}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 px-4 py-2 text-xs font-semibold text-white hover:bg-zinc-950 disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-brand-navy px-4 py-2 text-xs font-semibold text-white hover:bg-brand-navyHover disabled:opacity-50"
                     >
                       This matches my paper, send it
                     </button>

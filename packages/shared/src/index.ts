@@ -15,3 +15,4 @@ export * from './schemas/comprehension.schema.js';
 export * from './schemas/validation.js';
 export * from './pdf/report-pdf.js';
 export * from './pdf/interactive-report-pdf.js';
+export * from './utils/explanation-highlighter.js';

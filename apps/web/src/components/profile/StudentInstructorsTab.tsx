@@ -359,7 +359,7 @@ export function StudentInstructorsTab({
                       }}
                       className={`flex w-full items-start justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-left transition ${
                         isSelected
-                          ? 'border-zinc-900 bg-zinc-900 text-white shadow-sm'
+                          ? 'border-brand-navy bg-brand-navy text-white shadow-sm'
                           : 'border-white/80 bg-white/75 text-zinc-900 hover:bg-white'
                       }`}
                     >

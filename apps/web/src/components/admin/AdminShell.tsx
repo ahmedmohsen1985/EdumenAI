@@ -206,11 +206,11 @@ export function AdminShell({ children }: { children: React.ReactNode }): React.R
         <div className="glass-panel-strong overflow-hidden">
           <div className="border-b border-zinc-200/70 bg-white/60 px-6 py-6">
             <div className="flex items-center gap-3">
-              <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-zinc-900 text-white shadow-sm">
-                <ShieldCheck className="h-5 w-5" />
+              <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-brand-navy text-white ring-1 ring-brand-gold/30 shadow-sm">
+                <ShieldCheck className="h-5 w-5 text-brand-goldLight" />
               </div>
               <div>
-                <h1 className="text-lg font-bold text-zinc-900">Admin Studio Access</h1>
+                <h1 className="text-lg font-bold text-brand-navy">Admin Studio Access</h1>
                 <p className="text-xs text-zinc-500">
                   Sign in with an administrator account to continue
                 </p>

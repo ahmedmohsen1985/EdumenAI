@@ -360,7 +360,7 @@ export function ClonedExerciseWorkspace({
                 {title || exercise.title}
               </h1>
 
-              <span className="shrink-0 whitespace-nowrap rounded-full bg-zinc-900 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">
+              <span className="shrink-0 whitespace-nowrap rounded-full bg-brand-navy px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">
                 {exercise.skill}
               </span>
 

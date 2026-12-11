@@ -20,24 +20,28 @@ export default {
       },
       colors: {
         brand: {
-          navy: '#18181B',
-          gold: '#71717A',
-          goldLight: '#A1A1AA',
-          cream: '#F4F4F5'
+          navy: '#10243d',
+          navyHover: '#193558',
+          navyDeep: '#0a1829',
+          gold: '#b79043',
+          goldHover: '#9f7b35',
+          goldLight: '#d4b36a',
+          goldSoft: '#f7f1e3',
+          cream: '#f7f5f0'
         },
         glass: {
           canvas: '#F4F5F7',
           canvasDeep: '#EBEEF2',
-          ink: '#0F1115',
-          graphite: '#18181B',
+          ink: '#10243d',
+          graphite: '#10243d',
           muted: '#52525B',
           silver: '#E4E4E7'
         }
       },
       boxShadow: {
-        glass: '0 1px 2px rgba(15, 17, 21, 0.04), 0 8px 24px -8px rgba(15, 17, 21, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.9)',
+        glass: '0 1px 2px rgba(16, 36, 61, 0.04), 0 8px 24px -8px rgba(16, 36, 61, 0.09), inset 0 1px 0 rgba(255, 255, 255, 0.9)',
         'glass-lg':
-          '0 2px 4px rgba(15, 17, 21, 0.04), 0 24px 48px -12px rgba(15, 17, 21, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.95)'
+          '0 2px 4px rgba(16, 36, 61, 0.05), 0 24px 48px -12px rgba(16, 36, 61, 0.15), inset 0 1px 0 rgba(255, 255, 255, 0.95)'
       },
       keyframes: {
         'glass-fade-up': {

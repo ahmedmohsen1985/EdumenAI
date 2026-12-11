@@ -37,7 +37,11 @@ export const MARKING_JSON_SCHEMA = {
           original: { type: 'string', description: 'Original student text containing the error' },
           correction: { type: 'string', description: 'Corrected version of the error' },
           category: { type: 'string', description: 'Error type (Preposition, Punctuation, Grammar, etc.)' },
-          explanation: { type: 'string', description: "Simple A2-B1 explanation using the student's own example" }
+          explanation: {
+            type: 'string',
+            description:
+              "Simple A2-B1 one-sentence explanation clearly quoting the student's wrong text and the correct form in single quotes alongside the brief rule (e.g., \"You wrote 'don't', but 'the city' is singular so use 'doesn't'.\")"
+          }
         },
         required: ['original', 'correction', 'category', 'explanation']
       }
@@ -50,7 +54,7 @@ export const MARKING_JSON_SCHEMA = {
     corrected_version: {
       type: 'string',
       description:
-        'Full, complete polished student text covering 100% of the student draft from the first word to the very last concluding sentence without cutting off or stopping early. Highlight direct error corrections using plain <mark>word</mark> tags (yellow, no class attribute or quotes) and highlight optional suggested enhancements or extra phrasing ideas using plain <ins>phrase</ins> tags (sky blue, no class attribute or quotes). Never tag single letters.'
+        'Full, complete polished student text covering 100% of the student draft from the first word to the very last concluding sentence without cutting off or stopping early. Highlight direct error corrections using plain <mark>word</mark> tags (yellow, no class attribute or quotes) and, whenever Content is below full marks (content < content_max), include 1 to 3 concise, A2-B1 suggested detail or phrasing enhancements tied to content_feedback using plain <ins>phrase</ins> tags (sky blue, no class attribute or quotes). Never tag single letters.'
     }
   },
   required: ['marks', 'justification', 'errors', 'content_feedback', 'corrected_version']
@@ -115,7 +119,11 @@ export function buildMarkingJsonSchema(
             original: { type: 'string', description: 'Original student text containing the error' },
             correction: { type: 'string', description: 'Corrected version of the error' },
             category: { type: 'string', description: 'Error type (Preposition, Punctuation, Grammar, etc.)' },
-            explanation: { type: 'string', description: "Simple A2-B1 explanation using the student's own example" }
+            explanation: {
+              type: 'string',
+              description:
+                "Simple A2-B1 one-sentence explanation clearly quoting the student's wrong text and the correct form in single quotes alongside the brief rule (e.g., \"You wrote 'don't', but 'the city' is singular so use 'doesn't'.\")"
+            }
           },
           required: ['original', 'correction', 'category', 'explanation']
         }
@@ -128,7 +136,7 @@ export function buildMarkingJsonSchema(
       corrected_version: {
         type: 'string',
         description:
-        'Full, complete polished student text covering 100% of the student draft from the first word to the very last concluding sentence without cutting off or stopping early. Highlight direct error corrections using plain <mark>word</mark> tags (yellow, no class attribute or quotes) and highlight optional suggested enhancements or extra phrasing ideas using plain <ins>phrase</ins> tags (sky blue, no class attribute or quotes). Never tag single letters.'
+          'Full, complete polished student text covering 100% of the student draft from the first word to the very last concluding sentence without cutting off or stopping early. Highlight direct error corrections using plain <mark>word</mark> tags (yellow, no class attribute or quotes) and, whenever Content is below full marks (content < content_max), include 1 to 3 concise, A2-B1 suggested detail or phrasing enhancements tied to content_feedback using plain <ins>phrase</ins> tags (sky blue, no class attribute or quotes). Never tag single letters.'
       }
     },
     required: ['marks', 'justification', 'errors', 'content_feedback', 'corrected_version']

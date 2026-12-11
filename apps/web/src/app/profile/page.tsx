@@ -109,13 +109,13 @@ export default function ProfilePage(): React.ReactElement {
           <div className="flex min-w-0 items-center gap-4">
             <div
               aria-hidden="true"
-              className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-zinc-900 text-lg font-semibold tracking-tight text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.2),0_8px_18px_-6px_rgba(15,17,21,0.45)]"
+              className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-brand-navy text-lg font-semibold tracking-tight text-white ring-1 ring-brand-gold/30 shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_8px_18px_-6px_rgba(16,36,61,0.45)]"
             >
               {initials}
             </div>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <h1 className="truncate text-2xl font-semibold tracking-tight text-zinc-900">
+                <h1 className="truncate text-2xl font-semibold tracking-tight text-brand-navy">
                   {user.name?.trim() || user.email || 'Account'}
                 </h1>
                 <span className="glass-pill">{ROLE_LABELS[user.role]}</span>
@@ -136,8 +136,8 @@ export default function ProfilePage(): React.ReactElement {
           </div>
 
           <div className="glass-pill self-start px-3.5 py-1.5 text-sm sm:self-center">
-            <Coins className="h-4 w-4 text-zinc-500" aria-hidden="true" />
-            <span className="font-semibold text-zinc-900 tabular-nums">{user.creditBalance}</span>
+            <Coins className="h-4 w-4 text-brand-gold" aria-hidden="true" />
+            <span className="font-semibold text-brand-navy tabular-nums">{user.creditBalance}</span>
             <span className="text-zinc-500">Credits</span>
           </div>
         </div>

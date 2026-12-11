@@ -301,6 +301,13 @@ function FileUploadOcrBlockRuntime({
                 value={extractedText}
                 readOnly
                 spellCheck={false}
+                autoComplete="off"
+                autoCorrect="off"
+                autoCapitalize="off"
+                data-gramm="false"
+                data-gramm_editor="false"
+                data-enable-grammarly="false"
+                data-lt-active="false"
                 rows={8}
                 aria-label={block.label || 'Verbatim OCR transcription'}
                 className="w-full cursor-default resize-y rounded-xl border border-emerald-200/80 bg-white/80 px-4 py-3 font-sans text-sm leading-relaxed text-zinc-900 shadow-[inset_0_1px_2px_rgba(15,17,21,0.04)] focus:outline-none"
@@ -318,6 +325,14 @@ function FileUploadOcrBlockRuntime({
               onChange={(e) => ctx.setValue(fieldKey, e.target.value)}
               rows={6}
               disabled={ctx.isSubmitting}
+              spellCheck={false}
+              autoComplete="off"
+              autoCorrect="off"
+              autoCapitalize="off"
+              data-gramm="false"
+              data-gramm_editor="false"
+              data-enable-grammarly="false"
+              data-lt-active="false"
               className="glass-input px-4 py-3 leading-relaxed"
             />
           ) : (
@@ -347,6 +362,14 @@ function FileUploadOcrBlockRuntime({
             rows={5}
             placeholder="Paste or type the exam task question here..."
             disabled={ctx.isSubmitting}
+            spellCheck={false}
+            autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="off"
+            data-gramm="false"
+            data-gramm_editor="false"
+            data-enable-grammarly="false"
+            data-lt-active="false"
             className="glass-input leading-relaxed"
           />
         </div>

@@ -25,7 +25,8 @@
   ListReportsResponse,
   PersistedReport,
   TemplateConfig,
-  TranscriptionMeta
+  TranscriptionMeta,
+  WritingMismatchWarning
 } from '@edumenai/shared';
 import { fetchWithCache, invalidateCache } from './client-cache';
 import { getAdminAuthHeaders } from './admin-auth';
@@ -65,13 +66,21 @@ export class ApiError extends Error {
   public readonly status: number;
   public readonly code?: string;
   public readonly isQuotaError?: boolean;
+  public readonly mismatch?: WritingMismatchWarning;
 
-  constructor(message: string, status: number, code?: string, isQuotaError?: boolean) {
+  constructor(
+    message: string,
+    status: number,
+    code?: string,
+    isQuotaError?: boolean,
+    mismatch?: WritingMismatchWarning
+  ) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
     this.isQuotaError = isQuotaError;
+    this.mismatch = mismatch;
   }
 }
 
@@ -169,6 +178,7 @@ export async function apiFetch<T>(
     error?: string;
     code?: string;
     isQuotaError?: boolean;
+    mismatch?: WritingMismatchWarning;
   } | null;
 
   if (!res.ok) {
@@ -179,7 +189,8 @@ export async function apiFetch<T>(
       data?.error || `API request failed: ${res.status}`,
       res.status,
       data?.code,
-      data?.isQuotaError
+      data?.isQuotaError,
+      data?.mismatch
     );
   }
 
@@ -224,6 +235,7 @@ export interface DynamicOcrResponseData {
   mimeType: string;
   promptKey: string;
   transcriptionMeta: TranscriptionMeta | null;
+  writingMismatchWarning?: WritingMismatchWarning | null;
   provider: string;
   model: string;
   usage: {

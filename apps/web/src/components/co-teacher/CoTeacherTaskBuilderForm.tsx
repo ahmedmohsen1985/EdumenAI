@@ -315,7 +315,7 @@ export function CoTeacherTaskBuilderForm({
                         aria-pressed={isSelected}
                         className={`flex flex-col items-start justify-between rounded-xl border p-3.5 text-left transition ${
                           isSelected
-                            ? 'border-zinc-900 bg-zinc-900 text-white shadow-xs'
+                            ? 'border-brand-navy bg-brand-navy text-white shadow-xs'
                             : 'border-zinc-200 bg-white text-zinc-800 hover:border-zinc-400 hover:bg-zinc-50/70'
                         }`}
                       >
@@ -372,7 +372,7 @@ export function CoTeacherTaskBuilderForm({
                 ? `e.g. Official Practice — ${selectedPreset.label}`
                 : `e.g. Week 6 — ${selectedPreset.label}`
             }
-            className="w-full rounded-xl border border-zinc-200 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-zinc-900"
+            className="w-full rounded-xl border border-zinc-200 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-brand-gold"
           />
         </div>
       )}
@@ -389,7 +389,7 @@ export function CoTeacherTaskBuilderForm({
                 type="text"
                 value={rubric}
                 onChange={(e) => setRubric(e.target.value)}
-                className="w-full rounded-xl border border-zinc-200 bg-white px-3.5 py-2 text-sm outline-none focus:border-zinc-900"
+                className="w-full rounded-xl border border-zinc-200 bg-white px-3.5 py-2 text-sm outline-none focus:border-brand-gold"
               />
             </div>
           )}
@@ -424,7 +424,7 @@ export function CoTeacherTaskBuilderForm({
               onClick={() => setQuestionEntryMode('type')}
               className={`rounded-lg px-3.5 py-1.5 text-xs font-bold transition ${
                 questionEntryMode === 'type'
-                  ? 'bg-zinc-900 text-white shadow-xs'
+                  ? 'bg-brand-navy text-white shadow-xs'
                   : 'text-zinc-600 hover:text-zinc-900'
               }`}
             >
@@ -435,7 +435,7 @@ export function CoTeacherTaskBuilderForm({
               onClick={() => setQuestionEntryMode('screenshot')}
               className={`rounded-lg px-3.5 py-1.5 text-xs font-bold transition ${
                 questionEntryMode === 'screenshot'
-                  ? 'bg-zinc-900 text-white shadow-xs'
+                  ? 'bg-brand-navy text-white shadow-xs'
                   : 'text-zinc-600 hover:text-zinc-900'
               }`}
             >
@@ -454,7 +454,7 @@ export function CoTeacherTaskBuilderForm({
                   value={questionText}
                   onChange={(e) => setQuestionText(e.target.value)}
                   placeholder={getQuestionPlaceholder(selectedPreset)}
-                  className="w-full rounded-xl border border-zinc-200 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-zinc-900"
+                  className="w-full rounded-xl border border-zinc-200 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-brand-gold"
                 />
               </div>
 
@@ -468,7 +468,7 @@ export function CoTeacherTaskBuilderForm({
                       type="text"
                       value={introLine}
                       onChange={(e) => setIntroLine(e.target.value)}
-                      className="w-full rounded-xl border border-zinc-200 bg-white px-3.5 py-2 text-sm outline-none focus:border-zinc-900"
+                      className="w-full rounded-xl border border-zinc-200 bg-white px-3.5 py-2 text-sm outline-none focus:border-brand-gold"
                     />
                   </div>
                   <div>
@@ -479,7 +479,7 @@ export function CoTeacherTaskBuilderForm({
                       type="text"
                       value={wordTarget}
                       onChange={(e) => setWordTarget(e.target.value)}
-                      className="w-full rounded-xl border border-zinc-200 bg-white px-3.5 py-2 text-sm outline-none focus:border-zinc-900"
+                      className="w-full rounded-xl border border-zinc-200 bg-white px-3.5 py-2 text-sm outline-none focus:border-brand-gold"
                     />
                   </div>
                 </div>
@@ -499,7 +499,7 @@ export function CoTeacherTaskBuilderForm({
                           setBullets(copy);
                         }}
                         placeholder={`Bullet point ${idx + 1}`}
-                        className="flex-1 rounded-xl border border-zinc-200 bg-white px-3.5 py-2 text-sm outline-none focus:border-zinc-900"
+                        className="flex-1 rounded-xl border border-zinc-200 bg-white px-3.5 py-2 text-sm outline-none focus:border-brand-gold"
                       />
                       <button
                         type="button"
@@ -571,7 +571,7 @@ export function CoTeacherTaskBuilderForm({
               value={customExtract}
               onChange={(e) => setCustomExtract(e.target.value)}
               placeholder="(Optional) Pin one real past-paper extract for this topic"
-              className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 text-sm outline-none focus:border-zinc-900"
+              className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 text-sm outline-none focus:border-brand-gold"
             />
           </div>
           {mode === 'instructor' && (
@@ -632,7 +632,7 @@ export function CoTeacherTaskBuilderForm({
             type="button"
             disabled={submitting !== null || !selectedPreset}
             onClick={() => handleSubmit('start')}
-            className="inline-flex items-center gap-2 rounded-xl bg-zinc-950 px-5 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-zinc-800 disabled:opacity-50"
+            className="inline-flex items-center gap-2 rounded-xl bg-brand-navy px-5 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-brand-navyHover disabled:opacity-50"
           >
             {submitting === 'start' ? (
               <Loader2 className="h-4 w-4 animate-spin" />
@@ -647,7 +647,7 @@ export function CoTeacherTaskBuilderForm({
               type="button"
               disabled={submitting !== null || !selectedPreset}
               onClick={() => handleSubmit('save')}
-              className="inline-flex items-center gap-2 rounded-xl bg-zinc-950 px-5 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-zinc-800 disabled:opacity-50"
+              className="inline-flex items-center gap-2 rounded-xl bg-brand-navy px-5 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-brand-navyHover disabled:opacity-50"
             >
               {submitting === 'save' ? (
                 <Loader2 className="h-4 w-4 animate-spin" />

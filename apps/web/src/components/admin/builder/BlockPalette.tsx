@@ -198,7 +198,7 @@ function DraggablePaletteCard({
         <button
           type="button"
           onClick={() => onAdd(definition)}
-          className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-zinc-200/80 bg-white/85 px-2 py-1 text-[11px] font-semibold text-zinc-800 shadow-sm transition-colors hover:border-zinc-900 hover:bg-zinc-900 hover:text-white"
+          className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-zinc-200/80 bg-white/85 px-2 py-1 text-[11px] font-semibold text-zinc-800 shadow-sm transition-colors hover:border-brand-navy hover:bg-brand-navy hover:text-white"
           title={`Add ${definition.name}`}
         >
           <Plus className="h-3 w-3" />

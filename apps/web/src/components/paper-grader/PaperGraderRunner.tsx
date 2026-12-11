@@ -465,7 +465,7 @@ export function PaperGraderRunner({ skill }: PaperGraderRunnerProps): React.Reac
         </div>
 
         <div className="glass-panel-strong relative overflow-hidden p-8 text-center sm:p-10">
-          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-zinc-900 text-white shadow-lg">
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-brand-navy text-white shadow-lg">
             <Lock className="h-6 w-6" />
           </div>
           <div className="mt-4 flex justify-center">
@@ -530,7 +530,7 @@ export function PaperGraderRunner({ skill }: PaperGraderRunnerProps): React.Reac
         />
         <div className="relative flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-zinc-950 px-3 py-1 text-xs font-bold uppercase tracking-wider text-white">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-brand-navy px-3 py-1 text-xs font-bold uppercase tracking-wider text-white">
               {isWriting ? (
                 <PenTool className="h-3.5 w-3.5" />
               ) : isListening ? (
@@ -577,7 +577,7 @@ export function PaperGraderRunner({ skill }: PaperGraderRunnerProps): React.Reac
       <section className="glass-panel mb-6 p-5 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-900/[0.06] pb-3.5">
           <div className="flex items-center gap-2">
-            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-zinc-900 text-white shadow-sm">
+            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-brand-navy text-white shadow-sm">
               <UserCheck className="h-4 w-4" />
             </span>
             <div>
@@ -741,7 +741,7 @@ export function PaperGraderRunner({ skill }: PaperGraderRunnerProps): React.Reac
                 onChange={(e) => setSelectedMarkSchemeId(e.target.value)}
                 disabled={isLoadingConfig || isSubmitting}
                 required={hasMarkSchemeSupport}
-                className="w-full rounded-2xl border border-zinc-900/15 bg-white/90 px-4 py-3 text-sm font-semibold text-zinc-950 outline-none focus:border-zinc-950"
+                className="w-full rounded-2xl border border-zinc-900/15 bg-white/90 px-4 py-3 text-sm font-semibold text-zinc-950 outline-none focus:border-brand-gold"
               >
                 {filteredMarkSchemes.map((ms) => (
                   <option key={ms.id} value={ms.id}>
@@ -814,7 +814,7 @@ export function PaperGraderRunner({ skill }: PaperGraderRunnerProps): React.Reac
                     onClick={() => toggleExerciseCode(ex.code)}
                     className={`flex items-start gap-3 rounded-2xl border p-4 text-left transition ${
                       checked
-                        ? 'border-zinc-950 bg-zinc-950 text-white shadow-sm'
+                        ? 'border-brand-navy bg-brand-navy text-white shadow-sm'
                         : 'border-zinc-900/10 bg-white/80 text-zinc-900 hover:border-zinc-900/30 hover:bg-white'
                     }`}
                   >
@@ -1053,11 +1053,11 @@ export function PaperGraderRunner({ skill }: PaperGraderRunnerProps): React.Reac
                 isLoadingConfig
                   ? 'cursor-not-allowed border-zinc-200 bg-zinc-50/70 opacity-60'
                   : isDragging
-                    ? 'cursor-pointer border-zinc-950 bg-zinc-100/80'
+                    ? 'cursor-pointer border-brand-navy bg-zinc-100/80'
                     : 'cursor-pointer border-zinc-300 bg-white/60 hover:border-zinc-500 hover:bg-white'
               }`}
             >
-              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-zinc-950 text-white">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-brand-navy text-white">
                 <FileUp className="h-5 w-5" />
               </div>
               <p className="mt-3 text-sm font-bold text-zinc-900">
@@ -1089,7 +1089,7 @@ export function PaperGraderRunner({ skill }: PaperGraderRunnerProps): React.Reac
                 <div key={stage} className="space-y-1">
                   <div
                     className={`h-1.5 rounded-full transition-all duration-500 ${
-                      idx <= progressStageIndex ? 'bg-zinc-950' : 'bg-zinc-200'
+                      idx <= progressStageIndex ? 'bg-brand-navy' : 'bg-zinc-200'
                     }`}
                   />
                 </div>

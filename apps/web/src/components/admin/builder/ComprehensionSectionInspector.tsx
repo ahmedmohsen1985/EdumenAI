@@ -575,7 +575,7 @@ export function ComprehensionSectionInspector({
                   onClick={() => setSelectedPartIndex(idx)}
                   className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
                     idx === safePartIdx
-                      ? 'border-zinc-900 bg-zinc-900 text-white'
+                      ? 'border-brand-navy bg-brand-navy text-white'
                       : 'border-zinc-200/90 bg-white/80 text-zinc-700 hover:bg-white'
                   }`}
                 >
@@ -858,7 +858,7 @@ export function ComprehensionSectionInspector({
                         <span className="font-mono text-xs font-bold text-zinc-900">
                           Q{q.num}
                         </span>
-                        <span className="rounded bg-zinc-900 px-1.5 py-0.5 text-[9px] font-bold uppercase text-white">
+                        <span className="rounded bg-brand-navy px-1.5 py-0.5 text-[9px] font-bold uppercase text-white">
                           {QUESTION_TYPE_BADGE[q.type]}
                         </span>
                         <span className="rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 text-[10px] font-semibold text-zinc-600">

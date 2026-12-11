@@ -453,7 +453,7 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
                     onClick={() => selectScheme(scheme)}
                     className={`w-full rounded-2xl border p-3.5 text-left transition ${
                       isSelected
-                        ? 'border-zinc-950 bg-zinc-950 text-white shadow-sm'
+                        ? 'border-brand-navy bg-brand-navy text-white shadow-sm'
                         : 'border-zinc-900/[0.08] bg-white/70 text-zinc-900 hover:bg-white'
                     }`}
                   >
@@ -505,7 +505,7 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
         <div className="glass-card space-y-5 rounded-3xl p-6">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-900/[0.06] pb-4">
             <div className="flex items-center gap-2.5">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-zinc-950 text-white">
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-navy text-white">
                 <BookOpen className="h-4 w-4" />
               </div>
               <div>
@@ -590,7 +590,7 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
                 value={draft.title}
                 onChange={(e) => setDraft((p) => ({ ...p, title: e.target.value }))}
                 placeholder="Oxford AQA 9280/R or 9280/L — June 2026"
-                className="w-full rounded-xl border border-zinc-900/10 bg-white/80 px-3 py-2 text-sm text-zinc-950 outline-none focus:border-zinc-950 disabled:bg-zinc-100"
+                className="w-full rounded-xl border border-zinc-900/10 bg-white/80 px-3 py-2 text-sm text-zinc-950 outline-none focus:border-brand-gold disabled:bg-zinc-100"
               />
             </div>
 
@@ -604,7 +604,7 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
                 value={draft.paperCode}
                 onChange={(e) => setDraft((p) => ({ ...p, paperCode: e.target.value }))}
                 placeholder="Jun26/9280/R or Jun26/9280/L"
-                className="w-full rounded-xl border border-zinc-900/10 bg-white/80 px-3 py-2 font-mono text-sm text-zinc-950 outline-none focus:border-zinc-950 disabled:bg-zinc-100"
+                className="w-full rounded-xl border border-zinc-900/10 bg-white/80 px-3 py-2 font-mono text-sm text-zinc-950 outline-none focus:border-brand-gold disabled:bg-zinc-100"
               />
             </div>
 
@@ -618,7 +618,7 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
                 value={draft.examSession ?? ''}
                 onChange={(e) => setDraft((p) => ({ ...p, examSession: e.target.value }))}
                 placeholder="June 2026"
-                className="w-full rounded-xl border border-zinc-900/10 bg-white/80 px-3 py-2 text-sm text-zinc-950 outline-none focus:border-zinc-950 disabled:bg-zinc-100"
+                className="w-full rounded-xl border border-zinc-900/10 bg-white/80 px-3 py-2 text-sm text-zinc-950 outline-none focus:border-brand-gold disabled:bg-zinc-100"
               />
             </div>
           </div>
@@ -702,7 +702,7 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
                       ) : (
                         <ChevronRight className="h-4 w-4 text-zinc-500" />
                       )}
-                      <span className="rounded-md bg-zinc-950 px-2 py-0.5 font-mono text-[11px] font-bold uppercase text-white">
+                      <span className="rounded-md bg-brand-navy px-2 py-0.5 font-mono text-[11px] font-bold uppercase text-white">
                         {sec.exerciseCode}
                       </span>
                       <span className="text-sm font-bold text-zinc-900">

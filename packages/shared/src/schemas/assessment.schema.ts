@@ -50,6 +50,23 @@ export const MediaAttachmentSchema = z.object({
 });
 export type MediaAttachment = z.infer<typeof MediaAttachmentSchema>;
 
+export type WritingExerciseKind =
+  | 'EX1_PHOTO'
+  | 'EX2_SHORT'
+  | 'EX3_INFORMAL'
+  | 'EX3_REPORT'
+  | 'EX4_ARTICLE'
+  | 'UNKNOWN';
+
+export interface WritingMismatchWarning {
+  expectedKind: WritingExerciseKind;
+  expectedLabel: string;
+  detectedKind: WritingExerciseKind;
+  detectedLabel: string;
+  source: 'task' | 'response';
+  reason: string;
+}
+
 export const EvaluateRequestSchema = z
   .object({
     student: StudentInfoSchema,
@@ -64,7 +81,8 @@ export const EvaluateRequestSchema = z
     telegramTargetIds: z.array(z.string()).optional(),
     instructorId: z.string().min(1).nullable().optional(),
     integrityLog: IntegrityLogSchema.optional(),
-    mediaAttachments: z.array(MediaAttachmentSchema).max(4).optional()
+    mediaAttachments: z.array(MediaAttachmentSchema).max(4).optional(),
+    confirmWritingMismatch: z.boolean().optional()
   })
   .superRefine((val, ctx) => {
     if (

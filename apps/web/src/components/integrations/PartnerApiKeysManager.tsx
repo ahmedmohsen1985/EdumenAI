@@ -430,7 +430,7 @@ export function PartnerApiKeysManager({
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="flex items-center gap-2.5 text-2xl font-extrabold tracking-tight text-zinc-950">
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-zinc-900 text-white shadow-sm">
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-navy text-white shadow-sm">
                 <KeyRound className="h-4.5 w-4.5" />
               </span>
               Partner Grading API Keys
@@ -563,7 +563,7 @@ export function PartnerApiKeysManager({
               </div>
 
               <div className="mt-4 flex flex-wrap items-center gap-2 pl-2">
-                <code className="flex-1 overflow-x-auto rounded-xl border border-amber-300/80 bg-zinc-900 px-4 py-2.5 font-mono text-xs font-semibold text-white select-all">
+                <code className="flex-1 overflow-x-auto rounded-xl border border-amber-300/80 bg-brand-navy px-4 py-2.5 font-mono text-xs font-semibold text-white select-all">
                   {revealedSecret.apiKey}
                 </code>
                 <button
@@ -847,7 +847,7 @@ export function PartnerApiKeysManager({
                               type="button"
                               disabled={isBusy}
                               onClick={() => void handleRotateKey(key)}
-                              className="rounded-lg bg-zinc-900 px-2.5 py-1 font-semibold text-white hover:bg-zinc-800 disabled:opacity-50"
+                              className="rounded-lg bg-brand-navy px-2.5 py-1 font-semibold text-white hover:bg-brand-navyHover disabled:opacity-50"
                             >
                               {isBusy ? 'Rotating...' : 'Confirm'}
                             </button>
@@ -973,7 +973,7 @@ export function PartnerApiKeysManager({
             </div>
 
             <div className="flex flex-wrap items-center gap-2 rounded-xl border border-zinc-200/80 bg-white/75 p-3">
-              <span className="rounded-md bg-zinc-900 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">
+              <span className="rounded-md bg-brand-navy px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">
                 Base URL
               </span>
               <code className="flex-1 overflow-x-auto font-mono text-xs font-semibold text-zinc-900">
@@ -1002,7 +1002,7 @@ export function PartnerApiKeysManager({
             <div className="relative overflow-hidden rounded-2xl border border-zinc-900/[0.08] bg-zinc-50/85 p-4 pl-5">
               <span
                 aria-hidden="true"
-                className="absolute inset-y-0 left-0 w-1 bg-zinc-900"
+                className="absolute inset-y-0 left-0 w-1 bg-brand-navy"
               />
               <div className="flex items-start gap-3">
                 <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-zinc-900" />
@@ -1095,7 +1095,7 @@ export function PartnerApiKeysManager({
                             className={`rounded-md px-2 py-0.5 font-mono text-[11px] font-bold uppercase ${
                               doc.method === 'GET'
                                 ? 'border border-emerald-200 bg-emerald-50 text-emerald-800'
-                                : 'bg-zinc-900 text-white'
+                                : 'bg-brand-navy text-white'
                             }`}
                           >
                             {doc.method}
@@ -1130,7 +1130,7 @@ export function PartnerApiKeysManager({
                       </button>
                     </div>
 
-                    <pre className="mt-4 overflow-x-auto rounded-xl border border-zinc-800/80 bg-zinc-900 p-4 font-mono text-xs leading-relaxed text-zinc-100">
+                    <pre className="mt-4 overflow-x-auto rounded-xl border border-zinc-800/80 bg-brand-navy p-4 font-mono text-xs leading-relaxed text-zinc-100">
                       <code>{snippet}</code>
                     </pre>
                   </article>

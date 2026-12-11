@@ -51,9 +51,9 @@ function InsertionLine({
       aria-hidden="true"
       className={`pointer-events-none flex items-center ${positionClass}`}
     >
-      <span className="h-2 w-2 shrink-0 rounded-full bg-zinc-900 shadow-sm ring-2 ring-white" />
+      <span className="h-2 w-2 shrink-0 rounded-full bg-brand-gold shadow-sm ring-2 ring-white" />
       <div className="insertion-line-glow flex-1" />
-      <span className="h-2 w-2 shrink-0 rounded-full bg-zinc-900 shadow-sm ring-2 ring-white" />
+      <span className="h-2 w-2 shrink-0 rounded-full bg-brand-gold shadow-sm ring-2 ring-white" />
     </div>
   );
 }
@@ -140,7 +140,7 @@ function SortableBlockItem({
 
             <div className="min-w-0 space-y-1.5">
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className="rounded-md bg-zinc-900 px-2 py-0.5 text-[11px] font-bold text-white">
+                <span className="rounded-md bg-brand-navy px-2 py-0.5 text-[11px] font-bold text-white">
                   {definition?.name ?? block.type}
                 </span>
                 <span className="text-sm font-bold text-zinc-900">

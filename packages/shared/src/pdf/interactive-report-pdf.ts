@@ -7,6 +7,7 @@ import type {
 } from '../schemas/comprehension.schema.js';
 import type { IntegrityLog } from '../schemas/credits.schema.js';
 import type { ExerciseSkill } from '../schemas/template.schema.js';
+import { EDUMENAI_LOGO_ASPECT_RATIO, EDUMENAI_LOGO_DATA_URL } from './logo-asset.js';
 
 type RgbTuple = readonly [number, number, number];
 
@@ -135,8 +136,10 @@ export function buildInteractiveReportPdf(
   const BOTTOM = pageHeight - margin.bottom - 6;
 
   const colours = {
-    obsidian: [24, 24, 27] as RgbTuple,       // #18181B
-    ink: [15, 17, 21] as RgbTuple,            // #0F1115
+    navy: [16, 36, 61] as RgbTuple,           // Brand Navy #10243D
+    gold: [183, 144, 67] as RgbTuple,         // Brand Gold #B79043
+    goldLight: [212, 179, 106] as RgbTuple,   // Soft Gold #D4B36A
+    ink: [16, 36, 61] as RgbTuple,            // Deep Navy Ink #10243D
     graphite: [82, 82, 91] as RgbTuple,       // #52525B
     muted: [113, 113, 122] as RgbTuple,       // #71717A
     surface: [244, 245, 247] as RgbTuple,     // #F4F5F7
@@ -188,42 +191,69 @@ export function buildInteractiveReportPdf(
     }
   };
 
-  // --- MONOCHROME EDITORIAL HEADER ---
-  doc.setFillColor(...colours.obsidian);
-  doc.roundedRect(margin.left, y, contentWidth, 26, 2.5, 2.5, 'F');
+  // --- BRANDED EDITORIAL HEADER (WHITE LOGO SURFACE + NAVY & GOLD ACCENTS) ---
+  doc.setFillColor(...colours.white);
+  doc.setDrawColor(...colours.border);
+  doc.setLineWidth(0.35);
+  doc.roundedRect(margin.left, y, contentWidth, 30, 2.5, 2.5, 'FD');
 
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8);
-  doc.setTextColor(212, 212, 216);
-  doc.text(`EDUMENAI  |  ${pdfSafe(String(skill).toUpperCase())} ASSESSMENT REPORT`, margin.left + 6, y + 7);
+  // Top Navy bar + Bottom Gold accent bar
+  doc.setFillColor(...colours.navy);
+  doc.rect(margin.left, y, contentWidth, 2.2, 'F');
+  doc.setFillColor(...colours.gold);
+  doc.rect(margin.left, y + 29.1, contentWidth, 0.9, 'F');
 
-  doc.setFontSize(14);
-  doc.setTextColor(...colours.white);
-  const titleLines = doc.splitTextToSize(pdfSafe(exerciseTitle), contentWidth - 52) as string[];
-  doc.text(titleLines[0] ?? 'Interactive Assessment', margin.left + 6, y + 14.5);
-
-  if (paperLabel) {
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8.5);
-    doc.setTextColor(212, 212, 216);
-    doc.text(pdfSafe(paperLabel), margin.left + 6, y + 21);
+  const logoH = 8.4;
+  const logoW = logoH * EDUMENAI_LOGO_ASPECT_RATIO;
+  try {
+    doc.addImage(
+      EDUMENAI_LOGO_DATA_URL,
+      'PNG',
+      margin.left + 5,
+      y + 4.4,
+      logoW,
+      logoH,
+      undefined,
+      'FAST'
+    );
+  } catch {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(12);
+    doc.setTextColor(...colours.navy);
+    doc.text('EDUMENAI', margin.left + 5, y + 10.5);
   }
 
-  // Exam Mark Summary Pill inside header right
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(12.5);
+  doc.setTextColor(...colours.navy);
+  const titleLines = doc.splitTextToSize(pdfSafe(exerciseTitle), contentWidth - 55) as string[];
+  doc.text(titleLines[0] ?? 'Interactive Assessment', margin.left + 5, y + 19.5);
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.5);
+  doc.setTextColor(...colours.gold);
+  const metaLine = paperLabel
+    ? `${pdfSafe(String(skill).toUpperCase())} ASSESSMENT REPORT  |  ${pdfSafe(paperLabel)}`
+    : `${pdfSafe(String(skill).toUpperCase())} ASSESSMENT REPORT`;
+  doc.text(metaLine, margin.left + 5, y + 25.2);
+
+  // Exam Mark Summary Pill inside header right (Navy with Gold border)
   const pct = Math.round(state.percentage);
-  doc.setFillColor(...colours.white);
-  doc.roundedRect(pageWidth - margin.right - 44, y + 4.5, 39, 17, 2, 2, 'F');
+  doc.setFillColor(...colours.navy);
+  doc.setDrawColor(...colours.gold);
+  doc.setLineWidth(0.55);
+  doc.roundedRect(pageWidth - margin.right - 45, y + 5.5, 40, 19, 2, 2, 'FD');
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(7);
-  doc.setTextColor(...colours.graphite);
-  doc.text('EXAM MARK', pageWidth - margin.right - 24.5, y + 9.5, { align: 'center' });
-  doc.setFontSize(12);
-  doc.setTextColor(...colours.obsidian);
-  doc.text(`${state.examMark} / ${state.totalMarks} (${pct}%)`, pageWidth - margin.right - 24.5, y + 17.5, {
+  doc.setTextColor(...colours.goldLight);
+  doc.text('EXAM MARK', pageWidth - margin.right - 25, y + 11, { align: 'center' });
+  doc.setFontSize(11.5);
+  doc.setTextColor(...colours.white);
+  doc.text(`${state.examMark} / ${state.totalMarks} (${pct}%)`, pageWidth - margin.right - 25, y + 19, {
     align: 'center'
   });
 
-  y += 31;
+  y += 35;
 
   // --- STUDENT METADATA STRIP ---
   const dateDisplay = studentDate || new Date().toISOString().slice(0, 10);
@@ -254,7 +284,7 @@ export function buildInteractiveReportPdf(
   checkPageBreak(24);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(9.5);
-  doc.setTextColor(...colours.obsidian);
+  doc.setTextColor(...colours.navy);
   doc.text('SECTION BREAKDOWN', margin.left, y);
   y += 4;
 
@@ -284,7 +314,7 @@ export function buildInteractiveReportPdf(
     doc.setTextColor(...colours.graphite);
     doc.text(pdfSafe(sec.name).slice(0, 62), margin.left + 36, y + 4.8);
     doc.setFont('helvetica', 'bold');
-    doc.setTextColor(...colours.obsidian);
+    doc.setTextColor(...colours.navy);
     doc.text(`${sc.earned} / ${sc.max}`, pageWidth - margin.right - 4, y + 4.8, { align: 'right' });
     y += 7;
   }
@@ -296,12 +326,14 @@ export function buildInteractiveReportPdf(
     const secScore = getSectionScore(state, sec);
     checkPageBreak(16);
 
-    doc.setFillColor(...colours.obsidian);
+    doc.setFillColor(...colours.navy);
     doc.roundedRect(margin.left, y, contentWidth, 8.5, 1.5, 1.5, 'F');
+    doc.setFillColor(...colours.gold);
+    doc.rect(margin.left, y, 2.2, 8.5, 'F');
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(9.5);
     doc.setTextColor(...colours.white);
-    doc.text(pdfSafe(`${sec.title}: ${sec.name}`), margin.left + 4, y + 5.7);
+    doc.text(pdfSafe(`${sec.title}: ${sec.name}`), margin.left + 5, y + 5.7);
     doc.text(`${secScore.earned} / ${secScore.max}`, pageWidth - margin.right - 4, y + 5.7, {
       align: 'right'
     });
@@ -342,7 +374,7 @@ export function buildInteractiveReportPdf(
 
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(8.5);
-        doc.setTextColor(...colours.obsidian);
+        doc.setTextColor(...colours.navy);
         doc.text(`Question ${pdfSafe(q.num)}`, margin.left + 5, y + 5.1);
 
         doc.setTextColor(...accentColor);
@@ -457,7 +489,7 @@ export function buildInteractiveReportPdf(
                 7.8,
                 3.8,
                 'bold',
-                colours.obsidian
+                colours.navy
               );
               for (const att of qState.attempts) {
                 writeLines(
@@ -567,6 +599,9 @@ export function buildInteractiveReportPdf(
   const totalPages = doc.getNumberOfPages();
   for (let p = 1; p <= totalPages; p += 1) {
     doc.setPage(p);
+    doc.setDrawColor(...colours.gold);
+    doc.setLineWidth(0.25);
+    doc.line(margin.left, pageHeight - 12.5, pageWidth - margin.right, pageHeight - 12.5);
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8);
     doc.setTextColor(...colours.muted);
@@ -575,6 +610,7 @@ export function buildInteractiveReportPdf(
       margin.left,
       pageHeight - 8
     );
+    doc.setTextColor(...colours.navy);
     doc.text(`Page ${p} of ${totalPages}`, pageWidth - margin.right, pageHeight - 8, {
       align: 'right'
     });

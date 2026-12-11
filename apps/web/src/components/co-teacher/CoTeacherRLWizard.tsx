@@ -58,7 +58,7 @@ function formatStem(stem: string): React.ReactNode {
     /^\[Gap(?:\s+\d+)?\]$/.test(part) ? (
       <span
         key={idx}
-        className="mx-1 inline-block min-w-[70px] border-b-2 border-zinc-900 px-1 text-center font-bold text-zinc-900"
+        className="mx-1 inline-block min-w-[70px] border-b-2 border-brand-navy px-1 text-center font-bold text-zinc-900"
       >
         _______
       </span>
@@ -326,7 +326,7 @@ export function CoTeacherRLWizard({
             key={dot}
             className={`h-2 rounded-full transition-all ${
               step === dot
-                ? 'w-7 bg-zinc-900'
+                ? 'w-7 bg-brand-navy'
                 : step > dot
                   ? 'w-2.5 bg-zinc-400'
                   : 'w-2.5 bg-zinc-200'
@@ -382,7 +382,7 @@ export function CoTeacherRLWizard({
                         onClick={() => setSelectedPaperId(paper.id)}
                         className={`rounded-full border px-3.5 py-1.5 text-xs font-bold transition ${
                           active
-                            ? 'border-zinc-900 bg-zinc-900 text-white shadow-xs'
+                            ? 'border-brand-navy bg-brand-navy text-white shadow-xs'
                             : 'border-zinc-300 bg-white text-zinc-800 hover:border-zinc-400 hover:bg-zinc-100'
                         }`}
                       >
@@ -404,7 +404,7 @@ export function CoTeacherRLWizard({
                         onClick={() => setSelectedPaperId(paper.id)}
                         className={`rounded-full border px-3.5 py-1.5 text-xs font-bold transition ${
                           active
-                            ? 'border-zinc-900 bg-zinc-900 text-white shadow-xs'
+                            ? 'border-brand-navy bg-brand-navy text-white shadow-xs'
                             : 'border-zinc-300 bg-white text-zinc-800 hover:border-zinc-400'
                         }`}
                       >
@@ -447,7 +447,7 @@ export function CoTeacherRLWizard({
                               onClick={() => setSelectedQuestionId(q.id)}
                               className={`min-w-[46px] rounded-lg border px-2.5 py-1.5 text-xs font-bold transition ${
                                 active
-                                  ? 'border-zinc-900 bg-zinc-900 text-white'
+                                  ? 'border-brand-navy bg-brand-navy text-white'
                                   : 'border-zinc-300 bg-white text-zinc-800 hover:border-zinc-400'
                               }`}
                             >
@@ -500,7 +500,7 @@ export function CoTeacherRLWizard({
                 setError(null);
                 setStep(2);
               }}
-              className="inline-flex items-center gap-2 rounded-xl bg-zinc-950 px-5 py-2.5 text-sm font-bold text-white transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-40"
+              className="inline-flex items-center gap-2 rounded-xl bg-brand-navy px-5 py-2.5 text-sm font-bold text-white transition hover:bg-brand-navyHover disabled:cursor-not-allowed disabled:opacity-40"
             >
               Next <ArrowRight className="h-4 w-4" />
             </button>
@@ -530,7 +530,7 @@ export function CoTeacherRLWizard({
                     setError(null);
                     setStep(3);
                   }}
-                  className="flex flex-col items-start gap-1 rounded-xl border-2 border-zinc-200 bg-white p-3.5 text-left transition hover:-translate-y-0.5 hover:border-zinc-900 hover:bg-zinc-100/30"
+                  className="flex flex-col items-start gap-1 rounded-xl border-2 border-zinc-200 bg-white p-3.5 text-left transition hover:-translate-y-0.5 hover:border-brand-navy hover:bg-zinc-100/30"
                 >
                   <span className="text-xl">{CONCERN_ICONS[cKey]}</span>
                   <span className="text-sm font-bold text-zinc-950">{item.title}</span>
@@ -580,7 +580,7 @@ export function CoTeacherRLWizard({
                         onClick={() => setMcqAnswer(letter)}
                         className={`rounded-full border-2 px-4 py-1.5 text-sm font-bold transition ${
                           mcqAnswer === letter
-                            ? 'border-zinc-900 bg-zinc-900 text-white'
+                            ? 'border-brand-navy bg-brand-navy text-white'
                             : 'border-zinc-300 bg-white text-zinc-800 hover:border-zinc-400'
                         }`}
                       >
@@ -592,7 +592,7 @@ export function CoTeacherRLWizard({
                       onClick={() => setMcqAnswer('(left blank)')}
                       className={`rounded-full border-2 px-4 py-1.5 text-sm font-bold transition ${
                         mcqAnswer === '(left blank)'
-                          ? 'border-zinc-900 bg-zinc-900 text-white'
+                          ? 'border-brand-navy bg-brand-navy text-white'
                           : 'border-zinc-300 bg-white text-zinc-800 hover:border-zinc-400'
                       }`}
                     >
@@ -646,7 +646,7 @@ export function CoTeacherRLWizard({
                           ? 'Write each of your answers on a new line, exactly as you wrote them.'
                           : 'Copy your answer exactly as you wrote it.'
                       }
-                      className="w-full rounded-xl border border-zinc-300 bg-white px-3.5 py-2.5 text-sm focus:border-zinc-900 focus:outline-none"
+                      className="w-full rounded-xl border border-zinc-300 bg-white px-3.5 py-2.5 text-sm focus:border-brand-gold focus:outline-none"
                     />
                   </div>
                 )}
@@ -663,7 +663,7 @@ export function CoTeacherRLWizard({
                         onClick={() => setMark(mVal)}
                         className={`rounded-full border-2 px-3.5 py-1.5 text-xs font-bold transition ${
                           mark === mVal
-                            ? 'border-zinc-900 bg-zinc-900 text-white'
+                            ? 'border-brand-navy bg-brand-navy text-white'
                             : 'border-zinc-300 bg-white text-zinc-800 hover:border-zinc-400'
                         }`}
                       >
@@ -676,7 +676,7 @@ export function CoTeacherRLWizard({
                     onClick={() => setMark('not marked')}
                     className={`rounded-full border-2 px-3.5 py-1.5 text-xs font-bold transition ${
                       mark === 'not marked'
-                        ? 'border-zinc-900 bg-zinc-900 text-white'
+                        ? 'border-brand-navy bg-brand-navy text-white'
                         : 'border-zinc-300 bg-white text-zinc-800 hover:border-zinc-400'
                     }`}
                   >
@@ -695,7 +695,7 @@ export function CoTeacherRLWizard({
                 value={targetWord}
                 onChange={(e) => setTargetWord(e.target.value)}
                 placeholder="e.g. sluggish"
-                className="w-full rounded-xl border border-zinc-300 bg-white px-3.5 py-2.5 text-sm focus:border-zinc-900 focus:outline-none"
+                className="w-full rounded-xl border border-zinc-300 bg-white px-3.5 py-2.5 text-sm focus:border-brand-gold focus:outline-none"
               />
             </div>
           )}
@@ -711,7 +711,7 @@ export function CoTeacherRLWizard({
               placeholder={
                 concern === 'other' ? 'Write your question here.' : 'Write it in your own words.'
               }
-              className="w-full rounded-xl border border-zinc-300 bg-white px-3.5 py-2.5 text-sm focus:border-zinc-900 focus:outline-none"
+              className="w-full rounded-xl border border-zinc-300 bg-white px-3.5 py-2.5 text-sm focus:border-brand-gold focus:outline-none"
             />
           </div>
 
@@ -719,7 +719,7 @@ export function CoTeacherRLWizard({
             type="button"
             disabled={starting}
             onClick={() => void handleStart()}
-            className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-zinc-950 px-5 py-3 text-sm font-bold text-white shadow-sm transition hover:opacity-95 disabled:opacity-60"
+            className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-brand-navy px-5 py-3 text-sm font-bold text-white shadow-sm transition hover:opacity-95 disabled:opacity-60"
           >
             {starting ? (
               <>

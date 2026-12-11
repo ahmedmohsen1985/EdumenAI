@@ -1,10 +1,12 @@
 import { jsPDF } from 'jspdf';
 import type { PersistedReport } from '../schemas/assessment.schema.js';
 import { SOW_AI_DETECTION_DISCLAIMER } from '../schemas/integrity.schema.js';
+import { tokenizeExplanation } from '../utils/explanation-highlighter.js';
 import { buildInteractiveReportPdf } from './interactive-report-pdf.js';
+import { EDUMENAI_LOGO_ASPECT_RATIO, EDUMENAI_LOGO_DATA_URL } from './logo-asset.js';
 
 type RgbTuple = readonly [number, number, number];
-type HighlightKind = 'correction' | 'suggestion' | false;
+type HighlightKind = 'correction' | 'suggestion' | 'wrong' | 'correct' | false;
 
 interface RichSpan {
   text: string;
@@ -77,12 +79,21 @@ function countWords(str: string): number {
   return str.trim().split(/\s+/).filter(Boolean).length;
 }
 
-function classifyPdfHighlight(tagName: string, attrs: string): 'correction' | 'suggestion' {
+function classifyPdfHighlight(tagName: string, attrs: string): 'correction' | 'suggestion' | false {
   const lower = tagName.toLowerCase();
   if (lower === 'ins' || lower === 'suggest') {
     return 'suggestion';
   }
-  if (/class\s*=\s*["'][^"']*\b(suggestion|addition)\b[^"']*["']/i.test(attrs)) {
+  if (lower === 'span') {
+    if (/class\s*=\s*["'][^"']*\b(bl|suggestion|addition)\b[^"']*["']/i.test(attrs)) {
+      return 'suggestion';
+    }
+    if (/class\s*=\s*["'][^"']*\b(y|correction)\b[^"']*["']/i.test(attrs)) {
+      return 'correction';
+    }
+    return false;
+  }
+  if (/class\s*=\s*["'][^"']*\b(suggestion|addition|bl)\b[^"']*["']/i.test(attrs)) {
     return 'suggestion';
   }
   return 'correction';
@@ -93,7 +104,7 @@ function parseMarkParagraphs(raw: string): RichSpan[][] {
   const rawParagraphs = normalized
     .split(/\n{2,}|\n/)
     .filter((p, idx, arr) => p.length > 0 || idx < arr.length - 1);
-  const tagRegex = /<(mark|ins|suggest)(\s+[^>]*)?>([\s\S]*?)<\/\1>/gi;
+  const tagRegex = /<(mark|ins|suggest|span)(\s+[^>]*)?>([\s\S]*?)<\/\1>/gi;
 
   return rawParagraphs.map((para) => {
     const spans: RichSpan[] = [];
@@ -203,18 +214,24 @@ export function buildReportPdfDocument(
   const BOTTOM = pageHeight - margin.bottom - 10; // 272 mm
 
   const colours = {
-    primary: [24, 24, 27] as RgbTuple,       // Brand Charcoal / Obsidian #18181B
-    secondary: [82, 82, 91] as RgbTuple,     // Graphite #52525B
-    silverLight: [212, 212, 216] as RgbTuple,// Silver Light #D4D4D8
-    surface: [244, 245, 247] as RgbTuple,    // Alabaster Surface #F4F5F7
-    dark: [15, 17, 21] as RgbTuple,          // Deep Ink #0F1115
-    success: [4, 120, 87] as RgbTuple,       // Emerald #047857
-    danger: [190, 18, 60] as RgbTuple,       // Rose #BE123C
-    amber: [180, 83, 9] as RgbTuple,         // Amber #B45309
-    amberBg: [255, 251, 235] as RgbTuple,    // Amber Tint #FFFBEB
-    gray: [113, 113, 122] as RgbTuple,       // Muted Graphite #71717A
+    primary: [16, 36, 61] as RgbTuple,         // Brand Navy #10243D
+    secondary: [25, 53, 88] as RgbTuple,       // Slate Navy #193558
+    gold: [183, 144, 67] as RgbTuple,          // Brand Gold #B79043
+    goldLight: [212, 179, 106] as RgbTuple,    // Soft Gold #D4B36A
+    silverLight: [212, 212, 216] as RgbTuple,  // Silver Light #D4D4D8
+    surface: [244, 245, 247] as RgbTuple,      // Alabaster Surface #F4F5F7
+    dark: [16, 36, 61] as RgbTuple,            // Deep Navy Ink #10243D
+    success: [4, 120, 87] as RgbTuple,         // Emerald #047857
+    danger: [190, 18, 60] as RgbTuple,         // Rose #BE123C
+    wrongInk: [185, 28, 28] as RgbTuple,       // Explanation Wrong Red #B91C1C
+    wrongBg: [254, 242, 242] as RgbTuple,      // Explanation Wrong Pill #FEF2F2
+    correctInk: [4, 120, 87] as RgbTuple,      // Explanation Correct Emerald #047857
+    correctBg: [236, 253, 245] as RgbTuple,    // Explanation Correct Pill #ECFDF5
+    amber: [180, 83, 9] as RgbTuple,           // Amber #B45309
+    amberBg: [255, 251, 235] as RgbTuple,      // Amber Tint #FFFBEB
+    gray: [113, 113, 122] as RgbTuple,         // Muted Graphite #71717A
     white: [255, 255, 255] as RgbTuple,
-    lightGreen: [236, 253, 245] as RgbTuple, // Emerald Tint #ECFDF5
+    lightGreen: [236, 253, 245] as RgbTuple,   // Emerald Tint #ECFDF5
     highlightBg: [254, 240, 138] as RgbTuple,  // Yellow marker #FEF08A
     suggestionBg: [186, 230, 253] as RgbTuple, // Sky blue marker #BAE6FD
     suggestionInk: [12, 74, 110] as RgbTuple,  // Deep sky #0C4A6E
@@ -241,10 +258,14 @@ export function buildReportPdfDocument(
     checkPageBreak(16);
     doc.setFillColor(...colour);
     doc.roundedRect(margin.left, y, contentWidth, 8, 1.5, 1.5, 'F');
+    if (colour === colours.primary || colour === colours.secondary) {
+      doc.setFillColor(...colours.gold);
+      doc.rect(margin.left, y, 2.2, 8, 'F');
+    }
     doc.setTextColor(...colours.white);
     doc.setFontSize(10);
     doc.setFont('helvetica', 'bold');
-    doc.text(pdfSafe(title), margin.left + 4, y + 5.5);
+    doc.text(pdfSafe(title), margin.left + 5, y + 5.5);
     y += 12;
     doc.setTextColor(...colours.dark);
     doc.setFont('helvetica', 'normal');
@@ -360,13 +381,31 @@ export function buildReportPdfDocument(
     let cursorX = startX;
     let runStartX: number | null = null;
     let runWidth = 0;
-    let runKind: 'correction' | 'suggestion' | null = null;
+    let runKind: Exclude<HighlightKind, false> | null = null;
+
+    const pillTopOffset = fontSize * 0.33;
+    const pillHeight = fontSize * 0.45;
 
     const flushHighlight = (): void => {
       if (runStartX !== null && runWidth > 0 && runKind !== null) {
-        const bg = runKind === 'suggestion' ? colours.suggestionBg : colours.highlightBg;
+        const bg =
+          runKind === 'suggestion'
+            ? colours.suggestionBg
+            : runKind === 'wrong'
+              ? colours.wrongBg
+              : runKind === 'correct'
+                ? colours.correctBg
+                : colours.highlightBg;
         doc.setFillColor(...bg);
-        doc.roundedRect(runStartX - 0.5, baselineY - 2.9, runWidth + 1.0, 4.0, 0.6, 0.6, 'F');
+        doc.roundedRect(
+          runStartX - 0.45,
+          baselineY - pillTopOffset,
+          runWidth + 0.9,
+          pillHeight,
+          0.6,
+          0.6,
+          'F'
+        );
       }
       runStartX = null;
       runWidth = 0;
@@ -492,9 +531,24 @@ export function buildReportPdfDocument(
     }
   }
 
-  // --- HEADER BANNER ---
+  // --- BRANDED HEADER BANNER (CRISP WHITE SURFACE FOR HIGH-CONTRAST PNG LOGO + NAVY/GOLD RULES) ---
+  doc.setFillColor(...colours.white);
+  doc.rect(0, 0, pageWidth, 33, 'F');
   doc.setFillColor(...colours.primary);
-  doc.rect(0, 0, pageWidth, 32, 'F');
+  doc.rect(0, 0, pageWidth, 2.6, 'F');
+  doc.setFillColor(...colours.gold);
+  doc.rect(0, 32.2, pageWidth, 1.0, 'F');
+
+  const logoH = 11.5;
+  const logoW = logoH * EDUMENAI_LOGO_ASPECT_RATIO;
+  try {
+    doc.addImage(EDUMENAI_LOGO_DATA_URL, 'PNG', margin.left, 10.5, logoW, logoH, undefined, 'FAST');
+  } catch {
+    doc.setTextColor(...colours.primary);
+    doc.setFontSize(15);
+    doc.setFont('helvetica', 'bold');
+    doc.text('EDUMENAI', margin.left, 18);
+  }
 
   const exerciseLabel =
     report.exerciseTitle || `Assessment: ${report.exerciseCode.toUpperCase()}`;
@@ -505,18 +559,27 @@ export function buildReportPdfDocument(
       : 'Oxford AQA IGCSE ESL - Instructor Audit Copy (Includes Academic Integrity Audit)'
     : 'Oxford AQA IGCSE ESL - Official AI Examiner Report';
 
-  doc.setTextColor(...colours.white);
-  doc.setFontSize(15);
+  const headerTextMaxW = contentWidth - logoW - 8;
+  const safeExerciseLabel = pdfSafe(exerciseLabel);
   doc.setFont('helvetica', 'bold');
-  doc.text(pdfSafe(exerciseLabel), pageWidth / 2, 13, { align: 'center' });
-  doc.setTextColor(...colours.silverLight);
-  doc.setFontSize(9.5);
+  let titleFontSize = 13;
+  doc.setFontSize(titleFontSize);
+  while (titleFontSize > 9.5 && doc.getTextWidth(safeExerciseLabel) > headerTextMaxW) {
+    titleFontSize -= 0.5;
+    doc.setFontSize(titleFontSize);
+  }
+  doc.setTextColor(...colours.primary);
+  doc.text(safeExerciseLabel, pageWidth - margin.right, 15.2, { align: 'right' });
+
+  doc.setTextColor(...colours.gray);
+  doc.setFontSize(8.2);
   doc.setFont('helvetica', 'normal');
-  doc.text(pdfSafe(headerSubtitle), pageWidth / 2, 22, {
-    align: 'center'
+  const subtitleLines = doc.splitTextToSize(pdfSafe(headerSubtitle), headerTextMaxW) as string[];
+  subtitleLines.slice(0, 2).forEach((line, idx) => {
+    doc.text(line, pageWidth - margin.right, 21.5 + idx * 3.8, { align: 'right' });
   });
 
-  y = 38;
+  y = 39;
 
   // --- STUDENT INFO BAR ---
   doc.setFillColor(...colours.surface);
@@ -558,8 +621,10 @@ export function buildReportPdfDocument(
 
   // Total
   doc.setFillColor(...colours.primary);
-  doc.roundedRect(margin.left, y, boxW, 20, 2, 2, 'F');
-  doc.setTextColor(...colours.silverLight);
+  doc.setDrawColor(...colours.gold);
+  doc.setLineWidth(0.6);
+  doc.roundedRect(margin.left, y, boxW, 20, 2, 2, 'FD');
+  doc.setTextColor(...colours.goldLight);
   doc.setFontSize(8);
   doc.setFont('helvetica', 'bold');
   doc.text('TOTAL MARK', margin.left + boxW / 2, y + 6, { align: 'center' });
@@ -770,15 +835,48 @@ export function buildReportPdfDocument(
       const orig = pdfSafe(errItem.original || '');
       const corr = pdfSafe(errItem.correction || '');
       const cat = pdfSafe(errItem.category || 'Error');
-      const expl = pdfSafe(errItem.explanation || '');
+      const explSegments = tokenizeExplanation(
+        errItem.explanation || '',
+        errItem.original,
+        errItem.correction
+      );
+      const explRichSpans: RichSpan[] = explSegments.map((seg) => {
+        if (seg.kind === 'wrong') {
+          return {
+            text: seg.text,
+            bold: true,
+            color: colours.wrongInk,
+            highlight: 'wrong'
+          };
+        }
+        if (seg.kind === 'correct') {
+          return {
+            text: seg.text,
+            bold: true,
+            color: colours.correctInk,
+            highlight: 'correct'
+          };
+        }
+        return {
+          text: seg.text,
+          bold: false,
+          color: colours.primary,
+          highlight: false
+        };
+      });
 
       doc.setFontSize(7.5);
+      doc.setFont('helvetica', 'normal');
       const origLines = doc.splitTextToSize(orig, colWidths[0] - 4) as string[];
+      doc.setFont('helvetica', 'bold');
       const corrLines = doc.splitTextToSize(corr, colWidths[1] - 4) as string[];
+      doc.setFont('helvetica', 'normal');
       const catLines = doc.splitTextToSize(cat, colWidths[2] - 4) as string[];
-      const explLines = doc.splitTextToSize(expl, colWidths[3] - 4) as string[];
+      const explLayoutLines = layoutRichParagraphs([explRichSpans], colWidths[3] - 4, 7.5).filter(
+        (line): line is { isBlank: false; tokens: RichToken[] } => !line.isBlank
+      );
       const rowLines = Math.max(
-        explLines.length,
+        explLayoutLines.length,
         origLines.length,
         corrLines.length,
         catLines.length,
@@ -795,6 +893,7 @@ export function buildReportPdfDocument(
         doc.rect(margin.left, y - 0.5, contentWidth, rowHeight, 'F');
       }
 
+      doc.setFontSize(7.5);
       doc.setTextColor(...colours.danger);
       doc.setFont('helvetica', 'normal');
       origLines.forEach((l, li) => doc.text(l, margin.left + 2, y + 3.5 + li * 3.8));
@@ -811,14 +910,12 @@ export function buildReportPdfDocument(
         doc.text(l, margin.left + colWidths[0] + colWidths[1] + 2, y + 3.5 + li * 3.8)
       );
 
+      const explColX = margin.left + colWidths[0] + colWidths[1] + colWidths[2] + 2;
+      explLayoutLines.forEach((line, li) => {
+        drawRichLineTokens(line.tokens, explColX, y + 3.5 + li * 3.8, 7.5, colours.primary);
+      });
+      doc.setFont('helvetica', 'normal');
       doc.setTextColor(...colours.dark);
-      explLines.forEach((l, li) =>
-        doc.text(
-          l,
-          margin.left + colWidths[0] + colWidths[1] + colWidths[2] + 2,
-          y + 3.5 + li * 3.8
-        )
-      );
 
       doc.setDrawColor(...colours.borderGray);
       doc.setLineWidth(0.2);
@@ -1081,6 +1178,9 @@ export function buildReportPdfDocument(
   const totalPages = doc.getNumberOfPages();
   for (let p = 1; p <= totalPages; p++) {
     doc.setPage(p);
+    doc.setDrawColor(...colours.gold);
+    doc.setLineWidth(0.25);
+    doc.line(margin.left, 285.5, pageWidth - margin.right, 285.5);
     doc.setFontSize(8);
     doc.setTextColor(...colours.gray);
     doc.setFont('helvetica', 'normal');
@@ -1089,6 +1189,7 @@ export function buildReportPdfDocument(
       margin.left,
       290
     );
+    doc.setTextColor(...colours.primary);
     doc.text(`Page ${p} of ${totalPages}`, pageWidth - margin.right, 290, { align: 'right' });
   }
 

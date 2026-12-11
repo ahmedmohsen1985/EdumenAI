@@ -146,13 +146,13 @@ export function StudioSidebarShell({
                     : 'gap-2.5 px-3 py-2'
                 } ${
                   active
-                    ? 'bg-zinc-900 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_4px_12px_-4px_rgba(15,17,21,0.35)]'
-                    : 'text-zinc-600 hover:bg-zinc-900/[0.05] hover:text-zinc-950'
+                    ? 'bg-brand-navy text-white ring-1 ring-brand-gold/30 shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_4px_12px_-4px_rgba(16,36,61,0.38)]'
+                    : 'text-zinc-600 hover:bg-brand-navy/[0.05] hover:text-brand-navy'
                 }`}
               >
                 <Icon
                   className={`h-4 w-4 shrink-0 transition-colors ${
-                    active ? 'text-white' : 'text-zinc-500 group-hover:text-zinc-900'
+                    active ? 'text-brand-goldLight' : 'text-zinc-500 group-hover:text-brand-navy'
                   }`}
                 />
                 {!isCollapsedView && <span className="truncate">{item.label}</span>}
@@ -191,11 +191,11 @@ export function StudioSidebarShell({
             </button>
 
             <div className="flex min-w-0 items-center gap-2">
-              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-zinc-900 text-white shadow-sm">
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-brand-navy text-brand-goldLight ring-1 ring-brand-gold/30 shadow-sm">
                 <BrandIcon className="h-3.5 w-3.5" />
               </span>
               <div className="min-w-0 leading-tight">
-                <div className="truncate text-xs font-extrabold tracking-tight text-zinc-950">
+                <div className="truncate text-xs font-extrabold tracking-tight text-brand-navy">
                   {brandTitle}
                 </div>
                 <div className="truncate text-[11px] font-medium text-zinc-500">
@@ -233,7 +233,7 @@ export function StudioSidebarShell({
                   onClick={toggleCollapsed}
                   aria-label="Expand sidebar"
                   title="Expand sidebar"
-                  className="flex w-full flex-col items-center justify-center gap-0.5 rounded-xl border border-zinc-300/90 bg-zinc-900/[0.06] px-1.5 py-2 text-zinc-800 transition-colors hover:border-zinc-900 hover:bg-zinc-900 hover:text-white focus:outline-none focus-visible:ring-4 focus-visible:ring-zinc-900/15"
+                  className="flex w-full flex-col items-center justify-center gap-0.5 rounded-xl border border-zinc-300/90 bg-brand-navy/[0.05] px-1.5 py-2 text-brand-navy transition-colors hover:border-brand-navy hover:bg-brand-navy hover:text-white focus:outline-none focus-visible:ring-4 focus-visible:ring-brand-gold/30"
                 >
                   <PanelLeftOpen className="h-4 w-4 shrink-0" />
                   <span className="text-[9px] font-bold uppercase tracking-wider leading-none">
@@ -244,11 +244,11 @@ export function StudioSidebarShell({
             ) : (
               <div className="flex items-center justify-between gap-2 border-b border-zinc-200/75 px-3.5 py-3">
                 <div className="flex min-w-0 items-center gap-2.5">
-                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-zinc-900 text-white shadow-sm">
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-brand-navy text-brand-goldLight ring-1 ring-brand-gold/30 shadow-sm">
                     <BrandIcon className="h-4 w-4" />
                   </span>
                   <div className="min-w-0 leading-tight">
-                    <div className="truncate text-sm font-extrabold tracking-tight text-zinc-950">
+                    <div className="truncate text-sm font-extrabold tracking-tight text-brand-navy">
                       {brandTitle}
                     </div>
                     {brandSubtitle && (
@@ -317,11 +317,11 @@ export function StudioSidebarShell({
             >
               <div className="flex items-center justify-between gap-2 border-b border-zinc-200/75 px-4 py-3.5">
                 <div className="flex min-w-0 items-center gap-2.5">
-                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-zinc-900 text-white shadow-sm">
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-brand-navy text-brand-goldLight ring-1 ring-brand-gold/30 shadow-sm">
                     <BrandIcon className="h-4 w-4" />
                   </span>
                   <div className="min-w-0 leading-tight">
-                    <div className="truncate text-sm font-extrabold tracking-tight text-zinc-950">
+                    <div className="truncate text-sm font-extrabold tracking-tight text-brand-navy">
                       {brandTitle}
                     </div>
                     {brandSubtitle && (

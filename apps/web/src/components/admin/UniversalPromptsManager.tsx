@@ -84,7 +84,7 @@ function toUpsertDraft(item: UniversalPromptExerciseView): UpsertUniversalPrompt
 
 function roleBadgeClass(role: UniversalPromptSlot['role'], isSelected: boolean): string {
   if (isSelected) {
-    return 'border-zinc-950 bg-zinc-950 text-white shadow-sm';
+    return 'border-brand-navy bg-brand-navy text-white shadow-sm';
   }
   switch (role) {
     case 'rubric':
@@ -333,7 +333,7 @@ export function UniversalPromptsManager(): React.ReactElement {
               }
               className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
                 !editing.showSettings
-                  ? 'bg-zinc-950 text-white'
+                  ? 'bg-brand-navy text-white'
                   : 'bg-white text-zinc-700 hover:bg-zinc-100'
               }`}
             >
@@ -346,7 +346,7 @@ export function UniversalPromptsManager(): React.ReactElement {
               }
               className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold transition ${
                 editing.showSettings
-                  ? 'bg-zinc-950 text-white'
+                  ? 'bg-brand-navy text-white'
                   : 'bg-white text-zinc-700 hover:bg-zinc-100'
               }`}
             >
@@ -413,7 +413,7 @@ export function UniversalPromptsManager(): React.ReactElement {
                       prev ? { ...prev, draft: { ...prev.draft, code: e.target.value } } : null
                     )
                   }
-                  className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 font-mono text-xs font-bold outline-none focus:border-zinc-950"
+                  className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 font-mono text-xs font-bold outline-none focus:border-brand-gold"
                 />
               </div>
               <div className="sm:col-span-2">
@@ -426,7 +426,7 @@ export function UniversalPromptsManager(): React.ReactElement {
                       prev ? { ...prev, draft: { ...prev.draft, title: e.target.value } } : null
                     )
                   }
-                  className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs font-semibold outline-none focus:border-zinc-950"
+                  className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs font-semibold outline-none focus:border-brand-gold"
                 />
               </div>
               <div>
@@ -445,7 +445,7 @@ export function UniversalPromptsManager(): React.ReactElement {
                         : null
                     )
                   }
-                  className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs outline-none focus:border-zinc-950"
+                  className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs outline-none focus:border-brand-gold"
                 />
               </div>
             </div>
@@ -462,7 +462,7 @@ export function UniversalPromptsManager(): React.ReactElement {
                     )
                   }
                   placeholder="Photo Description (~30–50 words)"
-                  className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs outline-none focus:border-zinc-950"
+                  className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs outline-none focus:border-brand-gold"
                 />
               </div>
               <div>
@@ -483,7 +483,7 @@ export function UniversalPromptsManager(): React.ReactElement {
                         : null
                     )
                   }
-                  className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs font-bold outline-none focus:border-zinc-950"
+                  className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs font-bold outline-none focus:border-brand-gold"
                 />
               </div>
               <div>
@@ -550,7 +550,7 @@ export function UniversalPromptsManager(): React.ReactElement {
                         : null
                     )
                   }
-                  className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs outline-none focus:border-zinc-950"
+                  className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs outline-none focus:border-brand-gold"
                 />
               </div>
             </div>
@@ -658,7 +658,7 @@ export function UniversalPromptsManager(): React.ReactElement {
                         };
                       });
                     }}
-                    className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-1.5 text-xs font-semibold outline-none focus:border-zinc-950"
+                    className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-1.5 text-xs font-semibold outline-none focus:border-brand-gold"
                   />
                 </div>
 
@@ -683,7 +683,7 @@ export function UniversalPromptsManager(): React.ReactElement {
                         };
                       });
                     }}
-                    className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-1.5 text-xs outline-none focus:border-zinc-950"
+                    className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-1.5 text-xs outline-none focus:border-brand-gold"
                   >
                     <option value="rubric">Rubric and Anchors (Evaluator)</option>
                     <option value="protocol">Marker Protocol (Evaluator)</option>
@@ -712,7 +712,7 @@ export function UniversalPromptsManager(): React.ReactElement {
                         };
                       });
                     }}
-                    className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-1.5 font-mono text-xs outline-none focus:border-zinc-950"
+                    className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-1.5 font-mono text-xs outline-none focus:border-brand-gold"
                   />
                 </div>
               </div>
@@ -743,7 +743,7 @@ export function UniversalPromptsManager(): React.ReactElement {
                     });
                   }}
                   placeholder="Write detailed instructions for this stage..."
-                  className="w-full rounded-2xl border border-zinc-200 bg-white p-3.5 font-mono text-xs leading-relaxed text-zinc-900 outline-none focus:border-zinc-950"
+                  className="w-full rounded-2xl border border-zinc-200 bg-white p-3.5 font-mono text-xs leading-relaxed text-zinc-900 outline-none focus:border-brand-gold"
                 />
               </div>
             </div>
@@ -765,7 +765,7 @@ export function UniversalPromptsManager(): React.ReactElement {
       <section className="glass-card rounded-3xl p-6">
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <span className="inline-flex h-10 w-10 items-center justify-center rounded-2xl bg-zinc-950 text-white">
+            <span className="inline-flex h-10 w-10 items-center justify-center rounded-2xl bg-brand-navy text-white">
               <Icon className="h-5 w-5" />
             </span>
             <div>
@@ -799,7 +799,7 @@ export function UniversalPromptsManager(): React.ReactElement {
                     <button
                       type="button"
                       onClick={() => openSettingsEditor(item)}
-                      className="inline-flex items-center gap-2 rounded-xl border border-zinc-900/10 bg-zinc-950 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-zinc-800"
+                      className="inline-flex items-center gap-2 rounded-xl border border-zinc-900/10 bg-brand-navy px-3 py-1.5 text-xs font-bold text-white transition hover:bg-brand-navyHover"
                     >
                       <span>{item.title}</span>
                       <span className="rounded bg-white/15 px-1.5 py-0.5 font-mono text-[10px] uppercase">
@@ -848,7 +848,7 @@ export function UniversalPromptsManager(): React.ReactElement {
                       type="button"
                       onClick={() => addCustomSlot(item)}
                       title="Add custom prompt slot to this exercise"
-                      className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-zinc-900/15 bg-white text-zinc-800 shadow-sm transition hover:border-zinc-950 hover:bg-zinc-950 hover:text-white"
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-zinc-900/15 bg-white text-zinc-800 shadow-sm transition hover:border-brand-navy hover:bg-brand-navy hover:text-white"
                     >
                       <Plus className="h-4 w-4" />
                     </button>
@@ -877,7 +877,7 @@ export function UniversalPromptsManager(): React.ReactElement {
           <button
             type="button"
             onClick={() => startCreateExercise(skill)}
-            className="flex w-full items-center justify-center gap-2 rounded-2xl border border-dashed border-zinc-900/20 bg-white/60 py-3 text-xs font-bold text-zinc-800 transition hover:border-zinc-950 hover:bg-white"
+            className="flex w-full items-center justify-center gap-2 rounded-2xl border border-dashed border-zinc-900/20 bg-white/60 py-3 text-xs font-bold text-zinc-800 transition hover:border-brand-navy hover:bg-white"
           >
             <Plus className="h-4 w-4" />
             Add {skill === 'WRITING' ? 'Writing' : skill === 'LISTENING' ? 'Listening' : 'Reading'}{' '}
@@ -909,7 +909,7 @@ export function UniversalPromptsManager(): React.ReactElement {
               onClick={() => setActiveTab('prompts')}
               className={`inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold transition ${
                 activeTab === 'prompts'
-                  ? 'bg-zinc-950 text-white'
+                  ? 'bg-brand-navy text-white'
                   : 'text-zinc-600 hover:text-zinc-950'
               }`}
             >
@@ -921,7 +921,7 @@ export function UniversalPromptsManager(): React.ReactElement {
               onClick={() => setActiveTab('mark-schemes')}
               className={`inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold transition ${
                 activeTab === 'mark-schemes'
-                  ? 'bg-zinc-950 text-white'
+                  ? 'bg-brand-navy text-white'
                   : 'text-zinc-600 hover:text-zinc-950'
               }`}
             >
@@ -992,7 +992,7 @@ export function UniversalPromptsManager(): React.ReactElement {
                       onClick={() => setSkillTab(tab.id)}
                       className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition ${
                         active
-                          ? 'border-zinc-950 bg-zinc-950 text-white shadow-sm'
+                          ? 'border-brand-navy bg-brand-navy text-white shadow-sm'
                           : 'border-zinc-900/10 bg-white/80 text-zinc-700 hover:border-zinc-900/25 hover:bg-white'
                       }`}
                     >

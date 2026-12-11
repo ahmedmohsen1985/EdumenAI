@@ -843,7 +843,7 @@ export function TokenMetricsAndBilling({
                           </div>
                           <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-zinc-900/[0.07]">
                             <div
-                              className="h-full rounded-full bg-zinc-900 transition-all duration-300"
+                              className="h-full rounded-full bg-brand-navy transition-all duration-300"
                               style={{ width: `${pct}%` }}
                             />
                           </div>
@@ -897,7 +897,7 @@ export function TokenMetricsAndBilling({
                     Credit Value ($ / 1 Cr)
                   </label>
                   {liveCreditsPerDollar !== null && (
-                    <span className="rounded-full bg-zinc-900 px-2 py-0.5 text-[10px] font-bold tabular-nums text-white">
+                    <span className="rounded-full bg-brand-navy px-2 py-0.5 text-[10px] font-bold tabular-nums text-white">
                       $1 = {formatNumber(liveCreditsPerDollar)} cr
                     </span>
                   )}
@@ -1020,7 +1020,7 @@ export function TokenMetricsAndBilling({
                   aria-checked={enforceCredits}
                   onClick={() => setEnforceCredits((prev) => !prev)}
                   className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors duration-200 focus:outline-none focus-visible:ring-4 focus-visible:ring-zinc-900/15 ${
-                    enforceCredits ? 'bg-zinc-900' : 'bg-zinc-300'
+                    enforceCredits ? 'bg-brand-navy' : 'bg-zinc-300'
                   }`}
                 >
                   <span className="sr-only">Enforce credit balance</span>
@@ -1123,7 +1123,7 @@ export function TokenMetricsAndBilling({
         <div className="space-y-4 rounded-2xl border border-zinc-900/[0.07] bg-white/60 p-5 backdrop-blur-sm">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-zinc-900 text-white shadow-sm">
+              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-brand-navy text-white shadow-sm">
                 <Calculator className="h-4 w-4" />
               </span>
               <div>

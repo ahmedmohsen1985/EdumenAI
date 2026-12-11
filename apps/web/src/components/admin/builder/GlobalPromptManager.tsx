@@ -525,7 +525,7 @@ export function GlobalPromptManager({
                       }
                       className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors ${
                         isVisionStructured
-                          ? 'bg-zinc-900 text-white'
+                          ? 'bg-brand-navy text-white'
                           : 'text-zinc-600 hover:text-zinc-900'
                       }`}
                     >
@@ -536,7 +536,7 @@ export function GlobalPromptManager({
                       onClick={() => updateSelected({ outputSchema: null })}
                       className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors ${
                         !isVisionStructured
-                          ? 'bg-zinc-900 text-white'
+                          ? 'bg-brand-navy text-white'
                           : 'text-zinc-600 hover:text-zinc-900'
                       }`}
                     >

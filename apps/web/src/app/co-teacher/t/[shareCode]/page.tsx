@@ -44,7 +44,7 @@ export default function CoTeacherSharedTaskPage(): React.ReactElement {
           </p>
           <Link
             href={`/login?next=${encodeURIComponent(`/co-teacher/t/${shareCode}`)}`}
-            className="mt-5 inline-flex items-center gap-2 rounded-xl bg-zinc-950 px-5 py-2.5 text-sm font-semibold text-white hover:bg-zinc-800"
+            className="mt-5 inline-flex items-center gap-2 rounded-xl bg-brand-navy px-5 py-2.5 text-sm font-semibold text-white hover:bg-brand-navyHover"
           >
             <LogIn className="h-4 w-4" /> Sign In
           </Link>
@@ -61,7 +61,7 @@ export default function CoTeacherSharedTaskPage(): React.ReactElement {
           <p className="mt-2 text-sm text-zinc-600">{error}</p>
           <Link
             href="/co-teacher"
-            className="mt-5 inline-block rounded-xl bg-zinc-950 px-4 py-2 text-sm font-semibold text-white"
+            className="mt-5 inline-block rounded-xl bg-brand-navy px-4 py-2 text-sm font-semibold text-white"
           >
             Go to Co-Teacher Hub
           </Link>

@@ -13,14 +13,23 @@ type TextSegment =
   | { type: 'suggestion'; value: string };
 
 const TAG_REGEX =
-  /<(mark|ins|suggest)(\s+[^>]*)?>([\s\S]*?)<\/\1>/gi;
+  /<(mark|ins|suggest|span)(\s+[^>]*)?>([\s\S]*?)<\/\1>/gi;
 
-function classifyHighlight(tagName: string, attrs: string): 'correction' | 'suggestion' {
+function classifyHighlight(tagName: string, attrs: string): 'correction' | 'suggestion' | 'text' {
   const lowerTag = tagName.toLowerCase();
   if (lowerTag === 'ins' || lowerTag === 'suggest') {
     return 'suggestion';
   }
-  if (/class\s*=\s*["'][^"']*\b(suggestion|addition)\b[^"']*["']/i.test(attrs)) {
+  if (lowerTag === 'span') {
+    if (/class\s*=\s*["'][^"']*\b(bl|suggestion|addition)\b[^"']*["']/i.test(attrs)) {
+      return 'suggestion';
+    }
+    if (/class\s*=\s*["'][^"']*\b(y|correction)\b[^"']*["']/i.test(attrs)) {
+      return 'correction';
+    }
+    return 'text';
+  }
+  if (/class\s*=\s*["'][^"']*\b(suggestion|addition|bl)\b[^"']*["']/i.test(attrs)) {
     return 'suggestion';
   }
   return 'correction';

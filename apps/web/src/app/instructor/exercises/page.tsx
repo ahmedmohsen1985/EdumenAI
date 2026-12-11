@@ -590,7 +590,7 @@ function InstructorExercisesContent(): React.ReactElement {
                               onClick={() => void handleToggleVisibility(ex)}
                               className={
                                 ex.isVisible === false
-                                  ? 'glass-btn-secondary !px-2.5 !py-2 !bg-zinc-900 !text-white !border-zinc-900 hover:!bg-zinc-800 disabled:opacity-60'
+                                  ? 'glass-btn-secondary !px-2.5 !py-2 !bg-brand-navy !text-white !border-brand-navy hover:!bg-brand-navyHover disabled:opacity-60'
                                   : 'glass-btn-secondary !px-2.5 !py-2 disabled:opacity-60'
                               }
                             >

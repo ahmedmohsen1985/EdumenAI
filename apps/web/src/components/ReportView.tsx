@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   SOW_AI_DETECTION_DISCLAIMER,
+  tokenizeExplanation,
   type AiDetectionSignalType,
   type IntegrityEventType,
   type PersistedReport
@@ -410,13 +411,14 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
   return (
     <PageEntrance className="mx-auto max-w-5xl space-y-6 px-4 py-8 sm:px-6">
       {/* Print-Only Header */}
-      <div className="hidden print:block border-b-2 border-zinc-900 pb-4 mb-4">
+      <div className="hidden print:block border-b-2 border-[#10243d] pb-4 mb-4">
         <div className="flex items-center justify-between">
           <div>
-            <h1 className="text-xl font-bold text-zinc-950">
+            <h1 className="text-xl font-bold text-[#10243d]">
               EdumenAI — Official AI Examiner Report
             </h1>
-            <p className="text-xs text-zinc-600">
+            <div className="mt-1 h-0.5 w-20 bg-[#b79043]" />
+            <p className="mt-1 text-xs text-zinc-600">
               Exercise:{' '}
               {report.exerciseTitle
                 ? `${report.exerciseTitle} (${report.exerciseCode.toUpperCase()})`
@@ -594,7 +596,7 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
           <div>
             <div className="flex flex-wrap items-center gap-2">
               {report.paperGradingResult ? (
-                <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full bg-zinc-900 px-2.5 py-0.5 text-xs font-bold uppercase tracking-wide text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]">
+                <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full bg-[#10243d] px-2.5 py-0.5 text-xs font-bold uppercase tracking-wide text-white ring-1 ring-[#b79043]/35 shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]">
                   Full Paper ·{' '}
                   {report.paperGradingResult.skill === 'WRITING'
                     ? 'Writing'
@@ -604,11 +606,11 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
                 </span>
               ) : report.interactiveReport ? (
                 <>
-                  <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-zinc-900 px-2.5 py-0.5 text-xs font-bold uppercase tracking-wide text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]">
+                  <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-[#10243d] px-2.5 py-0.5 text-xs font-bold uppercase tracking-wide text-white ring-1 ring-[#b79043]/35 shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]">
                     {report.interactiveReport.skill === 'LISTENING' ? (
-                      <Headphones className="h-3.5 w-3.5" />
+                      <Headphones className="h-3.5 w-3.5 text-[#d4b36a]" />
                     ) : (
-                      <BookOpen className="h-3.5 w-3.5" />
+                      <BookOpen className="h-3.5 w-3.5 text-[#d4b36a]" />
                     )}
                     {report.interactiveReport.skill === 'LISTENING' ? 'Listening' : 'Reading'}
                   </span>
@@ -617,7 +619,7 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
                   </span>
                 </>
               ) : (
-                <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full bg-zinc-900 px-2.5 py-0.5 text-xs font-bold uppercase tracking-wide text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]">
+                <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full bg-[#10243d] px-2.5 py-0.5 text-xs font-bold uppercase tracking-wide text-white ring-1 ring-[#b79043]/35 shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]">
                   {report.exerciseCode}
                 </span>
               )}
@@ -632,7 +634,7 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
                 Version {report.promptVersion} · {formattedDate}
               </span>
             </div>
-            <h1 className="mt-3 text-2xl font-extrabold tracking-tight text-zinc-950">
+            <h1 className="mt-3 text-2xl font-extrabold tracking-tight text-[#10243d]">
               {report.studentName}
             </h1>
             <p className="text-sm text-zinc-600">
@@ -653,13 +655,13 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
       {report.hasMarkedPdf && showMarkedPreview && markedPreviewUrl && (
         <section className="glass-panel overflow-hidden p-4 print:hidden">
           <div className="mb-3 flex items-center justify-between gap-2">
-            <h2 className="text-sm font-bold text-zinc-950">
+            <h2 className="text-sm font-bold text-[#10243d]">
               Annotated Marked PDF Preview
             </h2>
             <button
               type="button"
               onClick={() => setShowMarkedPreview(false)}
-              className="text-xs font-semibold text-zinc-500 hover:text-zinc-900"
+              className="text-xs font-semibold text-zinc-500 hover:text-[#10243d]"
             >
               Close Preview
             </button>
@@ -687,13 +689,13 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
         <>
           {/* Marks Overview (3 Cards) */}
           <div className="grid gap-4 sm:grid-cols-3">
-        <div className="rounded-2xl border border-zinc-700/60 bg-gradient-to-br from-zinc-800/95 to-zinc-950/95 p-5 text-white shadow-glass-lg ring-1 ring-zinc-900/10 backdrop-blur-xl">
-          <div className="text-xs font-bold uppercase tracking-wider text-zinc-400">
+        <div className="rounded-2xl border border-[#b79043]/55 bg-gradient-to-br from-[#10243d] to-[#0a1829] p-5 text-white shadow-glass-lg ring-1 ring-[#b79043]/25 backdrop-blur-xl">
+          <div className="text-xs font-bold uppercase tracking-wider text-[#d4b36a]">
             Total Mark
           </div>
           <div className="mt-2 text-4xl font-extrabold tabular-nums">
             {report.marks.total}{' '}
-            <span className="text-lg font-medium text-zinc-400">/ {report.marks.total_max}</span>
+            <span className="text-lg font-medium text-white/60">/ {report.marks.total_max}</span>
           </div>
         </div>
 
@@ -701,7 +703,7 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
           <div className="text-xs font-bold uppercase tracking-wider text-zinc-500">
             Content &amp; Communication
           </div>
-          <div className="mt-2 text-4xl font-extrabold tabular-nums text-zinc-900">
+          <div className="mt-2 text-4xl font-extrabold tabular-nums text-[#10243d]">
             {report.marks.content}{' '}
             <span className="text-lg font-medium text-zinc-400">/ {report.marks.content_max}</span>
           </div>
@@ -709,7 +711,7 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
 
         <div className="glass-panel p-5">
           <div className="text-xs font-bold uppercase tracking-wider text-zinc-500">Language</div>
-          <div className="mt-2 text-4xl font-extrabold tabular-nums text-zinc-900">
+          <div className="mt-2 text-4xl font-extrabold tabular-nums text-[#10243d]">
             {report.marks.language}{' '}
             <span className="text-lg font-medium text-zinc-400">
               / {report.marks.language_max}
@@ -720,16 +722,17 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
 
       {/* Examiner Verdict */}
       <section className="glass-panel p-6">
-        <h2 className="border-b border-zinc-900/[0.06] pb-3 text-base font-bold text-zinc-950">
+        <h2 className="flex items-center gap-2 border-b border-[#10243d]/10 pb-3 text-base font-bold text-[#10243d]">
+          <span className="h-4 w-1 rounded-full bg-[#b79043]" aria-hidden="true" />
           Examiner Verdict
         </h2>
         <div className="mt-4 space-y-3 text-sm leading-relaxed text-zinc-700">
           <div>
-            <span className="font-semibold text-zinc-950">Content: </span>
+            <span className="font-semibold text-[#10243d]">Content: </span>
             {report.justification.content}
           </div>
           <div>
-            <span className="font-semibold text-zinc-950">Language: </span>
+            <span className="font-semibold text-[#10243d]">Language: </span>
             {report.justification.language}
           </div>
         </div>
@@ -737,7 +740,8 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
 
       {/* Errors Detected */}
       <section className="glass-panel p-6">
-        <h2 className="border-b border-zinc-900/[0.06] pb-3 text-base font-bold text-zinc-950">
+        <h2 className="flex items-center gap-2 border-b border-[#10243d]/10 pb-3 text-base font-bold text-[#10243d]">
+          <span className="h-4 w-1 rounded-full bg-[#b79043]" aria-hidden="true" />
           Errors Detected ({report.errors.length})
         </h2>
         {report.errors.length === 0 ? (
@@ -748,26 +752,64 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
           <div className="mt-4 overflow-x-auto">
             <table className="w-full text-left text-sm">
               <thead>
-                <tr className="border-b border-zinc-900/[0.08] text-xs font-bold uppercase tracking-wider text-zinc-500">
+                <tr className="border-b border-[#10243d]/10 text-xs font-bold uppercase tracking-wider text-[#10243d]/70">
                   <th className="py-2.5 pr-4">Original</th>
                   <th className="py-2.5 pr-4">Correction</th>
                   <th className="py-2.5 pr-4">Type</th>
                   <th className="py-2.5">Explanation</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-zinc-900/[0.05]">
-                {report.errors.map((errItem, idx) => (
-                  <tr key={idx} className="align-top transition-colors duration-200 hover:bg-white/60">
-                    <td className="py-3 pr-4 font-medium text-rose-700">{errItem.original}</td>
-                    <td className="py-3 pr-4 font-semibold text-emerald-700">
-                      {errItem.correction}
-                    </td>
-                    <td className="py-3 pr-4">
-                      <span className="glass-pill">{errItem.category}</span>
-                    </td>
-                    <td className="py-3 text-zinc-700">{errItem.explanation}</td>
-                  </tr>
-                ))}
+              <tbody className="divide-y divide-[#10243d]/[0.06]">
+                {report.errors.map((errItem, idx) => {
+                  const explanationSegments = tokenizeExplanation(
+                    errItem.explanation,
+                    errItem.original,
+                    errItem.correction
+                  );
+                  return (
+                    <tr
+                      key={idx}
+                      className="align-top transition-colors duration-200 hover:bg-white/60"
+                    >
+                      <td className="py-3 pr-4 font-medium text-rose-700">{errItem.original}</td>
+                      <td className="py-3 pr-4 font-semibold text-emerald-700">
+                        {errItem.correction}
+                      </td>
+                      <td className="py-3 pr-4">
+                        <span className="glass-pill">{errItem.category}</span>
+                      </td>
+                      <td className="py-3 leading-relaxed">
+                        {explanationSegments.map((seg, sIdx) => {
+                          if (seg.kind === 'wrong') {
+                            return (
+                              <span
+                                key={sIdx}
+                                className="rounded bg-rose-50 px-1 py-0.5 font-semibold text-rose-700 ring-1 ring-rose-200/80"
+                              >
+                                {seg.text}
+                              </span>
+                            );
+                          }
+                          if (seg.kind === 'correct') {
+                            return (
+                              <span
+                                key={sIdx}
+                                className="rounded bg-emerald-50 px-1 py-0.5 font-semibold text-emerald-800 ring-1 ring-emerald-200/80"
+                              >
+                                {seg.text}
+                              </span>
+                            );
+                          }
+                          return (
+                            <span key={sIdx} className="text-[#10243d]/85">
+                              {seg.text}
+                            </span>
+                          );
+                        })}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -789,8 +831,11 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
 
       {/* Corrected Version */}
       <section className="glass-panel p-6">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-900/[0.06] pb-3">
-          <h2 className="text-base font-bold text-zinc-950">Corrected Version (Improved)</h2>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#10243d]/10 pb-3">
+          <h2 className="flex items-center gap-2 text-base font-bold text-[#10243d]">
+            <span className="h-4 w-1 rounded-full bg-[#b79043]" aria-hidden="true" />
+            Corrected Version (Improved)
+          </h2>
           <div className="flex flex-wrap items-center gap-3 text-xs text-zinc-600">
             <span className="inline-flex items-center gap-1.5">
               <mark className="correction px-1.5 py-0.5 font-medium">Sample</mark>
@@ -842,13 +887,13 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
               className="glass-panel overflow-hidden p-6 print:hidden"
             >
               {/* Card Header */}
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-900/[0.06] pb-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#10243d]/10 pb-3.5">
                 <div className="flex items-center gap-2.5">
-                  <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-zinc-900 text-white shadow-sm">
+                  <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#10243d] text-[#d4b36a] ring-1 ring-[#b79043]/35 shadow-sm">
                     <ShieldCheck className="h-4 w-4" />
                   </span>
                   <div>
-                    <h2 className="text-base font-bold text-zinc-950">Academic Integrity Audit</h2>
+                    <h2 className="text-base font-bold text-[#10243d]">Academic Integrity Audit</h2>
                     <p className="text-xs text-zinc-500">
                       {isNonWritingAssessment
                         ? 'Staff-only browser exam telemetry (hidden from students)'
@@ -970,7 +1015,7 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
                         />
                         <div
                           title={`Flag Threshold: ${threshold}%`}
-                          className="absolute -top-1 bottom-0 h-5 w-0.5 bg-zinc-900 ring-2 ring-white"
+                          className="absolute -top-1 bottom-0 h-5 w-0.5 bg-[#10243d] ring-2 ring-white"
                           style={{ left: `${Math.min(98, Math.max(2, threshold))}%` }}
                         />
                       </div>
@@ -1199,9 +1244,10 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
       {/* Attached Stimulus Media */}
       {report.mediaAttachments && report.mediaAttachments.length > 0 && (
         <section className="glass-panel p-6">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-900/[0.06] pb-3">
-            <h2 className="flex items-center gap-2 text-base font-bold text-zinc-950">
-              <ImageIcon className="h-4 w-4 text-zinc-600" />
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#10243d]/10 pb-3">
+            <h2 className="flex items-center gap-2 text-base font-bold text-[#10243d]">
+              <span className="h-4 w-1 rounded-full bg-[#b79043]" aria-hidden="true" />
+              <ImageIcon className="h-4 w-4 text-[#10243d]/70" />
               Attached Stimulus Media ({report.mediaAttachments.length})
             </h2>
           </div>
@@ -1229,7 +1275,7 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
                     </div>
                   ) : (
                     <div className="flex items-center gap-3 rounded-lg border border-zinc-200/70 bg-zinc-50/80 px-3.5 py-4 text-zinc-700">
-                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-zinc-900 text-white">
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#10243d] text-[#d4b36a]">
                         {isPdf ? (
                           <FileText className="h-4 w-4" />
                         ) : (
@@ -1273,7 +1319,7 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
           onClick={() => setShowAuditText((prev) => !prev)}
           aria-expanded={showAuditText}
           aria-controls="report-audit-panel"
-          className="flex w-full items-center justify-between px-6 py-4 text-left text-sm font-semibold text-zinc-950 transition-colors duration-200 hover:bg-white/60"
+          className="flex w-full items-center justify-between px-6 py-4 text-left text-sm font-semibold text-[#10243d] transition-colors duration-200 hover:bg-white/60"
         >
           <span>{report.interactiveReport ? 'Raw Submission Audit' : 'Task Prompt & Submitted Text'}</span>
           <motion.span

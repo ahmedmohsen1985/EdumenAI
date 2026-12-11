@@ -11,10 +11,12 @@ export function SiteFooter(): React.ReactElement {
   return (
     <footer className="px-4 pt-2 pb-6 text-xs text-center text-zinc-500 sm:px-6 print:hidden">
       <div
-        className={`mx-auto ${containerMaxWidth} rounded-full border border-white/70 bg-white/50 px-4 py-2.5 backdrop-blur-xl ring-1 ring-zinc-900/[0.04] transition-[max-width] duration-200`}
+        className={`mx-auto ${containerMaxWidth} rounded-full border border-brand-gold/20 bg-white/55 px-4 py-2.5 backdrop-blur-xl ring-1 ring-brand-navy/[0.04] transition-[max-width] duration-200`}
       >
-        <span className="font-semibold text-zinc-800">EdumenAI</span> powered by EDUMENIA · Oxford
-        AQA Writing &amp; Assessment Platform
+        <span className="font-bold text-brand-navy">
+          Edumen<span className="text-brand-gold">AI</span>
+        </span>{' '}
+        powered by EDUMENIA · Oxford AQA Writing &amp; Assessment Platform
       </div>
     </footer>
   );

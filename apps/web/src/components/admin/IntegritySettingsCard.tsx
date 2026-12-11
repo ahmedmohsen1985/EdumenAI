@@ -126,7 +126,7 @@ export function IntegritySettingsCard(): React.ReactElement {
     <section className="glass-panel-strong p-6">
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-zinc-900/[0.06] pb-4">
         <div className="flex items-start gap-2.5">
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-zinc-900 text-white shadow-sm">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-navy text-white shadow-sm">
             <ScanSearch className="h-5 w-5" />
           </span>
           <div>
@@ -181,7 +181,7 @@ export function IntegritySettingsCard(): React.ReactElement {
               aria-checked={aiDetectorEnabled}
               onClick={() => setAiDetectorEnabled((prev) => !prev)}
               className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors duration-200 focus:outline-none focus-visible:ring-4 focus-visible:ring-zinc-900/15 ${
-                aiDetectorEnabled ? 'bg-zinc-900' : 'bg-zinc-300'
+                aiDetectorEnabled ? 'bg-brand-navy' : 'bg-zinc-300'
               }`}
             >
               <span className="sr-only">Enable Background AI Screening</span>
@@ -203,7 +203,7 @@ export function IntegritySettingsCard(): React.ReactElement {
                 >
                   Flag Sensitivity Threshold
                 </label>
-                <span className="inline-flex items-center rounded-full bg-zinc-900 px-3 py-0.5 text-xs font-extrabold tabular-nums text-white">
+                <span className="inline-flex items-center rounded-full bg-brand-navy px-3 py-0.5 text-xs font-extrabold tabular-nums text-white">
                   {sensitivityThreshold}%
                 </span>
               </div>
@@ -234,7 +234,7 @@ export function IntegritySettingsCard(): React.ReactElement {
                     onClick={() => setSensitivityThreshold(preset.value)}
                     className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
                       sensitivityThreshold === preset.value
-                        ? 'border-zinc-900 bg-zinc-900 text-white'
+                        ? 'border-brand-navy bg-brand-navy text-white'
                         : 'border-zinc-200/80 bg-white/80 text-zinc-700 hover:border-zinc-400'
                     }`}
                   >

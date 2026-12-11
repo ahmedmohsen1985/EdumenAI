@@ -380,7 +380,7 @@ export default function AdminOverviewPage(): React.ReactElement {
         <StaggerCard>
           <Link href="/admin/exercises" className="glass-card group block p-5">
             <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-zinc-900 text-white shadow-sm">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-navy text-white shadow-sm">
                 <FileEdit className="h-5 w-5" />
               </div>
               <div>
@@ -398,7 +398,7 @@ export default function AdminOverviewPage(): React.ReactElement {
         <StaggerCard>
           <Link href="/admin/settings/ai" className="glass-card group block p-5">
             <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-zinc-900 text-white shadow-sm">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-navy text-white shadow-sm">
                 <Cpu className="h-5 w-5" />
               </div>
               <div>
@@ -416,7 +416,7 @@ export default function AdminOverviewPage(): React.ReactElement {
         <StaggerCard>
           <Link href="/admin/integrations/telegram" className="glass-card group block p-5">
             <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-zinc-900 text-white shadow-sm">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-navy text-white shadow-sm">
                 <Bot className="h-5 w-5" />
               </div>
               <div>

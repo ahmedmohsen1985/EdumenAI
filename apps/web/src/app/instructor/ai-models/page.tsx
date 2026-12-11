@@ -200,7 +200,7 @@ function InstructorAiModelsContent(): React.ReactElement {
           {/* Status & Policy Banner */}
           <div className="glass-panel-strong grid gap-4 p-5 sm:grid-cols-3">
             <div className="flex items-start gap-3">
-              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-zinc-900 text-white shadow-sm">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-navy text-white shadow-sm">
                 <Coins className="h-5 w-5" />
               </span>
               <div>
@@ -292,7 +292,7 @@ function InstructorAiModelsContent(): React.ReactElement {
               <div className="space-y-4">
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-3">
-                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-zinc-900 text-white shadow-sm">
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-navy text-white shadow-sm">
                       <Sparkles className="h-5 w-5" />
                     </span>
                     <div>

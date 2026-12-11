@@ -166,7 +166,7 @@ function SortableExerciseCard({
               <span className="rounded-md bg-zinc-100/90 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-zinc-500">
                 #{index + 1}
               </span>
-              <span className="glass-pill !bg-zinc-900 !text-white !border-zinc-900 uppercase">
+              <span className="glass-pill !bg-brand-navy !text-white !border-brand-navy uppercase">
                 {ex.skill}
               </span>
               <span className="glass-pill">
@@ -276,7 +276,7 @@ function SortableExerciseCard({
               }
               className={
                 ex.isVisible === false
-                  ? 'glass-btn-secondary !p-2 !bg-zinc-900 !text-white !border-zinc-900 hover:!bg-zinc-800 disabled:opacity-60'
+                  ? 'glass-btn-secondary !p-2 !bg-brand-navy !text-white !border-brand-navy hover:!bg-brand-navyHover disabled:opacity-60'
                   : 'glass-btn-secondary !p-2 disabled:opacity-60'
               }
             >
@@ -831,7 +831,7 @@ export function AdminExercisesList(): React.ReactElement {
               <div className="glass-panel-strong scale-[1.02] rounded-2xl p-5 shadow-2xl ring-2 ring-zinc-900/15">
                 <div className="flex items-center gap-2">
                   <GripVertical className="h-4 w-4 text-zinc-400" />
-                  <span className="glass-pill !bg-zinc-900 !text-white !border-zinc-900 uppercase">
+                  <span className="glass-pill !bg-brand-navy !text-white !border-brand-navy uppercase">
                     {activeDraggedExercise.skill}
                   </span>
                   <span className="glass-pill">{activeDraggedExercise.totalMarks} Marks</span>

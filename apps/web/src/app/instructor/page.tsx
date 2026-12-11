@@ -281,7 +281,7 @@ function InstructorOverviewContent(): React.ReactElement {
         <div className="space-y-3">
           <Link href="/instructor/exercises" className="glass-card block p-5">
             <div className="flex items-center justify-between">
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-zinc-900 text-white">
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-navy text-white">
                 <Layers className="h-4 w-4" />
               </span>
               <ArrowRight className="h-4 w-4 text-zinc-400" />

@@ -892,7 +892,7 @@ export function ExerciseBuilderWorkspace({
               {title || exercise.title}
             </h1>
 
-            <span className="shrink-0 whitespace-nowrap rounded-full bg-zinc-900 px-2.5 py-0.5 text-[11px] font-bold uppercase text-white">
+            <span className="shrink-0 whitespace-nowrap rounded-full bg-brand-navy px-2.5 py-0.5 text-[11px] font-bold uppercase text-white">
               {skill}
             </span>
 

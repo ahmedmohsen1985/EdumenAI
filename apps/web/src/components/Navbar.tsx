@@ -27,6 +27,7 @@ import {
 import { getSiteContainerMaxWidth } from '../lib/layout-width';
 import { useAuth } from './auth/AuthProvider';
 import { getFirstName, getInitials, sanitizeNextPath } from './auth/auth-utils';
+import { BrandLogo } from './BrandLogo';
 import { SPRING_SNAPPY, SlidingTabButton } from './ui/MotionPrimitives';
 
 interface NavLinkItem {
@@ -265,21 +266,15 @@ export function Navbar(): React.ReactElement {
   return (
     <header className="sticky top-0 z-40 px-4 pt-3 sm:px-6 print:hidden">
       <div
-        className={`mx-auto flex ${containerMaxWidth} items-center justify-between gap-2 rounded-2xl border border-white/80 bg-white/70 px-3 py-2 shadow-glass ring-1 ring-zinc-900/[0.05] backdrop-blur-2xl transition-[max-width] duration-200 sm:px-4`}
+        className={`mx-auto flex ${containerMaxWidth} items-center justify-between gap-2 rounded-2xl border border-brand-gold/20 bg-white/75 px-3 py-2 shadow-glass ring-1 ring-brand-navy/[0.05] backdrop-blur-2xl transition-[max-width] duration-200 sm:px-4`}
       >
         {/* Brand */}
-        <Link href="/" className="group flex shrink-0 items-center gap-2.5">
-          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-zinc-900 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.2),0_6px_14px_-6px_rgba(15,17,21,0.5)] transition-transform duration-300 group-hover:rotate-6 group-hover:scale-105">
-            <Sparkles className="h-[18px] w-[18px]" />
-          </span>
-          <div className="leading-tight">
-            <div className="text-base font-extrabold tracking-tight text-zinc-900">
-              Edumen<span className="text-zinc-500">AI</span>
-            </div>
-            <div className="hidden text-[11px] font-medium text-zinc-500 md:block">
-              Oxford AQA Assessment Platform
-            </div>
-          </div>
+        <Link
+          href="/"
+          aria-label="EdumenAI Home"
+          className="group flex shrink-0 items-center rounded-xl py-0.5 transition-opacity duration-200 hover:opacity-90 focus:outline-none focus-visible:ring-4 focus-visible:ring-brand-gold/30"
+        >
+          <BrandLogo size="md" />
         </Link>
 
         {/* Center Navigation */}
@@ -343,7 +338,7 @@ export function Navbar(): React.ReactElement {
                         ? user.creditBalance === 0
                           ? 'border-rose-200 bg-rose-50/90 text-rose-900 ring-1 ring-rose-500/20 hover:bg-rose-50'
                           : 'border-amber-200 bg-amber-50/90 text-amber-900 ring-1 ring-amber-500/20 hover:bg-amber-50'
-                        : 'border-white/90 bg-white/75 text-zinc-800 ring-1 ring-zinc-900/[0.08] hover:bg-white/95 hover:text-zinc-950'
+                        : 'border-white/90 bg-white/75 text-brand-navy ring-1 ring-brand-navy/[0.08] hover:border-brand-gold/40 hover:bg-white/95'
                 }`}
               >
                 <Coins
@@ -354,7 +349,7 @@ export function Navbar(): React.ReactElement {
                         ? user.creditBalance === 0
                           ? 'text-rose-600'
                           : 'text-amber-600'
-                        : 'text-zinc-600'
+                        : 'text-brand-gold'
                   }`}
                 />
                 <span className="font-bold tabular-nums">
@@ -397,7 +392,7 @@ export function Navbar(): React.ReactElement {
                 >
                   <Bell className="h-4 w-4" />
                   {unreadNotificationCount > 0 && (
-                    <span className="absolute -right-1 -top-1 flex h-4 min-w-[1rem] items-center justify-center rounded-full bg-zinc-900 px-1 text-[10px] font-bold leading-none text-white ring-2 ring-white">
+                    <span className="absolute -right-1 -top-1 flex h-4 min-w-[1rem] items-center justify-center rounded-full bg-brand-navy px-1 text-[10px] font-bold leading-none text-white ring-2 ring-white">
                       {unreadBadgeText}
                     </span>
                   )}
@@ -473,7 +468,7 @@ export function Navbar(): React.ReactElement {
                                   <span
                                     aria-hidden="true"
                                     className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${
-                                      item.isRead ? 'bg-zinc-300' : 'bg-zinc-900'
+                                      item.isRead ? 'bg-zinc-300' : 'bg-brand-gold'
                                     }`}
                                   />
                                   <div className="min-w-0 flex-1">
@@ -518,10 +513,10 @@ export function Navbar(): React.ReactElement {
                   aria-haspopup="menu"
                   className="flex items-center gap-2 rounded-xl border border-white/90 bg-white/75 py-1 pl-1.5 pr-2.5 text-left ring-1 ring-zinc-900/[0.08] backdrop-blur-md transition-all duration-200 hover:bg-white/95 focus:outline-none focus-visible:ring-4 focus-visible:ring-zinc-900/15"
                 >
-                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-zinc-900 text-xs font-bold text-white shadow-sm">
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-brand-navy text-xs font-bold text-white ring-1 ring-brand-gold/30 shadow-sm">
                     {getInitials(user.name, user.email)}
                   </span>
-                  <span className="hidden max-w-[92px] truncate text-xs font-semibold text-zinc-900 sm:inline">
+                  <span className="hidden max-w-[92px] truncate text-xs font-semibold text-brand-navy sm:inline">
                     {getFirstName(user.name, user.email)}
                   </span>
                   <span
@@ -566,10 +561,10 @@ export function Navbar(): React.ReactElement {
                         )}
                         <div className="mt-2 flex items-center justify-between rounded-lg border border-zinc-200/70 bg-zinc-50/80 px-2.5 py-1.5 text-xs">
                           <span className="inline-flex items-center gap-1.5 font-medium text-zinc-600">
-                            <Coins className="h-3.5 w-3.5 text-zinc-500" />
+                            <Coins className="h-3.5 w-3.5 text-brand-gold" />
                             Credits
                           </span>
-                          <span className="font-bold tabular-nums text-zinc-950">
+                          <span className="font-bold tabular-nums text-brand-navy">
                             {user.creditBalance.toLocaleString()}
                           </span>
                         </div>

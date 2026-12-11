@@ -16,7 +16,7 @@ export function SiteFooter(): React.ReactElement {
         <span className="font-bold text-brand-navy">
           Edumen<span className="text-brand-gold">AI</span>
         </span>{' '}
-        powered by EDUMENIA · Oxford AQA Writing &amp; Assessment Platform
+        powered by EDUMENIA · IGCSE Assessment Platform
       </div>
     </footer>
   );

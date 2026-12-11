@@ -8,9 +8,9 @@ export interface BrandLogoProps {
 }
 
 const SIZE_CLASSES: Record<BrandLogoSize, string> = {
-  sm: 'h-8',
-  md: 'h-9 sm:h-10',
-  lg: 'h-12 sm:h-14'
+  sm: 'h-3',
+  md: 'h-4 sm:h-5',
+  lg: 'h-7 sm:h-9'
 };
 
 export function BrandLogo({

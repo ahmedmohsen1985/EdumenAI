@@ -8,9 +8,9 @@ import { AuthProvider } from '../components/auth/AuthProvider';
 import { MotionProvider } from '../components/ui/MotionPrimitives';
 
 export const metadata: Metadata = {
-  title: 'EdumenAI — Oxford AQA Writing & Assessment Platform',
+  title: 'EdumenAI — IGCSE Assessment Platform',
   description:
-    'Multi-skill AI-powered practice, OCR transcription, and examiner feedback for Oxford AQA IGCSE ESL.'
+    'Multi-skill AI-powered practice, OCR transcription, and examiner feedback for IGCSE ESL.'
 };
 
 export default function RootLayout({

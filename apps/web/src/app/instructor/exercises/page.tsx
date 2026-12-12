@@ -324,7 +324,7 @@ function InstructorExercisesContent(): React.ReactElement {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => void loadData(true)}
@@ -351,7 +351,7 @@ function InstructorExercisesContent(): React.ReactElement {
       <div
         role="tablist"
         aria-label="Exercise library tabs"
-        className="glass-panel inline-flex flex-wrap gap-1.5 p-1.5"
+        className="glass-panel flex max-w-full flex-wrap gap-1.5 p-1.5 sm:inline-flex"
       >
         <SlidingTabButton
           asTab
@@ -439,7 +439,7 @@ function InstructorExercisesContent(): React.ReactElement {
           <div
             role="tablist"
             aria-label="Filter custom exercises by skill"
-            className="glass-panel inline-flex flex-wrap gap-1 p-1.5"
+            className="glass-panel flex max-w-full flex-wrap gap-1 p-1.5 sm:inline-flex"
           >
             {SKILL_OPTIONS.map((opt) => {
               const Icon = opt.icon;
@@ -492,9 +492,9 @@ function InstructorExercisesContent(): React.ReactElement {
                 const isDeleting = deletingCode === ex.code;
 
                 return (
-                  <StaggerCard key={ex.id} className="h-full">
+                  <StaggerCard key={ex.id} className="h-full min-w-0">
                     <article
-                      className={`glass-card flex h-full flex-col justify-between p-5 ${
+                      className={`glass-card flex h-full flex-col justify-between p-4 sm:p-5 ${
                         ex.isVisible === false ? 'border-dashed border-zinc-300/90 opacity-90' : ''
                       }`}
                     >
@@ -503,13 +503,13 @@ function InstructorExercisesContent(): React.ReactElement {
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span className="glass-pill">{ex.skill}</span>
                             {ex.sourceExerciseId && (
-                              <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-indigo-200 bg-indigo-50/90 px-2 py-0.5 text-[11px] font-semibold text-indigo-800">
+                              <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-brand-navy/20 bg-brand-navy/[0.06] px-2 py-0.5 text-[11px] font-semibold text-brand-navy">
                                 <ShieldCheck className="h-3 w-3" />
                                 Cloned Template
                               </span>
                             )}
                           </div>
-                          <div className="flex shrink-0 items-center gap-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
                             <span className="glass-pill">{ex.totalMarks} Marks</span>
                             {isPublished ? (
                               <span className="shrink-0 whitespace-nowrap rounded-full border border-emerald-200 bg-emerald-50/80 px-2 py-0.5 text-xs font-semibold text-emerald-700">
@@ -544,7 +544,7 @@ function InstructorExercisesContent(): React.ReactElement {
 
                       <div className="mt-5 space-y-2 border-t border-zinc-900/[0.06] pt-4">
                         {isConfirmingDelete ? (
-                          <div className="flex items-center justify-between gap-2 rounded-xl border border-rose-200/80 bg-rose-50/85 px-3 py-2 text-xs text-rose-900">
+                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200/80 bg-rose-50/85 px-3 py-2 text-xs text-rose-900">
                             <span className="font-semibold">Delete permanently?</span>
                             <div className="flex items-center gap-1.5">
                               <button
@@ -566,10 +566,10 @@ function InstructorExercisesContent(): React.ReactElement {
                             </div>
                           </div>
                         ) : (
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             <Link
                               href={`/instructor/exercises/${encodeURIComponent(ex.code)}/builder`}
-                              className="glass-btn-primary flex-1 !py-2 !text-xs"
+                              className="glass-btn-primary min-w-[140px] flex-1 !py-2 !text-xs"
                             >
                               <Pencil className="h-3.5 w-3.5" />
                               {ex.sourceExerciseId ? 'Customize Prompts' : 'Open Builder'}
@@ -652,8 +652,8 @@ function InstructorExercisesContent(): React.ReactElement {
           ) : (
             <StaggerGrid className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
               {platformExercises.map((ex) => (
-                <StaggerCard key={ex.id} className="h-full">
-                  <article className="glass-card flex h-full flex-col justify-between p-5">
+                <StaggerCard key={ex.id} className="h-full min-w-0">
+                  <article className="glass-card flex h-full flex-col justify-between p-4 sm:p-5">
                     <div>
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="glass-pill">
@@ -676,11 +676,11 @@ function InstructorExercisesContent(): React.ReactElement {
                       )}
                     </div>
 
-                    <div className="mt-5 flex items-center gap-2 border-t border-zinc-900/[0.06] pt-4">
+                    <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-zinc-900/[0.06] pt-4">
                       <button
                         type="button"
                         onClick={() => openCloneModal(ex)}
-                        className="glass-btn-primary flex-1 !py-2 !text-xs"
+                        className="glass-btn-primary min-w-[150px] flex-1 !py-2 !text-xs"
                       >
                         <Copy className="h-3.5 w-3.5" />
                         Clone to My Studio
@@ -711,7 +711,7 @@ function InstructorExercisesContent(): React.ReactElement {
         ariaLabelledBy="create-instructor-exercise-title"
         maxWidthClassName="max-w-lg"
       >
-        <form onSubmit={(e) => void handleCreateSubmit(e)} className="space-y-4 p-6">
+        <form onSubmit={(e) => void handleCreateSubmit(e)} className="space-y-4 p-4 sm:p-6">
           <div className="flex items-center justify-between border-b border-zinc-900/[0.06] pb-3">
             <h2
               id="create-instructor-exercise-title"
@@ -820,7 +820,7 @@ function InstructorExercisesContent(): React.ReactElement {
               max={200}
               value={createTotalMarks}
               onChange={(e) => setCreateTotalMarks(Number(e.target.value) || 23)}
-              className="glass-input w-32"
+              className="glass-input w-full sm:w-32"
             />
           </div>
 
@@ -841,7 +841,7 @@ function InstructorExercisesContent(): React.ReactElement {
             />
           </div>
 
-          <div className="flex justify-end gap-2 pt-2">
+          <div className="flex flex-wrap justify-end gap-2 pt-2">
             <button
               type="button"
               disabled={isCreating}
@@ -871,7 +871,7 @@ function InstructorExercisesContent(): React.ReactElement {
         ariaLabelledBy="clone-official-exercise-title"
         maxWidthClassName="max-w-md"
       >
-        <form onSubmit={(e) => void handleCloneSubmit(e)} className="space-y-4 p-6">
+        <form onSubmit={(e) => void handleCloneSubmit(e)} className="space-y-4 p-4 sm:p-6">
           <div className="flex items-center justify-between border-b border-zinc-900/[0.06] pb-3">
             <div>
               <h2
@@ -897,7 +897,7 @@ function InstructorExercisesContent(): React.ReactElement {
             </button>
           </div>
 
-          <p className="rounded-xl border border-indigo-200/80 bg-indigo-50/60 px-3.5 py-2.5 text-xs leading-relaxed text-indigo-950">
+          <p className="rounded-xl border border-brand-navy/20 bg-brand-navy/[0.04] px-3.5 py-2.5 text-xs leading-relaxed text-brand-navy">
             Creates a Draft in your studio using the official layout and marks. All AI prompts run
             with EdumenAI&apos;s protected defaults until you customize them.
           </p>
@@ -948,7 +948,7 @@ function InstructorExercisesContent(): React.ReactElement {
             </p>
           </div>
 
-          <div className="flex justify-end gap-2 pt-2">
+          <div className="flex flex-wrap justify-end gap-2 pt-2">
             <button
               type="button"
               disabled={isCloning}
@@ -978,7 +978,7 @@ function InstructorExercisesContent(): React.ReactElement {
         ariaLabelledBy="dup-instructor-exercise-title"
         maxWidthClassName="max-w-md"
       >
-        <form onSubmit={(e) => void handleDuplicateSubmit(e)} className="space-y-4 p-6">
+        <form onSubmit={(e) => void handleDuplicateSubmit(e)} className="space-y-4 p-4 sm:p-6">
           <div className="flex items-center justify-between border-b border-zinc-900/[0.06] pb-3">
             <h2
               id="dup-instructor-exercise-title"
@@ -1040,7 +1040,7 @@ function InstructorExercisesContent(): React.ReactElement {
             />
           </div>
 
-          <div className="flex justify-end gap-2 pt-2">
+          <div className="flex flex-wrap justify-end gap-2 pt-2">
             <button
               type="button"
               disabled={isDuplicating}

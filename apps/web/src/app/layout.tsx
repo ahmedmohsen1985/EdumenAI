@@ -35,7 +35,7 @@ export default function RootLayout({
         <MotionProvider>
           <AuthProvider>
             <Navbar />
-            <main className="flex-1">{children}</main>
+            <main className="min-w-0 flex-1">{children}</main>
             <AskEdumenAiWidget />
             <SiteFooter />
           </AuthProvider>

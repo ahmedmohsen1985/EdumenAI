@@ -68,8 +68,8 @@ function getOperationVisuals(op: MetricsOperationKey): {
     case 'ai_detection':
       return {
         icon: ScanSearch,
-        badgeClass: 'border-indigo-200 bg-indigo-50/90 text-indigo-800',
-        cardAccentClass: 'border-indigo-200/80 bg-indigo-50/30'
+        badgeClass: 'border-brand-navy/25 bg-brand-navy/[0.06] text-brand-navy',
+        cardAccentClass: 'border-brand-navy/20 bg-brand-navy/[0.03]'
       };
     case 'self_study_integrity':
       return {
@@ -217,7 +217,7 @@ export function FinanceOverviewSection({
             </p>
           </div>
           {ocrOp && (
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-sky-200 bg-sky-50/90 px-3 py-1 text-[11px] font-bold tabular-nums text-sky-900">
+            <span className="inline-flex max-w-full flex-wrap items-center gap-1.5 rounded-full border border-sky-200 bg-sky-50/90 px-3 py-1 text-[11px] font-bold tabular-nums text-sky-900">
               <ScanText className="h-3.5 w-3.5" />
               OCR: {formatNumber(ocrOp.runs)} runs · {formatNumber(ocrOp.totalTokens)} tok ·{' '}
               {formatUsd(ocrOp.estimatedCostUsd)}
@@ -350,7 +350,7 @@ export function FinanceOverviewSection({
 
       {/* Breakdown Tables: Provider/Model & Top Exercises */}
       <div className="grid gap-5 lg:grid-cols-2">
-        <div className="glass-panel-strong overflow-hidden">
+        <div className="glass-panel-strong min-w-0 overflow-hidden">
           <div className="border-b border-zinc-900/[0.06] px-5 py-3.5">
             <h3 className="text-sm font-bold text-zinc-950">Provider &amp; Model P&amp;L Breakdown</h3>
           </div>
@@ -415,8 +415,8 @@ export function FinanceOverviewSection({
           )}
         </div>
 
-        <div className="glass-panel-strong overflow-hidden">
-          <div className="flex items-center justify-between border-b border-zinc-900/[0.06] px-5 py-3.5">
+        <div className="glass-panel-strong min-w-0 overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-900/[0.06] px-5 py-3.5">
             <h3 className="flex items-center gap-1.5 text-sm font-bold text-zinc-950">
               <Layers className="h-4 w-4 text-zinc-500" />
               Top Exercises by Token Usage
@@ -435,7 +435,7 @@ export function FinanceOverviewSection({
                     : 0;
                 return (
                   <div key={ex.exerciseCode} className="py-3">
-                    <div className="flex items-center justify-between gap-2 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                       <div className="min-w-0 truncate">
                         <span className="font-semibold text-zinc-900">{ex.exerciseTitle}</span>
                         <span className="ml-2 font-mono text-[11px] text-zinc-400">
@@ -638,7 +638,7 @@ export function FinanceUsersProfitSection({
               <Coins className="h-4 w-4" />
             </span>
           </div>
-          <div className="grid grid-cols-3 gap-3 text-xs">
+          <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-3">
             <div>
               <div className="text-[10px] font-semibold uppercase text-amber-800">Scans</div>
               <div className="font-bold tabular-nums text-amber-950">
@@ -674,8 +674,8 @@ export function FinanceUsersProfitSection({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex rounded-xl border border-zinc-200/80 bg-white/75 p-0.5 text-xs font-semibold">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <div className="flex max-w-full flex-wrap rounded-xl border border-zinc-200/80 bg-white/75 p-0.5 text-xs font-semibold sm:inline-flex">
               {(['ALL', 'STUDENT', 'INSTRUCTOR'] as const).map((r) => (
                 <button
                   key={r}
@@ -692,14 +692,14 @@ export function FinanceUsersProfitSection({
               ))}
             </div>
 
-            <div className="relative">
+            <div className="relative w-full sm:w-auto">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400" />
               <input
                 type="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search user or email..."
-                className="glass-input !w-48 !py-1.5 !pl-8 !text-xs"
+                className="glass-input !w-full sm:!w-48 !py-1.5 !pl-8 !text-xs"
               />
             </div>
 
@@ -709,7 +709,7 @@ export function FinanceUsersProfitSection({
               onChange={(e) =>
                 setSortBy(e.target.value as 'credits' | 'cost' | 'profit' | 'tokens')
               }
-              className="glass-input !w-auto !py-1.5 !text-xs font-medium"
+              className="glass-input !w-full sm:!w-auto !py-1.5 !text-xs font-medium"
             >
               <option value="credits">Sort: Credits Used</option>
               <option value="cost">Sort: Token Cost ($)</option>
@@ -749,7 +749,7 @@ export function FinanceUsersProfitSection({
                       <span
                         className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase ${
                           u.role === 'INSTRUCTOR'
-                            ? 'border-indigo-200 bg-indigo-50 text-indigo-800'
+                            ? 'border-brand-navy/25 bg-brand-navy/[0.06] text-brand-navy'
                             : 'border-zinc-200 bg-zinc-100 text-zinc-700'
                         }`}
                       >
@@ -772,7 +772,7 @@ export function FinanceUsersProfitSection({
                           </span>
                         )}
                         {u.integrityRuns > 0 && (
-                          <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-indigo-800">
+                          <span className="rounded border border-brand-navy/15 bg-brand-navy/[0.05] px-1.5 py-0.5 text-brand-navy">
                             Int {u.integrityRuns}x ({u.integrityCredits} cr)
                           </span>
                         )}

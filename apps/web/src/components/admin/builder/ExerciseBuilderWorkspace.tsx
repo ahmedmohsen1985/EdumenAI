@@ -888,7 +888,7 @@ export function ExerciseBuilderWorkspace({
               Exercises
             </Link>
 
-            <h1 className="max-w-xs truncate text-base font-extrabold tracking-tight text-zinc-950 sm:max-w-md sm:text-lg">
+            <h1 className="min-w-0 max-w-full truncate text-base font-extrabold tracking-tight text-zinc-950 sm:max-w-md sm:text-lg">
               {title || exercise.title}
             </h1>
 
@@ -929,7 +929,7 @@ export function ExerciseBuilderWorkspace({
           </div>
 
           {/* Right cluster */}
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
             <button
               type="button"
               role="switch"
@@ -1076,7 +1076,7 @@ export function ExerciseBuilderWorkspace({
             integrityEnabled
               ? isInstructorMode
                 ? 'border-amber-200/80 bg-amber-50/75 text-amber-950'
-                : 'border-indigo-200/80 bg-indigo-50/65 text-indigo-950'
+                : 'border-brand-navy/20 bg-brand-navy/[0.04] text-brand-navy'
               : 'border-zinc-200/75 bg-zinc-50/70 text-zinc-600'
           }`}
         >
@@ -1226,7 +1226,7 @@ export function ExerciseBuilderWorkspace({
           <div
             role="tablist"
             aria-label="Builder workspace views"
-            className="inline-flex flex-wrap gap-1.5 rounded-2xl border border-zinc-200/70 bg-white/55 p-1 backdrop-blur-sm"
+            className="flex max-w-full flex-wrap gap-1.5 rounded-2xl border border-zinc-200/70 bg-white/55 p-1 backdrop-blur-sm sm:inline-flex"
           >
             <SlidingTabButton
               layoutId="builder-tab-pill"
@@ -1295,11 +1295,11 @@ export function ExerciseBuilderWorkspace({
           onDragEnd={handleDragEnd}
         >
           <div className="grid items-start gap-5 lg:grid-cols-12">
-            <div className="lg:col-span-3">
+            <div className="min-w-0 lg:col-span-3">
               <BlockPalette onAddBlock={(def) => handleAddBlock(def)} />
             </div>
 
-            <div className="lg:col-span-5">
+            <div className="min-w-0 lg:col-span-5">
               <BuilderCanvas
                 blocks={templateSchema.blocks}
                 promptEntries={promptEntries}
@@ -1313,7 +1313,7 @@ export function ExerciseBuilderWorkspace({
               />
             </div>
 
-            <div className="lg:col-span-4">
+            <div className="min-w-0 lg:col-span-4">
               <BlockInspector
                 block={selectedBlock}
                 allBlocks={templateSchema.blocks}

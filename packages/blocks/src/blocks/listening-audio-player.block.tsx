@@ -136,12 +136,12 @@ function ListeningAudioPlayerRuntime({
       }rounded-2xl border border-zinc-800/90 bg-zinc-900/95 px-4 py-3.5 text-white shadow-glass-lg ring-1 ring-white/10 backdrop-blur-xl sm:px-5 sm:py-4`}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2.5">
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
           <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-white/10 text-zinc-100 ring-1 ring-white/15">
             <Headphones className="h-4 w-4" />
           </span>
-          <div>
-            <h3 className="text-sm font-bold tracking-tight text-white">{title}</h3>
+          <div className="min-w-0 flex-1">
+            <h3 className="truncate text-sm font-bold tracking-tight text-white">{title}</h3>
             {props.note && <p className="text-xs text-zinc-400">{props.note}</p>}
           </div>
         </div>
@@ -164,7 +164,7 @@ function ListeningAudioPlayerRuntime({
           onPlay={() => setIsPlaying(true)}
           onPause={() => setIsPlaying(false)}
           onEnded={() => setIsPlaying(false)}
-          className="mt-3 h-10 w-full rounded-lg accent-zinc-100"
+          className="mt-3 h-10 w-full max-w-full rounded-lg accent-zinc-100"
         />
       ) : (
         <div className="mt-3 rounded-xl border border-dashed border-zinc-700 bg-zinc-800/60 px-4 py-3 text-xs italic text-zinc-400">

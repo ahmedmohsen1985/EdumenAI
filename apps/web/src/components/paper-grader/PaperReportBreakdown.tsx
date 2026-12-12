@@ -311,7 +311,7 @@ export function PaperReportBreakdown({
 
       {/* Compact Monochrome Editorial KPI Bar */}
       <div className="grid gap-4 sm:grid-cols-3">
-        <div className="relative overflow-hidden rounded-2xl border border-brand-gold/30 bg-brand-navy p-5 text-white shadow-glass-lg">
+        <div className="relative min-w-0 overflow-hidden rounded-2xl border border-brand-gold/30 bg-brand-navy p-5 text-white shadow-glass-lg">
           <div className="text-[11px] font-bold uppercase tracking-wider text-brand-goldLight">
             Total Paper Score
           </div>
@@ -329,7 +329,7 @@ export function PaperReportBreakdown({
           </div>
         </div>
 
-        <div className="glass-panel flex flex-col justify-between p-5">
+        <div className="glass-panel flex min-w-0 flex-col justify-between p-5">
           <div>
             <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">
               Percentage &amp; Band
@@ -356,7 +356,7 @@ export function PaperReportBreakdown({
           </div>
         </div>
 
-        <div className="glass-panel flex flex-col justify-between p-5">
+        <div className="glass-panel flex min-w-0 flex-col justify-between p-5">
           <div>
             <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">
               Paper &amp; Scheme Scope
@@ -495,7 +495,7 @@ export function PaperReportBreakdown({
       )}
 
       {/* Adaptive Question Breakdown + Exercise Filter Tabs */}
-      <section className="glass-panel p-6">
+      <section className="glass-panel p-4 sm:p-6">
         <div className="flex flex-col gap-3 border-b border-zinc-900/[0.06] pb-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h2 className="text-base font-bold tracking-tight text-zinc-950">
@@ -771,7 +771,7 @@ function WritingTaskEditorialCard({ q }: { q: PaperQuestion }): React.ReactEleme
       />
 
       {/* 1. Clean Editorial Task Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-900/[0.06] bg-zinc-50/80 px-6 py-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-900/[0.06] bg-zinc-50/80 px-4 py-3.5 sm:px-6 sm:py-4">
         <div className="flex flex-wrap items-center gap-2.5">
           <span className="rounded-lg bg-brand-navy px-2.5 py-1 font-mono text-xs font-bold uppercase text-white">
             {formatExerciseLabel(q.exerciseCode)} · Q{q.qNum}
@@ -792,7 +792,7 @@ function WritingTaskEditorialCard({ q }: { q: PaperQuestion }): React.ReactEleme
             </span>
           )}
           {q.languageMax !== undefined && q.languageMax > 0 && (
-            <span className="rounded-full border border-violet-200/90 bg-violet-50/90 px-2.5 py-0.5 text-xs font-semibold tabular-nums text-violet-700">
+            <span className="rounded-full border border-brand-gold/40 bg-brand-gold/10 px-2.5 py-0.5 text-xs font-semibold tabular-nums text-brand-navy">
               Language {q.languageMarks ?? 0}/{q.languageMax}
               {q.levelLanguage ? ` · ${q.levelLanguage}` : ''}
             </span>
@@ -806,13 +806,13 @@ function WritingTaskEditorialCard({ q }: { q: PaperQuestion }): React.ReactEleme
       </div>
 
       {/* Full-Width Stacked Vertical Editorial Flow */}
-      <div className="divide-y divide-zinc-900/[0.06] px-6">
+      <div className="divide-y divide-zinc-900/[0.06] px-4 sm:px-6">
         {/* 2. Transcribed Student Response */}
         <div className="py-5">
           <div className="mb-2 text-[11px] font-bold uppercase tracking-wider text-zinc-500">
             Transcribed Student Response
           </div>
-          <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/60 px-5 py-4">
+          <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/60 px-3.5 py-3 sm:px-5 sm:py-4">
             <p className="max-w-4xl whitespace-pre-wrap text-sm leading-7 text-zinc-800">
               {q.studentAnswer?.trim() || '(No handwritten response detected on script)'}
             </p>
@@ -844,13 +844,13 @@ function WritingTaskEditorialCard({ q }: { q: PaperQuestion }): React.ReactEleme
 
             {parsedNote.languagePoints.length > 0 && (
               <div className="space-y-2">
-                <span className="inline-flex items-center rounded-md border border-violet-200/90 bg-violet-50/90 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-violet-700">
+                <span className="inline-flex items-center rounded-md border border-brand-gold/40 bg-brand-gold/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-brand-navy">
                   Language
                 </span>
                 <ul className="max-w-4xl space-y-1.5 text-sm leading-relaxed text-zinc-700">
                   {parsedNote.languagePoints.map((pt, i) => (
                     <li key={i} className="flex items-start gap-2.5">
-                      <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-violet-700" />
+                      <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-brand-gold" />
                       <span>{pt}</span>
                     </li>
                   ))}
@@ -933,7 +933,7 @@ function WritingTaskEditorialCard({ q }: { q: PaperQuestion }): React.ReactEleme
               Language Errors Flagged ({q.errors.length})
             </div>
             <div className="overflow-x-auto rounded-xl border border-zinc-200/80 bg-white">
-              <table className="w-full text-left text-sm">
+              <table className="w-full min-w-[540px] text-left text-sm">
                 <thead>
                   <tr className="border-b border-zinc-900/[0.07] bg-zinc-50/90 text-[11px] font-bold uppercase tracking-wider text-zinc-500">
                     <th className="px-4 py-2.5">Original</th>
@@ -995,7 +995,7 @@ function WritingTaskEditorialCard({ q }: { q: PaperQuestion }): React.ReactEleme
                 )}
               </div>
             </div>
-            <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/50 px-5 py-4">
+            <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/50 px-3.5 py-3 sm:px-5 sm:py-4">
               <HighlightedText html={q.correctedVersion} />
             </div>
           </div>

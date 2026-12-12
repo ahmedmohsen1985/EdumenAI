@@ -124,8 +124,8 @@ function SortableBlockItem({
               : 'border-white/80 bg-white/75 shadow-sm backdrop-blur-md hover:border-zinc-300/90 hover:bg-white/90'
         }`}
       >
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex min-w-0 items-start gap-2.5">
+        <div className="flex flex-wrap items-start justify-between gap-2.5">
+          <div className="flex min-w-0 flex-1 items-start gap-2.5">
             <button
               type="button"
               {...attributes}
@@ -170,7 +170,7 @@ function SortableBlockItem({
                 {block.fieldKey && (
                   <>
                     <span>·</span>
-                    <span className="rounded border border-zinc-200/70 bg-zinc-100/80 px-1.5 py-0.5 font-mono text-[10px] text-zinc-700">
+                    <span className="max-w-full break-all rounded border border-zinc-200/70 bg-zinc-100/80 px-1.5 py-0.5 font-mono text-[10px] text-zinc-700">
                       key: {block.fieldKey}
                     </span>
                   </>
@@ -186,7 +186,7 @@ function SortableBlockItem({
                       !promptEntries.some((entry) => entry.key === boundPromptKey);
                     return (
                       <span
-                        className={`rounded-md border px-2 py-0.5 font-mono text-[10px] font-semibold ${
+                        className={`max-w-full break-all rounded-md border px-2 py-0.5 font-mono text-[10px] font-semibold ${
                           isMissing
                             ? 'border-amber-300/85 bg-amber-50/90 text-amber-800'
                             : 'border-zinc-300/70 bg-zinc-100/90 text-zinc-800'
@@ -204,7 +204,7 @@ function SortableBlockItem({
                     return (
                       <span
                         key={pk}
-                        className={`rounded-md border px-2 py-0.5 font-mono text-[10px] font-semibold ${
+                        className={`max-w-full break-all rounded-md border px-2 py-0.5 font-mono text-[10px] font-semibold ${
                           isMissing
                             ? 'border-amber-300/85 bg-amber-50/90 text-amber-800'
                             : 'border-zinc-300/70 bg-zinc-100/90 text-zinc-800'
@@ -307,7 +307,7 @@ export function BuilderCanvas({
             : ''
       }`}
     >
-      <div className="mb-3 flex items-center justify-between border-b border-zinc-200/70 pb-3">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200/70 pb-3">
         <div>
           <h2 className="text-sm font-bold tracking-tight text-zinc-900">Template Canvas</h2>
           <p className="text-xs text-zinc-500">

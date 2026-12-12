@@ -323,7 +323,7 @@ export function UniversalPromptsManager(): React.ReactElement {
     const currentSlot = draft.prompts[editing.activeSlotIndex] ?? draft.prompts[0];
 
     return (
-      <div className="mt-4 space-y-4 rounded-2xl border border-zinc-900/10 bg-zinc-50/90 p-4">
+      <div className="mt-4 space-y-4 rounded-2xl border border-zinc-900/10 bg-zinc-50/90 p-3 sm:p-4">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200/80 pb-3">
           <div className="flex flex-wrap items-center gap-2">
             <button
@@ -355,7 +355,7 @@ export function UniversalPromptsManager(): React.ReactElement {
             </button>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {existingItem && (
               <button
                 type="button"
@@ -718,7 +718,7 @@ export function UniversalPromptsManager(): React.ReactElement {
               </div>
 
               <div>
-                <label className="mb-1 flex items-center justify-between text-xs font-semibold text-zinc-700">
+                <label className="mb-1 flex flex-wrap items-center justify-between gap-1 text-xs font-semibold text-zinc-700">
                   <span>Prompt Instructions ({currentSlot.role.toUpperCase()})</span>
                   <span className="font-normal text-zinc-500">
                     Loaded ONLY when students select {draft.code.toUpperCase()}
@@ -762,13 +762,13 @@ export function UniversalPromptsManager(): React.ReactElement {
     const skillItems = items.filter((i) => i.skill === skill);
 
     return (
-      <section className="glass-card rounded-3xl p-6">
+      <section className="glass-card rounded-3xl p-4 sm:p-6">
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <span className="inline-flex h-10 w-10 items-center justify-center rounded-2xl bg-brand-navy text-white">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-brand-navy text-white">
               <Icon className="h-5 w-5" />
             </span>
-            <div>
+            <div className="min-w-0">
               <h2 className="text-base font-bold tracking-tight text-zinc-950">{heading}</h2>
               <p className="text-xs text-zinc-600">{subtitle}</p>
             </div>
@@ -815,7 +815,7 @@ export function UniversalPromptsManager(): React.ReactElement {
                     {item.attachPdfToEvaluator && (
                       <span
                         title="Attaches sliced PDF pages to evaluator"
-                        className="inline-flex items-center gap-1 rounded-full bg-violet-50 px-2 py-0.5 text-[11px] font-semibold text-violet-800"
+                        className="inline-flex items-center gap-1 rounded-full border border-brand-gold/40 bg-brand-gold/15 px-2 py-0.5 text-[11px] font-semibold text-brand-navy"
                       >
                         <Paperclip className="h-3 w-3" /> Visual PDF
                       </span>
@@ -902,8 +902,8 @@ export function UniversalPromptsManager(): React.ReactElement {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
-          <div className="inline-flex rounded-full border border-zinc-900/10 bg-white/80 p-1 shadow-sm">
+        <div className="flex max-w-full flex-wrap items-center gap-2">
+          <div className="flex max-w-full flex-wrap gap-1 rounded-2xl border border-zinc-900/10 bg-white/80 p-1 shadow-sm sm:inline-flex sm:rounded-full">
             <button
               type="button"
               onClick={() => setActiveTab('prompts')}

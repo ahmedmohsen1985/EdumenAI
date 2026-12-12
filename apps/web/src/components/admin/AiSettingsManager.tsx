@@ -701,7 +701,7 @@ export function AiSettingsManager(): React.ReactElement {
         <div
           role="tablist"
           aria-label="AI configuration tabs"
-          className="glass-panel inline-flex gap-1 p-1"
+          className="glass-panel flex max-w-full flex-wrap gap-1 p-1 sm:inline-flex"
         >
           <SlidingTabButton
             asTab
@@ -769,16 +769,16 @@ export function AiSettingsManager(): React.ReactElement {
                 return (
                   <div
                     key={provider.provider}
-                    className="glass-panel flex flex-col justify-between p-5"
+                    className="glass-panel min-w-0 flex flex-col justify-between p-4 sm:p-5"
                   >
                     <div className="space-y-4">
                       {/* Card Header */}
                       <div className="flex flex-wrap items-start justify-between gap-2">
-                        <div className="flex items-center gap-2.5">
-                          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-navy text-white shadow-sm">
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-navy text-white shadow-sm">
                             <Bot className="h-5 w-5" />
                           </span>
-                          <div>
+                          <div className="min-w-0">
                             <h3 className="text-base font-bold text-zinc-900">{meta.title}</h3>
                             <p className="text-xs text-zinc-500">{meta.subtitle}</p>
                           </div>
@@ -1097,18 +1097,18 @@ export function AiSettingsManager(): React.ReactElement {
                 return (
                   <div
                     key={route.taskType}
-                    className={`flex flex-col justify-between p-5 ${
+                    className={`min-w-0 flex flex-col justify-between p-4 sm:p-5 ${
                       route.taskType === 'audio' ? 'glass-panel-strong' : 'glass-panel'
                     }`}
                   >
                     <div className="space-y-4">
                       {/* Header */}
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex items-center gap-2.5">
-                          <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-zinc-200/80 bg-white/80 text-zinc-900 shadow-sm">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-zinc-200/80 bg-white/80 text-zinc-900 shadow-sm">
                             <Icon className="h-5 w-5" />
                           </span>
-                          <div>
+                          <div className="min-w-0">
                             <h3 className="text-base font-bold text-zinc-900">{meta.title}</h3>
                             <p className="text-xs text-zinc-600">{meta.subtitle}</p>
                           </div>
@@ -1211,7 +1211,7 @@ export function AiSettingsManager(): React.ReactElement {
                       </div>
 
                       {/* Thinking / Reasoning Effort & Max Tokens */}
-                      <div className="grid grid-cols-2 gap-3">
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                         <div>
                           <label className="block text-xs font-semibold text-zinc-700">
                             Thinking / Reasoning Effort

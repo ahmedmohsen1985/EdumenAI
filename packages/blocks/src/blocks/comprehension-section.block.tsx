@@ -486,7 +486,7 @@ function QuestionCard({
                       maxLength={220}
                       placeholder="Write your answer..."
                       onChange={(e) => ctx.setValue(boxId, e.target.value)}
-                      className={`glass-input !py-2 ${
+                      className={`glass-input min-w-0 flex-1 !py-2 ${
                         boxGood === true
                           ? '!border-emerald-400 !bg-emerald-50/40'
                           : boxGood === false
@@ -798,7 +798,7 @@ function ComprehensionPartRow({
   return (
     <div className="grid grid-cols-1 gap-0 border-b border-zinc-200/70 last:border-b-0 lg:grid-cols-2">
       {/* Left Sticky Passage / Transcript Column */}
-      <div className="border-b border-zinc-200/70 bg-zinc-50/50 p-4 sm:p-5 lg:border-b-0 lg:border-r lg:border-zinc-200/70">
+      <div className="min-w-0 border-b border-zinc-200/70 bg-zinc-50/50 p-4 sm:p-5 lg:border-b-0 lg:border-r lg:border-zinc-200/70">
         <div className="space-y-3.5 lg:sticky lg:top-20 lg:max-h-[calc(100vh-140px)] lg:overflow-y-auto lg:pr-2">
           {part.intro && (
             <div className="rounded-xl border border-zinc-200/80 bg-white/85 px-3.5 py-2.5 text-xs font-medium leading-relaxed text-zinc-600">
@@ -840,7 +840,7 @@ function ComprehensionPartRow({
                     <span className="mt-0.5 inline-flex h-5 min-w-[1.5rem] shrink-0 items-center justify-center rounded bg-zinc-200/85 px-1.5 text-[11px] font-bold text-zinc-700">
                       {para.number}
                     </span>
-                    <div className="min-w-0 flex-1">
+                    <div className="min-w-0 flex-1 break-words">
                       {renderSafeInlineHtml(para.html, explainHighlights)}
                     </div>
                   </div>
@@ -858,7 +858,7 @@ function ComprehensionPartRow({
       </div>
 
       {/* Right Questions Column */}
-      <div className="space-y-4 bg-white/55 p-4 sm:p-5">
+      <div className="min-w-0 space-y-4 bg-white/55 p-4 sm:p-5">
         {part.instruction && (
           <div className="rounded-xl border border-zinc-200/90 bg-zinc-100/80 px-3.5 py-2.5 text-xs font-semibold leading-relaxed text-zinc-700">
             {renderSafeInlineHtml(part.instruction)}

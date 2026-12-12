@@ -165,7 +165,7 @@ export default function InstructorCoTeacherPage(): React.ReactElement {
         </div>
 
         {/* Tabs */}
-        <div className="flex gap-2 border-b border-zinc-200 pb-2">
+        <div className="flex flex-wrap gap-2 border-b border-zinc-200 pb-2">
           <button
             type="button"
             onClick={() => setTab('sessions')}
@@ -197,7 +197,7 @@ export default function InstructorCoTeacherPage(): React.ReactElement {
         )}
 
         {showBuilder && tab === 'tasks' && (
-          <div className="rounded-2xl border border-zinc-200 bg-white p-6 shadow-xs">
+          <div className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-xs sm:p-6">
             <h2 className="mb-4 text-base font-bold text-zinc-950">Create Quick Co-Teacher Task</h2>
             <CoTeacherTaskBuilderForm
               mode="instructor"
@@ -295,7 +295,7 @@ export default function InstructorCoTeacherPage(): React.ReactElement {
                 onChange={(e) =>
                   setSkillFilter(e.target.value as 'ALL' | 'WRITING' | 'READING' | 'LISTENING')
                 }
-                className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-semibold text-zinc-700"
+                className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-semibold text-zinc-700 sm:w-auto"
               >
                 <option value="ALL">All skills</option>
                 <option value="WRITING">Writing</option>
@@ -305,7 +305,7 @@ export default function InstructorCoTeacherPage(): React.ReactElement {
               <select
                 value={filterCls}
                 onChange={(e) => setFilterCls(e.target.value)}
-                className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-semibold text-zinc-700"
+                className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-semibold text-zinc-700 sm:w-auto"
               >
                 <option value="">All classifications</option>
                 <option value="EXCELLENT">Excellent</option>
@@ -419,7 +419,7 @@ export default function InstructorCoTeacherPage(): React.ReactElement {
                       )}
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
                         onClick={() => void handleOpenDiagnostic(s.id)}
@@ -448,8 +448,8 @@ export default function InstructorCoTeacherPage(): React.ReactElement {
       {modalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
           <div className="flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-xl">
-            <div className="flex items-center justify-between border-b border-zinc-200 px-5 py-4">
-              <div>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 px-4 py-3.5 sm:px-5 sm:py-4">
+              <div className="min-w-0">
                 <h2 className="text-base font-extrabold text-zinc-950">
                   {selectedDetail
                     ? `${selectedDetail.studentName} — Teacher Diagnostic Report`
@@ -488,7 +488,7 @@ export default function InstructorCoTeacherPage(): React.ReactElement {
               </div>
             </div>
 
-            <div className="flex-1 space-y-5 overflow-y-auto p-5">
+            <div className="flex-1 space-y-5 overflow-y-auto p-4 sm:p-5">
               {detailLoading || !selectedDetail ? (
                 <div className="flex items-center justify-center gap-2 py-12 text-sm text-zinc-600">
                   <Loader2 className="h-5 w-5 animate-spin text-zinc-700" />

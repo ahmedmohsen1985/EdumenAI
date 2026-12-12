@@ -78,7 +78,7 @@ export function PaperGraderSkillWidget({
       : 'Open Reading Paper Grader';
 
   return (
-    <div className="glass-card relative overflow-hidden rounded-3xl border border-zinc-900/15 bg-gradient-to-br from-white/95 via-zinc-50/90 to-emerald-50/40 p-6 shadow-sm">
+    <div className="glass-card relative overflow-hidden rounded-3xl border border-zinc-900/15 bg-gradient-to-br from-white/95 via-zinc-50/90 to-emerald-50/40 p-4 shadow-sm sm:p-6">
       <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
         <div className="max-w-2xl space-y-2.5">
           <div className="flex flex-wrap items-center gap-2">
@@ -118,10 +118,10 @@ export function PaperGraderSkillWidget({
           </div>
         </div>
 
-        <div className="flex shrink-0 flex-col items-start gap-2 lg:items-end">
+        <div className="flex shrink-0 flex-col items-stretch gap-2 sm:items-start lg:items-end">
           <Link
             href={href}
-            className="glass-btn-primary inline-flex items-center gap-2 rounded-full px-6 py-3 text-sm font-bold shadow-md transition hover:scale-[1.01]"
+            className="glass-btn-primary inline-flex w-full items-center justify-center gap-2 rounded-full px-5 py-3 text-sm font-bold shadow-md transition hover:scale-[1.01] sm:w-auto sm:px-6"
           >
             <span>{ctaLabel}</span>
             <ArrowRight className="h-4 w-4" />

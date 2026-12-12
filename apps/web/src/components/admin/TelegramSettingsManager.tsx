@@ -331,7 +331,7 @@ export function TelegramSettingsManager(): React.ReactElement {
       ) : (
         <>
           {/* Section A: BotFather Credentials */}
-          <section className="glass-panel p-6 space-y-4">
+          <section className="glass-panel space-y-4 p-4 sm:p-6">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200/70 pb-3">
               <div className="flex items-center gap-2.5">
                 <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-navy text-white shadow-sm">
@@ -359,7 +359,7 @@ export function TelegramSettingsManager(): React.ReactElement {
             </div>
 
             {config && (
-              <div className="flex items-center justify-between rounded-xl border border-zinc-200/70 bg-white/60 px-3.5 py-2 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-200/70 bg-white/60 px-3.5 py-2 text-xs">
                 <span className="font-medium text-zinc-600">Stored Bot Token:</span>
                 <span className="font-mono font-semibold text-zinc-900">
                   {config.hasBotToken && config.botTokenMasked ? config.botTokenMasked : 'Not set'}
@@ -439,7 +439,7 @@ export function TelegramSettingsManager(): React.ReactElement {
           </section>
 
           {/* Section B: Multi-Group Target Chats */}
-          <section className="glass-panel p-6 space-y-5">
+          <section className="glass-panel space-y-5 p-4 sm:p-6">
             <div className="border-b border-zinc-200/70 pb-3">
               <h2 className="text-base font-bold text-zinc-900">
                 Section B — Multi-Group Target Chats ({targets.length})
@@ -556,12 +556,12 @@ export function TelegramSettingsManager(): React.ReactElement {
                       ) : (
                         <div className="space-y-2.5">
                           <div className="flex flex-wrap items-start justify-between gap-3">
-                            <div>
+                            <div className="min-w-0 flex-1">
                               <div className="flex flex-wrap items-center gap-2">
                                 <span className="text-sm font-bold text-zinc-900">
                                   {target.name}
                                 </span>
-                                <span className="glass-pill font-mono">
+                                <span className="glass-pill max-w-full break-all font-mono">
                                   {target.chatId}
                                 </span>
                                 {target.isDefault && (
@@ -765,7 +765,7 @@ export function TelegramSettingsManager(): React.ReactElement {
           {/* Section C: Custom Test & BotFather Setup Guide */}
           <section className="grid gap-5 lg:grid-cols-2">
             {/* Quick Custom Test */}
-            <div className="glass-panel p-6 space-y-4">
+            <div className="glass-panel min-w-0 space-y-4 p-4 sm:p-6">
               <div>
                 <h2 className="text-base font-bold text-zinc-900">
                   Section C — Quick Custom Test
@@ -843,11 +843,11 @@ export function TelegramSettingsManager(): React.ReactElement {
             </div>
 
             {/* Collapsible BotFather Setup Guide */}
-            <div className="glass-panel self-start overflow-hidden">
+            <div className="glass-panel min-w-0 self-start overflow-hidden">
               <button
                 type="button"
                 onClick={() => setShowSetupGuide((prev) => !prev)}
-                className="flex w-full items-center justify-between px-6 py-4 text-left"
+                className="flex w-full items-center justify-between gap-2 px-4 py-4 text-left sm:px-6"
               >
                 <span className="flex items-center gap-2 text-base font-bold text-zinc-900">
                   <BookOpen className="h-4 w-4 text-zinc-700" />

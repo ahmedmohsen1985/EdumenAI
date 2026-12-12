@@ -128,13 +128,13 @@ export default function AdminOverviewPage(): React.ReactElement {
   return (
     <PageEntrance className="space-y-6">
       {/* Editorial Frosted Header Card */}
-      <div className="glass-panel-strong relative overflow-hidden px-6 py-7 sm:px-8">
+      <div className="glass-panel-strong relative overflow-hidden p-5 sm:px-8 sm:py-7">
         <div
           aria-hidden="true"
           className="pointer-events-none absolute -right-12 -top-16 h-52 w-52 rounded-full bg-gradient-to-br from-white/90 via-zinc-200/50 to-transparent blur-2xl"
         />
         <div className="relative flex flex-wrap items-center justify-between gap-4">
-          <div>
+          <div className="min-w-0">
             <span className="glass-pill">
               <Sparkles className="h-3.5 w-3.5 text-zinc-600" />
               EdumenAI Admin Studio
@@ -197,8 +197,8 @@ export default function AdminOverviewPage(): React.ReactElement {
       {/* Runtime Summary Cards */}
       <div className="grid gap-6 lg:grid-cols-2">
         {/* AI Routing Summary */}
-        <div className="glass-panel p-6">
-          <div className="flex items-center justify-between border-b border-zinc-200/70 pb-3">
+        <div className="glass-panel min-w-0 p-5 sm:p-6">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200/70 pb-3">
             <div className="flex items-center gap-2">
               <Cpu className="h-5 w-5 text-zinc-700" />
               <h2 className="text-base font-bold text-zinc-900">Active AI Specialist Routes</h2>
@@ -254,8 +254,8 @@ export default function AdminOverviewPage(): React.ReactElement {
         </div>
 
         {/* Telegram Summary */}
-        <div className="glass-panel p-6">
-          <div className="flex items-center justify-between border-b border-zinc-200/70 pb-3">
+        <div className="glass-panel min-w-0 p-5 sm:p-6">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200/70 pb-3">
             <div className="flex items-center gap-2">
               <Bot className="h-5 w-5 text-zinc-700" />
               <h2 className="text-base font-bold text-zinc-900">Telegram Bot &amp; Targets</h2>
@@ -270,16 +270,18 @@ export default function AdminOverviewPage(): React.ReactElement {
           </div>
 
           <div className="mt-4 space-y-3">
-            <div className="flex items-center justify-between rounded-xl border border-zinc-200/70 bg-white/60 px-4 py-3">
-              <div>
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-200/70 bg-white/60 px-4 py-3">
+              <div className="min-w-0">
                 <div className="text-xs font-semibold uppercase tracking-wide text-zinc-500">
                   Bot Status
                 </div>
                 <div className="mt-0.5 flex items-center gap-1.5 text-sm font-bold text-zinc-900">
                   {stats?.telegramConfig.hasBotToken && stats.telegramConfig.isEnabled ? (
                     <>
-                      <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                      <span>Enabled ({stats.telegramConfig.botTokenMasked})</span>
+                      <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+                      <span className="truncate">
+                        Enabled ({stats.telegramConfig.botTokenMasked})
+                      </span>
                     </>
                   ) : (
                     <span>
@@ -293,8 +295,8 @@ export default function AdminOverviewPage(): React.ReactElement {
               </span>
             </div>
 
-            <div className="flex items-center justify-between rounded-xl border border-zinc-200/70 bg-white/60 px-4 py-3">
-              <div>
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-200/70 bg-white/60 px-4 py-3">
+              <div className="min-w-0">
                 <div className="text-xs font-semibold uppercase tracking-wide text-zinc-500">
                   Configured Teacher Groups
                 </div>

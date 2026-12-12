@@ -505,14 +505,14 @@ export function AssistantSettingsCard(): React.ReactElement {
 
   return (
     <section className="w-full pb-8">
-      <div className="glass-panel p-6">
+      <div className="glass-panel p-4 sm:p-6">
         {/* Header & Global Controls */}
         <div className="flex flex-wrap items-start justify-between gap-4 border-b border-zinc-200/70 pb-5">
-          <div className="flex items-start gap-3">
+          <div className="flex min-w-0 items-start gap-3">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-navy text-white shadow-sm">
               <MessageSquare className="h-5 w-5" />
             </div>
-            <div>
+            <div className="min-w-0">
               <h2 className="text-base font-bold tracking-tight text-zinc-950">
                 Ask EdumenAI — Dynamic Multi-Skill Assistants
               </h2>
@@ -918,7 +918,7 @@ export function AssistantSettingsCard(): React.ReactElement {
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-200/70 pt-4">
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center gap-3">
                   {selectedId !== 'NEW' && (
                     <button
                       type="button"
@@ -968,13 +968,13 @@ export function AssistantSettingsCard(): React.ReactElement {
                     <button
                       type="button"
                       onClick={() => setKbExpanded((prev) => !prev)}
-                      className="flex items-center gap-2.5 text-left"
+                      className="flex min-w-0 flex-1 items-start gap-2.5 text-left sm:items-center"
                     >
-                      <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-navy text-white">
+                      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand-navy text-white">
                         <Database className="h-4 w-4" />
                       </div>
-                      <div>
-                        <div className="flex items-center gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
                           <span className="text-xs font-bold text-zinc-900">
                             Knowledge Base (Zero-Token Retrieval)
                           </span>
@@ -1148,7 +1148,7 @@ export function AssistantSettingsCard(): React.ReactElement {
                           </div>
 
                           <div className="space-y-1">
-                            <div className="flex items-center justify-between">
+                            <div className="flex flex-wrap items-center justify-between gap-1">
                               <label className="block text-[11px] font-semibold text-zinc-700">
                                 Content (Verbatim Reference Data)
                               </label>
@@ -1194,7 +1194,7 @@ export function AssistantSettingsCard(): React.ReactElement {
 
                       {/* Search & Category Filter */}
                       <div className="flex flex-wrap items-center justify-between gap-3">
-                        <div className="relative min-w-[220px] flex-1 max-w-sm">
+                        <div className="relative w-full min-w-0 sm:min-w-[220px] sm:flex-1 sm:max-w-sm">
                           <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400" />
                           <input
                             type="text"
@@ -1298,7 +1298,7 @@ export function AssistantSettingsCard(): React.ReactElement {
                                     </p>
                                   </div>
 
-                                  <div className="flex items-center gap-1.5">
+                                  <div className="flex flex-wrap items-center gap-1.5">
                                     <button
                                       type="button"
                                       onClick={() => handleOpenKbEdit(entry)}

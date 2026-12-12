@@ -318,7 +318,7 @@ export function CoTeacherRLWizard({
   const concernMeta = concern ? CO_TEACHER_RL_CONCERNS[concern] : null;
 
   return (
-    <div className="rounded-2xl border border-zinc-200 bg-white p-6 shadow-xs">
+    <div className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-xs sm:p-6">
       {/* Step dots */}
       <div className="mb-5 flex items-center justify-center gap-2">
         {[1, 2, 3].map((dot) => (
@@ -372,7 +372,7 @@ export function CoTeacherRLWizard({
             <div className="space-y-2 rounded-xl border border-zinc-200 bg-zinc-50/60 p-3.5">
               {groupedPapersByYear.sortedYears.map((row) => (
                 <div key={row.year} className="flex flex-wrap items-center gap-2">
-                  <span className="w-12 text-xs font-extrabold text-zinc-500">{row.year}</span>
+                  <span className="w-12 shrink-0 text-xs font-extrabold text-zinc-500">{row.year}</span>
                   {row.items.map(({ session: sessLabel, paper }) => {
                     const active = selectedPaperId === paper.id;
                     return (
@@ -394,7 +394,7 @@ export function CoTeacherRLWizard({
               ))}
               {groupedPapersByYear.other.length > 0 && (
                 <div className="flex flex-wrap items-center gap-2 pt-1">
-                  <span className="w-12 text-xs font-extrabold text-zinc-500">Other</span>
+                  <span className="w-12 shrink-0 text-xs font-extrabold text-zinc-500">Other</span>
                   {groupedPapersByYear.other.map((paper) => {
                     const active = selectedPaperId === paper.id;
                     return (
@@ -467,7 +467,7 @@ export function CoTeacherRLWizard({
           {selectedQuestion && (
             <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-sm font-extrabold text-zinc-950">
+                <h3 className="min-w-0 flex-1 text-sm font-extrabold text-zinc-950">
                   {selectedQuestion.paperSeries}{' '}
                   {selectedQuestion.paperSkill === 'LISTENING' ? 'Listening' : 'Reading'} · Question{' '}
                   {selectedQuestion.num}

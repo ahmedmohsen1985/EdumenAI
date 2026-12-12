@@ -198,7 +198,7 @@ function InstructorAiModelsContent(): React.ReactElement {
       ) : prefs ? (
         <>
           {/* Status & Policy Banner */}
-          <div className="glass-panel-strong grid gap-4 p-5 sm:grid-cols-3">
+          <div className="glass-panel-strong grid gap-4 p-4 sm:grid-cols-3 sm:p-5">
             <div className="flex items-start gap-3">
               <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-navy text-white shadow-sm">
                 <Coins className="h-5 w-5" />
@@ -288,14 +288,14 @@ function InstructorAiModelsContent(): React.ReactElement {
           {/* Two Frosted Model Selection Cards */}
           <div className="grid gap-5 lg:grid-cols-2">
             {/* Examiner Evaluation Model */}
-            <div className="glass-panel flex flex-col justify-between p-6">
+            <div className="glass-panel min-w-0 flex flex-col justify-between p-4 sm:p-6">
               <div className="space-y-4">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-3">
                     <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-navy text-white shadow-sm">
                       <Sparkles className="h-5 w-5" />
                     </span>
-                    <div>
+                    <div className="min-w-0">
                       <h2 className="text-base font-extrabold tracking-tight text-zinc-950">
                         Examiner Evaluation Model
                       </h2>
@@ -320,7 +320,7 @@ function InstructorAiModelsContent(): React.ReactElement {
                       {evalModel ? 'Custom Override' : 'Platform Default'}
                     </span>
                   </div>
-                  <div className="mt-1 font-mono text-xs font-bold text-zinc-900">
+                  <div className="mt-1 break-all font-mono text-xs font-bold text-zinc-900">
                     {evalModel
                       ? evalModel
                       : `${prefs.platformDefaults.evalProvider} / ${prefs.platformDefaults.evalModel}`}
@@ -363,7 +363,7 @@ function InstructorAiModelsContent(): React.ReactElement {
                 )}
               </div>
 
-              <div className="mt-5 flex items-center justify-between border-t border-zinc-200/70 pt-4">
+              <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-zinc-200/70 pt-4">
                 <span className="text-[11px] text-zinc-500">
                   Leave empty to follow platform default
                 </span>
@@ -383,14 +383,14 @@ function InstructorAiModelsContent(): React.ReactElement {
             </div>
 
             {/* Vision & OCR Model */}
-            <div className="glass-panel flex flex-col justify-between p-6">
+            <div className="glass-panel min-w-0 flex flex-col justify-between p-4 sm:p-6">
               <div className="space-y-4">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-3">
                     <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-zinc-200/80 bg-white/85 text-zinc-900 shadow-sm">
                       <ScanText className="h-5 w-5" />
                     </span>
-                    <div>
+                    <div className="min-w-0">
                       <h2 className="text-base font-extrabold tracking-tight text-zinc-950">
                         Vision &amp; OCR Model
                       </h2>
@@ -415,7 +415,7 @@ function InstructorAiModelsContent(): React.ReactElement {
                       {visionModel ? 'Custom Override' : 'Platform Default'}
                     </span>
                   </div>
-                  <div className="mt-1 font-mono text-xs font-bold text-zinc-900">
+                  <div className="mt-1 break-all font-mono text-xs font-bold text-zinc-900">
                     {visionModel
                       ? visionModel
                       : `${prefs.platformDefaults.visionProvider} / ${prefs.platformDefaults.visionModel}`}
@@ -458,7 +458,7 @@ function InstructorAiModelsContent(): React.ReactElement {
                 )}
               </div>
 
-              <div className="mt-5 flex items-center justify-between border-t border-zinc-200/70 pt-4">
+              <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-zinc-200/70 pt-4">
                 <span className="text-[11px] text-zinc-500">
                   Leave empty to follow platform default
                 </span>

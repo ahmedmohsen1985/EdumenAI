@@ -443,7 +443,7 @@ export function ComprehensionSectionInspector({
       </div>
 
       {/* Sub-navigation Tabs */}
-      <div className="grid grid-cols-3 gap-1 rounded-xl border border-zinc-200/80 bg-zinc-100/80 p-1">
+      <div className="grid grid-cols-1 gap-1 rounded-xl border border-zinc-200/80 bg-zinc-100/80 p-1 min-[420px]:grid-cols-3">
         <button
           type="button"
           onClick={() => setActiveTab('general')}
@@ -697,7 +697,7 @@ export function ComprehensionSectionInspector({
 
               {/* Paragraphs Manager */}
               <div className="space-y-2">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-zinc-800">
                     Paragraphs ({activePart.paras.length})
                   </span>
@@ -792,7 +792,7 @@ export function ComprehensionSectionInspector({
       {activeTab === 'questions' && (
         <div className="space-y-3">
           {/* Quick-add buttons by question type */}
-          <div className="grid grid-cols-4 gap-1">
+          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
             {(['mcq', 'pick', 'written', 'explain'] as const).map((qType) => (
               <button
                 key={qType}
@@ -903,8 +903,8 @@ export function ComprehensionSectionInspector({
                     {/* Accordion Body */}
                     {isExpanded && (
                       <div className="space-y-3 border-t border-zinc-200/75 p-3">
-                        <div className="grid grid-cols-12 gap-2">
-                          <div className="col-span-3 space-y-1">
+                        <div className="grid grid-cols-2 gap-2 sm:grid-cols-12">
+                          <div className="col-span-1 space-y-1 sm:col-span-3">
                             <label className="block text-[10px] font-semibold text-zinc-600">
                               Q #
                             </label>
@@ -918,7 +918,25 @@ export function ComprehensionSectionInspector({
                             />
                           </div>
 
-                          <div className="col-span-6 space-y-1">
+                          <div className="col-span-1 space-y-1 sm:order-3 sm:col-span-3">
+                            <label className="block text-[10px] font-semibold text-zinc-600">
+                              Marks
+                            </label>
+                            <input
+                              type="number"
+                              min={1}
+                              max={30}
+                              value={q.marks}
+                              onChange={(e) =>
+                                handleUpdateQuestion(qIdx, {
+                                  marks: Math.min(30, Math.max(1, Number(e.target.value) || 1))
+                                })
+                              }
+                              className="glass-input w-full !rounded-lg !px-2 !py-1 !text-xs"
+                            />
+                          </div>
+
+                          <div className="col-span-2 space-y-1 sm:order-2 sm:col-span-6">
                             <label className="block text-[10px] font-semibold text-zinc-600">
                               Type
                             </label>
@@ -937,24 +955,6 @@ export function ComprehensionSectionInspector({
                               <option value="written">Written (Short Boxes)</option>
                               <option value="explain">Explain (2-Try Inference)</option>
                             </select>
-                          </div>
-
-                          <div className="col-span-3 space-y-1">
-                            <label className="block text-[10px] font-semibold text-zinc-600">
-                              Marks
-                            </label>
-                            <input
-                              type="number"
-                              min={1}
-                              max={30}
-                              value={q.marks}
-                              onChange={(e) =>
-                                handleUpdateQuestion(qIdx, {
-                                  marks: Math.min(30, Math.max(1, Number(e.target.value) || 1))
-                                })
-                              }
-                              className="glass-input w-full !rounded-lg !px-2 !py-1 !text-xs"
-                            />
                           </div>
                         </div>
 
@@ -998,7 +998,7 @@ export function ComprehensionSectionInspector({
                               </div>
                             )}
 
-                            <div className="flex items-center justify-between">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
                               <span className="text-[11px] font-semibold text-zinc-700">
                                 Options &amp; Correct Answer
                               </span>
@@ -1100,7 +1100,7 @@ export function ComprehensionSectionInspector({
                                           handleUpdateQuestion(qIdx, { options: nextOpts });
                                         }}
                                         placeholder="Option text..."
-                                        className="glass-input flex-1 !rounded-md !px-2 !py-0.5 !text-xs"
+                                        className="glass-input min-w-0 flex-1 !rounded-md !px-2 !py-0.5 !text-xs"
                                       />
                                       {options.length > 2 && (
                                         <button
@@ -1187,7 +1187,7 @@ export function ComprehensionSectionInspector({
                               {boxes.map((boxId, bIdx) => (
                                 <div
                                   key={bIdx}
-                                  className="grid grid-cols-12 items-center gap-1.5 rounded-lg border border-zinc-200 bg-white p-1.5"
+                                  className="grid grid-cols-2 items-center gap-1.5 rounded-lg border border-zinc-200 bg-white p-1.5 sm:grid-cols-12"
                                 >
                                   <input
                                     type="text"
@@ -1201,7 +1201,7 @@ export function ComprehensionSectionInspector({
                                     }}
                                     placeholder="Prefix"
                                     title="Prefix shown before box (boxPre)"
-                                    className="glass-input col-span-4 !rounded-md !px-2 !py-1 !text-[11px]"
+                                    className="glass-input col-span-1 !rounded-md !px-2 !py-1 !text-[11px] sm:col-span-4"
                                   />
                                   <input
                                     type="text"
@@ -1215,7 +1215,7 @@ export function ComprehensionSectionInspector({
                                     }}
                                     placeholder="Box label"
                                     title="Label for this box (boxLabels)"
-                                    className="glass-input col-span-4 !rounded-md !px-2 !py-1 !text-[11px]"
+                                    className="glass-input col-span-1 !rounded-md !px-2 !py-1 !text-[11px] sm:col-span-4"
                                   />
                                   <input
                                     type="text"
@@ -1227,7 +1227,7 @@ export function ComprehensionSectionInspector({
                                     }}
                                     placeholder="boxId"
                                     title="Unique Box ID"
-                                    className="glass-input col-span-3 !rounded-md !px-1.5 !py-1 font-mono !text-[10px]"
+                                    className="glass-input col-span-1 !rounded-md !px-1.5 !py-1 font-mono !text-[10px] sm:col-span-3"
                                   />
                                   {boxes.length > 1 && (
                                     <button

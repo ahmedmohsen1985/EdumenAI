@@ -358,7 +358,7 @@ function InstructorSubmissionsContent(): React.ReactElement {
           </div>
 
           {total > PAGE_SIZE && (
-            <div className="flex items-center justify-between border-t border-zinc-900/[0.06] bg-white/40 px-5 py-3 text-xs text-zinc-600">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-900/[0.06] bg-white/40 px-5 py-3 text-xs text-zinc-600">
               <span>
                 Showing {offset + 1}–{Math.min(offset + PAGE_SIZE, total)} of {total}
               </span>

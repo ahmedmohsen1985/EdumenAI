@@ -441,7 +441,7 @@ export function AdminCoTeacherRLBankPanel(): React.ReactElement {
       )}
 
       {/* Smart HTML / JSON Importer */}
-      <div className="rounded-2xl border border-zinc-200 bg-zinc-50 p-5">
+      <div className="rounded-2xl border border-zinc-200 bg-zinc-50 p-4 sm:p-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <h3 className="flex items-center gap-2 text-base font-extrabold text-zinc-950">
@@ -508,7 +508,7 @@ export function AdminCoTeacherRLBankPanel(): React.ReactElement {
 
       {/* Papers Header & Filter */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {(['ALL', 'READING', 'LISTENING'] as const).map((sk) => (
             <button
               key={sk}
@@ -589,7 +589,7 @@ export function AdminCoTeacherRLBankPanel(): React.ReactElement {
             return (
               <div
                 key={paper.id}
-                className={`flex flex-col justify-between rounded-2xl border p-4 transition ${
+                className={`flex min-w-0 flex-col justify-between rounded-2xl border p-4 transition ${
                   isSelected
                     ? 'border-brand-navy bg-zinc-50'
                     : 'border-zinc-200 bg-white'
@@ -715,9 +715,9 @@ export function AdminCoTeacherRLBankPanel(): React.ReactElement {
 
       {/* Selected Paper Questions Drawer */}
       {selectedPaper && (
-        <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-xs">
+        <div className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-xs sm:p-5">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-100 pb-3">
-            <div>
+            <div className="min-w-0">
               <h3 className="text-base font-extrabold text-zinc-950">
                 {selectedPaper.series} ({selectedPaper.skill}) — Questions
               </h3>
@@ -725,7 +725,7 @@ export function AdminCoTeacherRLBankPanel(): React.ReactElement {
                 Manage questions, mark schemes, marking notes, and anti-leak rules.
               </p>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => setEditingQuestion(emptyQuestionForm(questions.length))}
@@ -1058,8 +1058,8 @@ export function AdminCoTeacherRLBankPanel(): React.ReactElement {
           ) : (
             <div className="mt-4 max-h-[420px] divide-y divide-zinc-100 overflow-y-auto">
               {questions.map((q) => (
-                <div key={q.id} className="flex items-start justify-between gap-3 py-2.5">
-                  <div className="min-w-0">
+                <div key={q.id} className="flex flex-wrap items-start justify-between gap-3 py-2.5">
+                  <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="rounded bg-zinc-200 px-1.5 py-0.5 text-[11px] font-extrabold text-zinc-950">
                         Q{q.num}

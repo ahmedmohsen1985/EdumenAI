@@ -274,7 +274,7 @@ export default function CoTeacherHubPage(): React.ReactElement {
       {activeSkillTab === 'WRITING' &&
         config?.allowStudentSelfSetup &&
         (teacherTasks.length === 0 && platformTasks.length === 0 ? (
-          <div className="glass-panel rounded-2xl p-6">
+          <div className="glass-panel rounded-2xl p-4 sm:p-6">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-base font-bold text-zinc-950">Create Your Own Writing Task</h2>
               <span className="rounded-full bg-zinc-100 px-2.5 py-0.5 text-[11px] font-semibold text-zinc-700">
@@ -291,7 +291,7 @@ export default function CoTeacherHubPage(): React.ReactElement {
             />
           </div>
         ) : showBuilder ? (
-          <div className="glass-panel rounded-2xl p-6">
+          <div className="glass-panel rounded-2xl p-4 sm:p-6">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <h2 className="text-base font-bold text-zinc-950">Create Your Own Writing Task</h2>
@@ -317,7 +317,7 @@ export default function CoTeacherHubPage(): React.ReactElement {
             />
           </div>
         ) : (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-zinc-200 bg-white px-5 py-4 shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-zinc-200 bg-white px-4 py-3.5 shadow-xs sm:px-5 sm:py-4">
             <div>
               <h2 className="text-sm font-bold text-zinc-950">Want to practice your own question?</h2>
               <p className="text-xs text-zinc-500">
@@ -336,7 +336,7 @@ export default function CoTeacherHubPage(): React.ReactElement {
 
       {/* WRITING: Tasks from Your Teacher (enrolled students only) */}
       {activeSkillTab === 'WRITING' && user?.role === 'STUDENT' && teacherTasks.length > 0 && (
-        <div className="glass-panel rounded-2xl p-6">
+        <div className="glass-panel rounded-2xl p-4 sm:p-6">
           <div className="mb-4 flex items-center justify-between">
             <h2 className="flex items-center gap-2 text-base font-bold text-zinc-950">
               <BookOpen className="h-4 w-4 text-zinc-800" />
@@ -382,7 +382,7 @@ export default function CoTeacherHubPage(): React.ReactElement {
 
       {/* WRITING: Platform Writing Practice (Admin-published official tasks) */}
       {activeSkillTab === 'WRITING' && platformTasks.length > 0 && (
-        <div className="glass-panel rounded-2xl p-6">
+        <div className="glass-panel rounded-2xl p-4 sm:p-6">
           <div className="mb-4 flex items-center justify-between">
             <h2 className="flex items-center gap-2 text-base font-bold text-zinc-950">
               <Sparkles className="h-4 w-4 text-zinc-700" />
@@ -428,7 +428,7 @@ export default function CoTeacherHubPage(): React.ReactElement {
       )}
 
       {/* Recent Sessions */}
-      <div className="rounded-2xl border border-zinc-200 bg-white p-6 shadow-xs">
+      <div className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-xs sm:p-6">
         <h2 className="mb-4 flex items-center gap-2 text-base font-bold text-zinc-950">
           <Clock className="h-4 w-4 text-zinc-700" />
           My Co-Teacher Sessions
@@ -453,7 +453,7 @@ export default function CoTeacherHubPage(): React.ReactElement {
                   href={`/co-teacher/session/${s.id}`}
                   className="flex flex-wrap items-center justify-between gap-3 py-3 transition hover:bg-zinc-50/70"
                 >
-                  <div>
+                  <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <p className="text-sm font-bold text-zinc-900">{s.taskTitle}</p>
                       <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[10px] font-bold text-zinc-700">

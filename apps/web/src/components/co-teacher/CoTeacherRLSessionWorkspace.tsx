@@ -256,23 +256,23 @@ export function CoTeacherRLSessionWorkspace({ initialSession }: Props): React.Re
   return (
     <div className="mx-auto max-w-4xl space-y-4 px-4 py-6 sm:px-6">
       {/* Header Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-brand-gold/30 bg-brand-navy px-5 py-4 text-white shadow-sm">
-        <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-brand-gold/30 bg-brand-navy px-4 py-3.5 text-white shadow-sm sm:px-5 sm:py-4">
+        <div className="flex min-w-0 flex-1 items-center gap-3">
           <Link
             href={backHref}
-            className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-white/10 text-white transition hover:bg-white/20"
+            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/10 text-white transition hover:bg-white/20"
             title="Back to Co-Teacher"
           >
             <ArrowLeft className="h-4 w-4" />
           </Link>
-          <div>
+          <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2 text-xs font-semibold text-zinc-300">
               {isListening ? (
-                <Headphones className="h-3.5 w-3.5" />
+                <Headphones className="h-3.5 w-3.5 shrink-0" />
               ) : (
-                <BookOpen className="h-3.5 w-3.5" />
+                <BookOpen className="h-3.5 w-3.5 shrink-0" />
               )}
-              <span>
+              <span className="truncate">
                 {session.rlSeries} {isListening ? 'Listening' : 'Reading'} · Question{' '}
                 {session.rlQuestionNum}
               </span>
@@ -368,13 +368,13 @@ export function CoTeacherRLSessionWorkspace({ initialSession }: Props): React.Re
       )}
 
       {/* Chat Stream */}
-      <div className="h-[54vh] min-h-[340px] space-y-3 overflow-y-auto rounded-2xl border border-zinc-200 bg-zinc-50/60 p-4">
+      <div className="h-[54vh] min-h-[340px] space-y-3 overflow-y-auto rounded-2xl border border-zinc-200 bg-zinc-50/60 p-3 sm:p-4">
         {session.messages.map((m) => {
           const isCoach = m.role === 'assistant';
           return (
             <div key={m.id} className={`flex ${isCoach ? 'justify-start' : 'justify-end'}`}>
               <div
-                className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm shadow-2xs ${
+                className={`min-w-0 max-w-[92%] rounded-2xl px-4 py-3 text-sm shadow-2xs sm:max-w-[85%] ${
                   isCoach
                     ? 'rounded-tl-sm border border-zinc-200 bg-white text-zinc-800'
                     : 'rounded-tr-sm bg-brand-navy text-white'
@@ -411,7 +411,7 @@ export function CoTeacherRLSessionWorkspace({ initialSession }: Props): React.Re
 
       {/* Composer */}
       {isActive && (
-        <div className="flex items-end gap-2.5">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:gap-2.5">
           <textarea
             rows={2}
             value={inputText}
@@ -428,13 +428,13 @@ export function CoTeacherRLSessionWorkspace({ initialSession }: Props): React.Re
                 ? 'Insufficient credits to continue.'
                 : 'Type your answer here... (Enter to send, Shift+Enter for new line)'
             }
-            className="flex-1 resize-none rounded-xl border border-zinc-300 bg-white px-3.5 py-2.5 text-sm focus:border-brand-gold focus:outline-none disabled:bg-zinc-100"
+            className="w-full flex-1 resize-none rounded-xl border border-zinc-300 bg-white px-3.5 py-2.5 text-sm focus:border-brand-gold focus:outline-none disabled:bg-zinc-100"
           />
           <button
             type="button"
             disabled={!inputText.trim() || busy || finishing || outOfCredits}
             onClick={() => void handleSend()}
-            className="glass-btn-primary inline-flex h-11 items-center gap-1.5 rounded-xl px-5 text-sm font-bold disabled:opacity-40"
+            className="glass-btn-primary inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-xl px-5 text-sm font-bold disabled:opacity-40 sm:w-auto"
           >
             <Send className="h-4 w-4" /> Send
           </button>

@@ -262,9 +262,9 @@ function CoTeacherWritingSessionWorkspace({ initialSession }: Props): React.Reac
       {/* Main Shell */}
       <div className="overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-sm">
         {/* Header */}
-        <div className="border-b border-brand-gold/30 bg-brand-navy px-6 py-5 text-white">
+        <div className="border-b border-brand-gold/30 bg-brand-navy px-4 py-4 text-white sm:px-6 sm:py-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
+            <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2">
                 <Sparkles className="h-5 w-5 text-brand-goldLight" />
                 <h1 className="text-lg font-bold tracking-tight">EdumenAI CO-TEACHER</h1>
@@ -290,7 +290,7 @@ function CoTeacherWritingSessionWorkspace({ initialSession }: Props): React.Reac
           </div>
         </div>
 
-        <div className="p-5 sm:p-6">
+        <div className="p-4 sm:p-6">
           {/* Task Card */}
           <div className="mb-5 rounded-xl border border-zinc-200 bg-zinc-50 p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -344,7 +344,7 @@ function CoTeacherWritingSessionWorkspace({ initialSession }: Props): React.Reac
           </div>
 
           {/* Chat Thread */}
-          <div className="mb-5 max-h-[520px] space-y-3 overflow-y-auto rounded-xl border border-zinc-200 bg-zinc-50/60 p-4">
+          <div className="mb-5 max-h-[520px] space-y-3 overflow-y-auto rounded-xl border border-zinc-200 bg-zinc-50/60 p-3 sm:p-4">
             {session.messages.map((msg) => {
               const isUser = msg.role === 'user';
               return (
@@ -353,7 +353,7 @@ function CoTeacherWritingSessionWorkspace({ initialSession }: Props): React.Reac
                   className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}
                 >
                   <div
-                    className={`max-w-[88%] rounded-2xl px-4 py-3 shadow-xs ${
+                    className={`min-w-0 max-w-[92%] break-words rounded-2xl px-4 py-3 shadow-xs sm:max-w-[88%] ${
                       isUser
                         ? 'rounded-br-sm bg-brand-navy text-white'
                         : 'rounded-bl-sm border border-zinc-200 bg-white text-zinc-800'
@@ -465,7 +465,7 @@ function CoTeacherWritingSessionWorkspace({ initialSession }: Props): React.Reac
                   type="button"
                   disabled={busy || finishing || !inputText.trim() || !session.canSendMessage || outOfCredits}
                   onClick={() => handleSend()}
-                  className="inline-flex items-center justify-center gap-2 rounded-xl border border-brand-gold/25 bg-brand-navy px-5 py-3 text-sm font-semibold text-white transition hover:bg-brand-navyHover disabled:opacity-50 sm:self-end"
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-brand-gold/25 bg-brand-navy px-5 py-3 text-sm font-semibold text-white transition hover:bg-brand-navyHover disabled:opacity-50 sm:w-auto sm:self-end"
                 >
                   {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
                   Send
@@ -510,7 +510,7 @@ function CoTeacherWritingSessionWorkspace({ initialSession }: Props): React.Reac
                   type="button"
                   disabled={busy || finishing || session.studentMessageCount < 1}
                   onClick={handleFinish}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-800 disabled:opacity-50"
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-800 disabled:opacity-50 sm:w-auto"
                 >
                   {finishing ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
@@ -535,14 +535,14 @@ function CoTeacherWritingSessionWorkspace({ initialSession }: Props): React.Reac
                     {scanFiles.map((f, idx) => (
                       <div
                         key={`${f.name}-${idx}`}
-                        className="flex items-center justify-between rounded-lg border border-amber-200 bg-white px-3 py-2 text-xs"
+                        className="flex items-center justify-between gap-2 rounded-lg border border-amber-200 bg-white px-3 py-2 text-xs"
                       >
-                        <span className="flex items-center gap-2 font-medium text-zinc-700">
-                          <span className="rounded bg-brand-navy px-1.5 py-0.5 text-[11px] font-bold text-white">
+                        <span className="flex min-w-0 flex-1 items-center gap-2 font-medium text-zinc-700">
+                          <span className="shrink-0 rounded bg-brand-navy px-1.5 py-0.5 text-[11px] font-bold text-white">
                             {idx + 1}
                           </span>
-                          <FileText className="h-3.5 w-3.5 text-zinc-400" />
-                          {f.name}
+                          <FileText className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                          <span className="truncate">{f.name}</span>
                         </span>
                         <button
                           type="button"

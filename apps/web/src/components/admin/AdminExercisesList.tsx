@@ -139,9 +139,9 @@ function SortableExerciseCard({
   };
 
   return (
-    <div ref={setNodeRef} style={style} className="h-full">
+    <div ref={setNodeRef} style={style} className="h-full min-w-0">
       <div
-        className={`glass-card flex h-full flex-col justify-between p-5 ${
+        className={`glass-card flex h-full flex-col justify-between p-4 sm:p-5 ${
           isDragging
             ? 'rounded-2xl opacity-35 ring-2 ring-dashed ring-zinc-400'
             : ex.isVisible === false
@@ -151,7 +151,7 @@ function SortableExerciseCard({
       >
         <div>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5">
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
               <button
                 type="button"
                 {...attributes}
@@ -174,7 +174,7 @@ function SortableExerciseCard({
               </span>
             </div>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               <div className="inline-flex items-center rounded-lg border border-zinc-200/80 bg-white/70 p-0.5">
                 <button
                   type="button"
@@ -246,7 +246,7 @@ function SortableExerciseCard({
           <div className="flex flex-wrap items-center gap-2">
             <Link
               href={`/admin/exercises/${encodeURIComponent(ex.code)}/builder`}
-              className="glass-btn-primary flex-1 !py-2"
+              className="glass-btn-primary min-w-[140px] flex-1 !py-2"
             >
               <Wrench className="h-4 w-4" />
               Open Builder
@@ -317,7 +317,7 @@ function SortableExerciseCard({
                 reports for this exercise will be permanently deleted.
               </p>
               {deleteError && <p className="font-medium text-rose-700">{deleteError}</p>}
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={() => onConfirmDelete(ex.code)}
@@ -857,7 +857,7 @@ export function AdminExercisesList(): React.ReactElement {
       >
         {duplicateSource && (
           <>
-            <div className="flex items-center justify-between border-b border-zinc-200/70 pb-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200/70 pb-3">
               <h2 id="duplicate-exercise-title" className="text-lg font-bold text-zinc-900">
                 Duplicate Exercise
               </h2>
@@ -917,7 +917,7 @@ export function AdminExercisesList(): React.ReactElement {
                 </div>
               )}
 
-              <div className="flex items-center justify-end gap-2 border-t border-zinc-200/70 pt-4">
+              <div className="flex flex-wrap items-center justify-end gap-2 border-t border-zinc-200/70 pt-4">
                 <button
                   type="button"
                   onClick={() => setDuplicateSource(null)}
@@ -946,7 +946,7 @@ export function AdminExercisesList(): React.ReactElement {
         ariaLabelledBy="create-exercise-title"
         className="overflow-hidden"
       >
-        <div className="flex items-center justify-between border-b border-zinc-200/70 bg-white/60 px-6 py-4">
+        <div className="flex items-center justify-between gap-2 border-b border-zinc-200/70 bg-white/60 px-4 py-4 sm:px-6">
           <h2 id="create-exercise-title" className="text-base font-bold text-zinc-900">
             Create New Exercise
           </h2>
@@ -960,7 +960,7 @@ export function AdminExercisesList(): React.ReactElement {
           </button>
         </div>
 
-        <form onSubmit={(e) => void handleCreateSubmit(e)} className="space-y-4 p-6">
+        <form onSubmit={(e) => void handleCreateSubmit(e)} className="space-y-4 p-4 sm:p-6">
           {createError && (
             <div className="rounded-xl border border-rose-200 bg-rose-50/85 px-3.5 py-2.5 text-xs font-medium text-rose-700">
               {createError}
@@ -1050,7 +1050,7 @@ export function AdminExercisesList(): React.ReactElement {
             />
           </div>
 
-          <div className="flex items-center justify-end gap-2 pt-2">
+          <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
             <button
               type="button"
               onClick={() => setIsCreateOpen(false)}

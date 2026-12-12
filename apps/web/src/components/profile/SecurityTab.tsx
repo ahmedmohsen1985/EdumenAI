@@ -216,7 +216,7 @@ export function SecurityTab({ onLogout }: SecurityTabProps): React.ReactElement 
   return (
     <div className="space-y-5">
       {/* Two-Factor Authentication (2FA) Management Card */}
-      <section className="glass-panel space-y-5 p-5 sm:p-6">
+      <section className="glass-panel space-y-5 p-4 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <SectionTitle
             title="Two-Factor Authentication (2FA)"
@@ -312,8 +312,8 @@ export function SecurityTab({ onLogout }: SecurityTabProps): React.ReactElement 
                   <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
                     Manual Setup Key
                   </span>
-                  <div className="flex items-center gap-2">
-                    <code className="flex-1 truncate rounded-xl border border-zinc-200/80 bg-zinc-50 px-3 py-2 font-mono text-xs font-semibold text-zinc-900">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <code className="min-w-0 flex-1 truncate rounded-xl border border-zinc-200/80 bg-zinc-50 px-3 py-2 font-mono text-xs font-semibold text-zinc-900">
                       {totpSecret}
                     </code>
                     <button
@@ -407,7 +407,7 @@ export function SecurityTab({ onLogout }: SecurityTabProps): React.ReactElement 
                 aria-label="Current password to disable authenticator app"
                 className="glass-input sm:max-w-xs"
               />
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="submit"
                   disabled={totpBusy || !disablePassword}
@@ -461,7 +461,7 @@ export function SecurityTab({ onLogout }: SecurityTabProps): React.ReactElement 
         onSubmit={(event) => {
           void handlePasswordSubmit(event);
         }}
-        className="glass-panel space-y-5 p-5 sm:p-6"
+        className="glass-panel space-y-5 p-4 sm:p-6"
         noValidate
       >
         <SectionTitle
@@ -528,7 +528,7 @@ export function SecurityTab({ onLogout }: SecurityTabProps): React.ReactElement 
         <div className="flex justify-end">
           <button
             type="submit"
-            className="glass-btn-primary"
+            className="glass-btn-primary w-full sm:w-auto"
             disabled={saving || Boolean(newPasswordError) || Boolean(confirmMismatch)}
           >
             {saving ? (
@@ -542,7 +542,7 @@ export function SecurityTab({ onLogout }: SecurityTabProps): React.ReactElement 
       </form>
 
       {/* Sign Out */}
-      <section className="glass-panel flex flex-col justify-between gap-4 p-5 sm:flex-row sm:items-center sm:p-6">
+      <section className="glass-panel flex flex-col justify-between gap-4 p-4 sm:flex-row sm:items-center sm:p-6">
         <div className="min-w-0">
           <h2 className="text-base font-semibold tracking-tight text-zinc-900">Sign out</h2>
           <p className="mt-1 text-sm text-zinc-600">
@@ -551,7 +551,7 @@ export function SecurityTab({ onLogout }: SecurityTabProps): React.ReactElement 
         </div>
         <button
           type="button"
-          className="glass-btn-secondary shrink-0"
+          className="glass-btn-secondary w-full shrink-0 sm:w-auto"
           disabled={signingOut}
           onClick={() => {
             void handleSignOut();

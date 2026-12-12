@@ -235,7 +235,7 @@ export default function ReportsArchivePage(): React.ReactElement {
       ) : (
         <div className="glass-panel-strong overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
+            <table className="w-full min-w-[680px] text-left text-sm">
               <thead className="border-b border-zinc-900/[0.06] bg-white/50 text-xs font-bold uppercase tracking-wider text-zinc-500">
                 <tr>
                   <th className="px-5 py-3.5">Student</th>

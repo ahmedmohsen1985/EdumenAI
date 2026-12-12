@@ -507,7 +507,7 @@ export function PaperGraderRunner({ skill }: PaperGraderRunnerProps): React.Reac
 
   return (
     <PageEntrance className="mx-auto max-w-4xl px-4 py-8 sm:px-6">
-      <div className="mb-4 flex items-center justify-between gap-3">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <Link
           href="/exercises"
           className="glass-btn-secondary !rounded-full !px-3.5 !py-1.5 text-xs"
@@ -902,13 +902,13 @@ export function PaperGraderRunner({ skill }: PaperGraderRunnerProps): React.Reac
 
           {pdfFile ? (
             <div className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-300 bg-emerald-50/75 px-5 py-4">
-                <div className="flex items-center gap-3">
-                  <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-600 text-white">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-300 bg-emerald-50/75 px-4 py-3.5 sm:px-5 sm:py-4">
+                <div className="flex min-w-0 flex-1 items-center gap-3">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white">
                     <FileText className="h-5 w-5" />
                   </span>
-                  <div>
-                    <div className="text-sm font-bold text-zinc-950">{pdfFile.name}</div>
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-sm font-bold text-zinc-950">{pdfFile.name}</div>
                     <div className="text-xs text-zinc-600">
                       {(pdfFile.size / (1024 * 1024)).toFixed(2)} MB
                       {effectivePreflight?.pageCount ? ` · ${effectivePreflight.pageCount} pages` : ''}
@@ -1113,7 +1113,7 @@ export function PaperGraderRunner({ skill }: PaperGraderRunnerProps): React.Reac
                 (hasMarkSchemeSupport && !selectedMarkSchemeId) ||
                 isPreflightBlocking
               }
-              className="glass-btn-primary inline-flex items-center gap-2 rounded-full px-7 py-3.5 text-sm font-bold shadow-md disabled:cursor-not-allowed disabled:opacity-50"
+              className="glass-btn-primary inline-flex w-full items-center justify-center gap-2 rounded-full px-6 py-3.5 text-sm font-bold shadow-md disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto sm:px-7"
             >
               <Sparkles className="h-4 w-4 text-emerald-400" />
               Grade Selected {selectedCodes.length}{' '}

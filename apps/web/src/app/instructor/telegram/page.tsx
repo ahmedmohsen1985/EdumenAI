@@ -257,9 +257,9 @@ function InstructorTelegramContent(): React.ReactElement {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex max-w-full flex-wrap items-center gap-2">
           <span
-            className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 py-1 text-xs font-semibold ${
+            className={`inline-flex max-w-full flex-wrap items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold sm:whitespace-nowrap ${
               botActive
                 ? 'border-emerald-200 bg-emerald-50/85 text-emerald-800'
                 : 'border-amber-200 bg-amber-50/85 text-amber-800'
@@ -278,7 +278,7 @@ function InstructorTelegramContent(): React.ReactElement {
           type="button"
           onClick={() => setShowGuide((prev) => !prev)}
           aria-expanded={showGuide}
-          className="flex w-full items-center justify-between px-5 py-4 text-left text-sm font-bold text-zinc-950 transition-colors hover:bg-white/60"
+          className="flex w-full items-center justify-between gap-2 px-4 py-3.5 text-left text-sm font-bold text-zinc-950 transition-colors hover:bg-white/60 sm:px-5 sm:py-4"
         >
           <span className="flex items-center gap-2">
             <HelpCircle className="h-4 w-4 text-zinc-500" />
@@ -385,7 +385,7 @@ function InstructorTelegramContent(): React.ReactElement {
       ) : (
         <div className="grid gap-6 lg:grid-cols-3">
           {/* Left 2 cols: Targets list + Add/Edit Form */}
-          <div className="space-y-6 lg:col-span-2">
+          <div className="min-w-0 space-y-6 lg:col-span-2">
             {/* Existing Groups */}
             <section className="glass-panel-strong overflow-hidden">
               <div className="flex items-center justify-between border-b border-zinc-900/[0.06] px-5 py-4">
@@ -445,9 +445,9 @@ function InstructorTelegramContent(): React.ReactElement {
                           )}
                         </div>
 
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           {isConfirming ? (
-                            <div className="flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50/85 px-2.5 py-1.5 text-xs">
+                            <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50/85 px-2.5 py-1.5 text-xs">
                               <span className="font-semibold text-rose-900">Remove?</span>
                               <button
                                 type="button"
@@ -510,7 +510,7 @@ function InstructorTelegramContent(): React.ReactElement {
               onSubmit={(e) => void handleSaveTarget(e)}
               className="glass-panel space-y-4 p-5 sm:p-6"
             >
-              <div className="flex items-center justify-between border-b border-zinc-900/[0.06] pb-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-900/[0.06] pb-3">
                 <h2 className="text-base font-bold text-zinc-950">
                   {editingId ? 'Edit Telegram Group' : 'Add New Telegram Group'}
                 </h2>
@@ -620,7 +620,7 @@ function InstructorTelegramContent(): React.ReactElement {
           </div>
 
           {/* Right Col: Send Test Message */}
-          <div>
+          <div className="min-w-0">
             <form
               onSubmit={(e) => void handleSendTest(e)}
               className="glass-panel-strong space-y-4 p-5 sm:p-6"

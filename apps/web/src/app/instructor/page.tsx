@@ -209,8 +209,8 @@ function InstructorOverviewContent(): React.ReactElement {
 
       {/* Recent Submissions + Quick Actions */}
       <div className="grid gap-6 lg:grid-cols-3">
-        <section className="glass-panel-strong overflow-hidden lg:col-span-2">
-          <div className="flex items-center justify-between border-b border-zinc-900/[0.06] px-5 py-4">
+        <section className="glass-panel-strong min-w-0 overflow-hidden lg:col-span-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-900/[0.06] px-5 py-4">
             <div>
               <h2 className="text-base font-bold tracking-tight text-zinc-950">
                 Recent Student Submissions

@@ -950,7 +950,7 @@ export default function AdminCoTeacherPage(): React.ReactElement {
               </div>
 
               {showPlatformBuilder && (
-                <div className="rounded-2xl border border-zinc-200 bg-white p-6 shadow-xs">
+                <div className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-xs sm:p-6">
                   <h2 className="mb-4 text-base font-bold text-zinc-950">
                     Create Official Platform Writing Task
                   </h2>
@@ -1047,7 +1047,7 @@ export default function AdminCoTeacherPage(): React.ReactElement {
 
           {/* SUB-TAB 1C: PAST-PAPER EXTRACTS */}
           {writingSubTab === 'extracts' && (
-            <div className="space-y-4 rounded-2xl border border-zinc-200 bg-white p-6 shadow-xs">
+            <div className="space-y-4 rounded-2xl border border-zinc-200 bg-white p-4 shadow-xs sm:p-6">
               <div className="flex items-start gap-3 rounded-xl border border-zinc-200 bg-zinc-100/70 p-3.5 text-xs text-zinc-950">
                 <Info className="mt-0.5 h-4 w-4 shrink-0 text-zinc-700" />
                 <p>
@@ -1167,7 +1167,7 @@ export default function AdminCoTeacherPage(): React.ReactElement {
       {tab === 'prompts' && (
         <form
           onSubmit={handleSaveConfig}
-          className="space-y-6 rounded-2xl border border-zinc-200 bg-white p-6 shadow-xs"
+          className="space-y-6 rounded-2xl border border-zinc-200 bg-white p-4 shadow-xs sm:p-6"
         >
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-200 pb-4">
             <div>
@@ -1272,9 +1272,9 @@ export default function AdminCoTeacherPage(): React.ReactElement {
                   <button
                     type="button"
                     onClick={() => setModulesOpen((v) => !v)}
-                    className="flex w-full items-center justify-between px-4 py-3 text-left text-xs font-bold text-zinc-800 hover:bg-zinc-100/70"
+                    className="flex w-full items-center justify-between gap-2 px-4 py-3 text-left text-xs font-bold text-zinc-800 hover:bg-zinc-100/70"
                   >
-                    <span className="inline-flex items-center gap-2">
+                    <span className="inline-flex min-w-0 flex-wrap items-center gap-2">
                       <FileCode2 className="h-4 w-4 text-zinc-700" />
                       <span>Exercise Protocol Modules (5 Modules — Editable)</span>
                       <span
@@ -1453,7 +1453,7 @@ export default function AdminCoTeacherPage(): React.ReactElement {
       {tab === 'general' && (
         <form
           onSubmit={handleSaveConfig}
-          className="space-y-5 rounded-2xl border border-zinc-200 bg-white p-6 shadow-xs"
+          className="space-y-5 rounded-2xl border border-zinc-200 bg-white p-4 shadow-xs sm:p-6"
         >
           <div className="grid gap-4 sm:grid-cols-2">
             <label className="flex items-center gap-3 rounded-xl border border-zinc-200 p-3.5 text-sm font-semibold text-zinc-800">
@@ -1525,7 +1525,7 @@ export default function AdminCoTeacherPage(): React.ReactElement {
               ).map((sk) => (
                 <div
                   key={sk.key}
-                  className="flex items-center justify-between rounded-xl border border-zinc-200 bg-white px-3 py-2.5"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-200 bg-white px-3 py-2.5"
                 >
                   <label className="flex items-center gap-2 text-xs font-bold text-zinc-800">
                     <input

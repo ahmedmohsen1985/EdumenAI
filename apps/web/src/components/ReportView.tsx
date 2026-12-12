@@ -519,7 +519,7 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
 
           {canDelete &&
             (confirmDelete ? (
-              <div className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200/80 bg-rose-50/90 px-2.5 py-1.5 text-xs text-rose-900 backdrop-blur-md">
+              <div className="inline-flex flex-wrap items-center gap-1.5 rounded-xl border border-rose-200/80 bg-rose-50/90 px-2.5 py-1.5 text-xs text-rose-900 backdrop-blur-md">
                 <span className="font-semibold">Delete?</span>
                 <button
                   type="button"
@@ -591,9 +591,9 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
       )}
 
       {/* Student Metadata Card */}
-      <div className="glass-panel-strong p-5 sm:p-6 print:hidden">
+      <div className="glass-panel-strong p-4 sm:p-6 print:hidden">
         <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
+          <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               {report.paperGradingResult ? (
                 <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full bg-[#10243d] px-2.5 py-0.5 text-xs font-bold uppercase tracking-wide text-white ring-1 ring-[#b79043]/35 shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]">
@@ -624,7 +624,7 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
                 </span>
               )}
               {report.paperGradingResult && (
-                <span className="glass-pill text-[11px] font-semibold">
+                <span className="glass-pill max-w-full !whitespace-normal text-[11px] font-semibold">
                   {report.paperGradingResult.selectedExerciseCodes
                     .map((c) => c.toUpperCase())
                     .join(', ')}
@@ -669,7 +669,7 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
           <iframe
             src={markedPreviewUrl}
             title="Annotated Marked PDF Preview"
-            className="h-[780px] w-full rounded-2xl border border-zinc-900/10 bg-white shadow-sm"
+            className="h-[460px] w-full rounded-2xl border border-zinc-900/10 bg-white shadow-sm sm:h-[640px] lg:h-[780px]"
           />
         </section>
       )}
@@ -721,7 +721,7 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
       </div>
 
       {/* Examiner Verdict */}
-      <section className="glass-panel p-6">
+      <section className="glass-panel p-4 sm:p-6">
         <h2 className="flex items-center gap-2 border-b border-[#10243d]/10 pb-3 text-base font-bold text-[#10243d]">
           <span className="h-4 w-1 rounded-full bg-[#b79043]" aria-hidden="true" />
           Examiner Verdict
@@ -739,7 +739,7 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
       </section>
 
       {/* Errors Detected */}
-      <section className="glass-panel p-6">
+      <section className="glass-panel p-4 sm:p-6">
         <h2 className="flex items-center gap-2 border-b border-[#10243d]/10 pb-3 text-base font-bold text-[#10243d]">
           <span className="h-4 w-1 rounded-full bg-[#b79043]" aria-hidden="true" />
           Errors Detected ({report.errors.length})
@@ -750,7 +750,7 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
           </div>
         ) : (
           <div className="mt-4 overflow-x-auto">
-            <table className="w-full text-left text-sm">
+            <table className="w-full min-w-[540px] text-left text-sm">
               <thead>
                 <tr className="border-b border-[#10243d]/10 text-xs font-bold uppercase tracking-wider text-[#10243d]/70">
                   <th className="py-2.5 pr-4">Original</th>
@@ -817,7 +817,7 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
       </section>
 
       {/* Content Feedback */}
-      <section className="rounded-2xl border border-emerald-200/70 bg-emerald-50/60 p-6 shadow-glass backdrop-blur-xl">
+      <section className="rounded-2xl border border-emerald-200/70 bg-emerald-50/60 p-4 shadow-glass backdrop-blur-xl sm:p-6">
         <h2 className="text-base font-bold text-emerald-900">Content &amp; Expansion Feedback</h2>
         <ul className="mt-3 space-y-2 text-sm text-emerald-950">
           {report.contentFeedback.map((point, idx) => (
@@ -830,7 +830,7 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
       </section>
 
       {/* Corrected Version */}
-      <section className="glass-panel p-6">
+      <section className="glass-panel p-4 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#10243d]/10 pb-3">
           <h2 className="flex items-center gap-2 text-base font-bold text-[#10243d]">
             <span className="h-4 w-1 rounded-full bg-[#b79043]" aria-hidden="true" />
@@ -884,7 +884,7 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
           return (
             <section
               aria-label="Academic Integrity Audit"
-              className="glass-panel overflow-hidden p-6 print:hidden"
+              className="glass-panel overflow-hidden p-4 sm:p-6 print:hidden"
             >
               {/* Card Header */}
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#10243d]/10 pb-3.5">
@@ -1151,7 +1151,7 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
                   </span>
                 </div>
 
-                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
                   {[
                     { label: 'Tab Switches', count: log.tabSwitchCount },
                     { label: 'Window Blurs', count: log.windowBlurCount },

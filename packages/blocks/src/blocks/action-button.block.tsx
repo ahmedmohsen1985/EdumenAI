@@ -69,7 +69,7 @@ function ActionButtonBlockRuntime({
                 <strong>Exam Mark</strong>. You can then retry open Inference questions with guided
                 feedback.
               </p>
-              <div className="flex shrink-0 items-center gap-2">
+              <div className="flex flex-wrap shrink-0 items-center gap-2">
                 <button
                   type="button"
                   disabled={ctx.isSubmitting}
@@ -120,7 +120,7 @@ function ActionButtonBlockRuntime({
                   progress.missingNums.length > 0
                 }
                 onClick={() => void ctx.onTriggerAction({ block })}
-                className={variantClasses}
+                className={`${variantClasses} w-full sm:w-auto`}
               >
                 {ctx.isSubmitting ? (
                   <>

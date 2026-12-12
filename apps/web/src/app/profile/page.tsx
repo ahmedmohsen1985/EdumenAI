@@ -171,7 +171,7 @@ export default function ProfilePage(): React.ReactElement {
               layoutId="profile-tab-pill"
               isActive={isSelected}
               onClick={() => setActiveTab(tab.id)}
-              className="flex-1 justify-center py-2.5 sm:flex-none"
+              className="flex-1 justify-center !px-3 py-2.5 sm:flex-none sm:!px-3.5"
             >
               <Icon
                 className={`h-4 w-4 transition-colors duration-200 ${

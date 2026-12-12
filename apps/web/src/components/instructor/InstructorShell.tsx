@@ -128,7 +128,7 @@ export function InstructorShell({
             This workspace is reserved for approved instructors and platform administrators. You can
             continue practicing and viewing your reports in the Student Portal.
           </p>
-          <div className="mt-6 flex justify-center gap-3">
+          <div className="mt-6 flex flex-wrap justify-center gap-3">
             <Link href="/exercises" className="glass-btn-primary">
               Go to Exercises
             </Link>

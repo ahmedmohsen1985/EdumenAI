@@ -397,7 +397,7 @@ export function CoTeacherTaskBuilderForm({
             <label className="mb-1.5 block text-xs font-semibold text-zinc-700">
               Upload photograph
             </label>
-            <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border-2 border-dashed border-zinc-300 bg-white px-4 py-4 text-sm font-semibold text-zinc-700 transition hover:border-zinc-500 hover:bg-zinc-50">
+            <label className="flex cursor-pointer flex-wrap items-center justify-center gap-2 rounded-xl border-2 border-dashed border-zinc-300 bg-white px-4 py-4 text-center text-sm font-semibold text-zinc-700 transition hover:border-zinc-500 hover:bg-zinc-50">
               <ImagePlus className="h-4 w-4 text-zinc-600" />
               {imageData ? 'Change photograph' : 'Choose JPG, PNG, or WebP photograph'}
               <input type="file" accept="image/*" onChange={handleImagePick} className="hidden" />
@@ -418,7 +418,7 @@ export function CoTeacherTaskBuilderForm({
       {/* TEXT_AND_BULLETS mode (Writing Ex2/Ex3/Ex4) */}
       {inputMode === 'TEXT_AND_BULLETS' && (
         <div className="space-y-4">
-          <div className="inline-flex rounded-xl border border-zinc-200 bg-zinc-100/80 p-1">
+          <div className="inline-flex max-w-full flex-wrap rounded-xl border border-zinc-200 bg-zinc-100/80 p-1">
             <button
               type="button"
               onClick={() => setQuestionEntryMode('type')}
@@ -499,7 +499,7 @@ export function CoTeacherTaskBuilderForm({
                           setBullets(copy);
                         }}
                         placeholder={`Bullet point ${idx + 1}`}
-                        className="flex-1 rounded-xl border border-zinc-200 bg-white px-3.5 py-2 text-sm outline-none focus:border-brand-gold"
+                        className="min-w-0 flex-1 rounded-xl border border-zinc-200 bg-white px-3.5 py-2 text-sm outline-none focus:border-brand-gold"
                       />
                       <button
                         type="button"
@@ -526,7 +526,7 @@ export function CoTeacherTaskBuilderForm({
               <label className="mb-1.5 block text-xs font-semibold text-zinc-700">
                 Upload a screenshot of the printed question
               </label>
-              <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border-2 border-dashed border-zinc-300 bg-white px-4 py-4 text-sm font-semibold text-zinc-700 transition hover:border-zinc-500 hover:bg-zinc-50">
+              <label className="flex cursor-pointer flex-wrap items-center justify-center gap-2 rounded-xl border-2 border-dashed border-zinc-300 bg-white px-4 py-4 text-center text-sm font-semibold text-zinc-700 transition hover:border-zinc-500 hover:bg-zinc-50">
                 <ImagePlus className="h-4 w-4 text-zinc-600" />
                 {imageData ? 'Change screenshot' : 'Choose printed question screenshot'}
                 <input type="file" accept="image/*" onChange={handleImagePick} className="hidden" />
@@ -632,7 +632,7 @@ export function CoTeacherTaskBuilderForm({
             type="button"
             disabled={submitting !== null || !selectedPreset}
             onClick={() => handleSubmit('start')}
-            className="inline-flex items-center gap-2 rounded-xl bg-brand-navy px-5 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-brand-navyHover disabled:opacity-50"
+            className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-brand-navy px-5 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-brand-navyHover disabled:opacity-50 sm:w-auto"
           >
             {submitting === 'start' ? (
               <Loader2 className="h-4 w-4 animate-spin" />
@@ -647,7 +647,7 @@ export function CoTeacherTaskBuilderForm({
               type="button"
               disabled={submitting !== null || !selectedPreset}
               onClick={() => handleSubmit('save')}
-              className="inline-flex items-center gap-2 rounded-xl bg-brand-navy px-5 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-brand-navyHover disabled:opacity-50"
+              className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-brand-navy px-5 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-brand-navyHover disabled:opacity-50 sm:w-auto"
             >
               {submitting === 'save' ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -660,7 +660,7 @@ export function CoTeacherTaskBuilderForm({
               type="button"
               disabled={submitting !== null || !selectedPreset}
               onClick={() => handleSubmit('preview')}
-              className="inline-flex items-center gap-2 rounded-xl border border-zinc-300 bg-white px-4 py-2.5 text-sm font-semibold text-zinc-800 transition hover:bg-zinc-50 disabled:opacity-50"
+              className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-zinc-300 bg-white px-4 py-2.5 text-sm font-semibold text-zinc-800 transition hover:bg-zinc-50 disabled:opacity-50 sm:w-auto"
             >
               {submitting === 'preview' && <Loader2 className="h-4 w-4 animate-spin" />}
               Preview as a student

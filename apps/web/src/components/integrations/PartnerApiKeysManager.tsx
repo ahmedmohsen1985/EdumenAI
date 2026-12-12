@@ -444,11 +444,11 @@ export function PartnerApiKeysManager({
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex max-w-full flex-wrap items-center gap-2">
           <div
             role="tablist"
             aria-label="Partner API views"
-            className="glass-panel inline-flex gap-1 p-1"
+            className="glass-panel flex max-w-full flex-wrap gap-1 p-1 sm:inline-flex"
           >
             <SlidingTabButton
               asTab
@@ -563,7 +563,7 @@ export function PartnerApiKeysManager({
               </div>
 
               <div className="mt-4 flex flex-wrap items-center gap-2 pl-2">
-                <code className="flex-1 overflow-x-auto rounded-xl border border-amber-300/80 bg-brand-navy px-4 py-2.5 font-mono text-xs font-semibold text-white select-all">
+                <code className="min-w-0 flex-1 overflow-x-auto rounded-xl border border-amber-300/80 bg-brand-navy px-4 py-2.5 font-mono text-xs font-semibold text-white select-all">
                   {revealedSecret.apiKey}
                 </code>
                 <button
@@ -588,7 +588,7 @@ export function PartnerApiKeysManager({
           )}
 
           {/* Create Partner API Key Form */}
-          <section className="glass-panel-strong p-6">
+          <section className="glass-panel-strong p-4 sm:p-6">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-900/[0.06] pb-4">
               <div>
                 <h2 className="text-base font-extrabold tracking-tight text-zinc-950">
@@ -735,7 +735,7 @@ export function PartnerApiKeysManager({
 
           {/* Issued API Keys List */}
           <section className="glass-panel-strong overflow-hidden">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-900/[0.06] px-6 py-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-900/[0.06] px-4 py-3.5 sm:px-6 sm:py-4">
               <h2 className="text-base font-extrabold tracking-tight text-zinc-950">
                 Issued Partner API Keys
               </h2>
@@ -770,7 +770,7 @@ export function PartnerApiKeysManager({
                   return (
                     <div
                       key={key.id}
-                      className="flex flex-col gap-4 px-6 py-5 transition-colors hover:bg-white/55 lg:flex-row lg:items-center lg:justify-between"
+                      className="flex flex-col gap-4 px-4 py-4 transition-colors hover:bg-white/55 sm:px-6 sm:py-5 lg:flex-row lg:items-center lg:justify-between"
                     >
                       <div className="min-w-0 space-y-2.5">
                         {/* Top row: Name + Partner Slug + Status + Owner (Admin) */}
@@ -839,9 +839,9 @@ export function PartnerApiKeysManager({
                       </div>
 
                       {/* Row Actions */}
-                      <div className="flex shrink-0 flex-wrap items-center gap-2">
+                      <div className="flex min-w-0 flex-wrap items-center gap-2 lg:shrink-0">
                         {pendingRotate ? (
-                          <div className="inline-flex items-center gap-1.5 rounded-xl border border-amber-200/90 bg-amber-50/90 px-2.5 py-1.5 text-xs text-amber-950">
+                          <div className="inline-flex flex-wrap items-center gap-1.5 rounded-xl border border-amber-200/90 bg-amber-50/90 px-2.5 py-1.5 text-xs text-amber-950">
                             <span className="font-semibold">Rotate secret?</span>
                             <button
                               type="button"
@@ -861,7 +861,7 @@ export function PartnerApiKeysManager({
                             </button>
                           </div>
                         ) : pendingDelete ? (
-                          <div className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200/90 bg-rose-50/90 px-2.5 py-1.5 text-xs text-rose-950">
+                          <div className="inline-flex flex-wrap items-center gap-1.5 rounded-xl border border-rose-200/90 bg-rose-50/90 px-2.5 py-1.5 text-xs text-rose-950">
                             <span className="font-semibold">Delete key?</span>
                             <button
                               type="button"
@@ -932,7 +932,7 @@ export function PartnerApiKeysManager({
       {activeTab === 'docs' && (
         <div className="space-y-6">
           {/* Live Base URL & OpenAPI 3.1.0 Spec */}
-          <section className="glass-panel-strong space-y-4 p-6">
+          <section className="glass-panel-strong space-y-4 p-4 sm:p-6">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <h2 className="text-base font-extrabold tracking-tight text-zinc-950">
@@ -976,7 +976,7 @@ export function PartnerApiKeysManager({
               <span className="rounded-md bg-brand-navy px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">
                 Base URL
               </span>
-              <code className="flex-1 overflow-x-auto font-mono text-xs font-semibold text-zinc-900">
+              <code className="min-w-0 flex-1 overflow-x-auto font-mono text-xs font-semibold text-zinc-900">
                 {partnerBaseUrl}
               </code>
               <button
@@ -1055,7 +1055,7 @@ export function PartnerApiKeysManager({
               <div
                 role="tablist"
                 aria-label="Code snippet language"
-                className="glass-panel inline-flex gap-1 p-1"
+                className="glass-panel flex max-w-full flex-wrap gap-1 p-1 sm:inline-flex"
               >
                 <SlidingTabButton
                   asTab
@@ -1087,7 +1087,7 @@ export function PartnerApiKeysManager({
                 const copyKey = `${doc.id}-${snippetLang}`;
 
                 return (
-                  <article key={doc.id} className="glass-panel overflow-hidden p-5">
+                  <article key={doc.id} className="glass-panel min-w-0 overflow-hidden p-4 sm:p-5">
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div className="space-y-1">
                         <div className="flex flex-wrap items-center gap-2">

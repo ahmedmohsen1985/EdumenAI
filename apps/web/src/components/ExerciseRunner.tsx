@@ -1227,17 +1227,17 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
           </div>
 
           {exercise.owner ? (
-            <span className="glass-pill !px-3 !py-1 text-xs">
+            <span className="glass-pill max-w-full !whitespace-normal break-words !px-3 !py-1 text-left text-xs">
               Instructor: {exercise.owner.name || 'Assigned Instructor'}
               {exercise.owner.school ? ` · ${exercise.owner.school}` : ''}
             </span>
           ) : approvedInstructors.length === 0 ? (
-            <span className="glass-pill !px-3 !py-1 text-xs">
+            <span className="glass-pill max-w-full !whitespace-normal !px-3 !py-1 text-xs">
               Mode: Self-Study (Independent)
             </span>
           ) : approvedInstructors.length === 1 ? (
             <div className="flex flex-wrap items-center gap-2">
-              <span className="glass-pill !px-3 !py-1 text-xs">
+              <span className="glass-pill max-w-full !whitespace-normal break-words !px-3 !py-1 text-left text-xs">
                 {resolvedInstructorId
                   ? `Instructor: ${approvedInstructors[0]!.name || 'Instructor'}`
                   : 'Mode: Self-Study (Independent)'}
@@ -1246,7 +1246,7 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
                 aria-label="Submission target"
                 value={resolvedInstructorId ?? ''}
                 onChange={(e) => setSelectedInstructorId(e.target.value || null)}
-                className="glass-input !w-auto !py-1.5 !text-xs"
+                className="glass-input w-full !py-1.5 !text-xs sm:!w-auto"
               >
                 <option value={approvedInstructors[0]!.id}>
                   Submit to {approvedInstructors[0]!.name || 'Instructor'}
@@ -1513,7 +1513,7 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-zinc-900/[0.06] pt-4 text-xs">
             <div className="flex flex-wrap items-center gap-2">
               {Object.entries(interactiveState.sectionScores).map(([key, sec]) => (
-                <span key={key} className="glass-pill">
+                <span key={key} className="glass-pill max-w-full !whitespace-normal text-left">
                   <strong>{sec.title}:</strong> {sec.earned} / {sec.max}
                 </span>
               ))}
@@ -1593,7 +1593,7 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
                   <strong>Exam Mark</strong>. You can then retry open Inference questions with
                   guided feedback.
                 </p>
-                <div className="flex shrink-0 items-center gap-2">
+                <div className="flex flex-wrap shrink-0 items-center gap-2">
                   <button
                     type="button"
                     disabled={isSubmitting}
@@ -1644,7 +1644,7 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
                     interactiveProgress.missingNums.length > 0
                   }
                   onClick={() => setConfirmInteractiveSubmit(true)}
-                  className="glass-btn-primary"
+                  className="glass-btn-primary w-full sm:w-auto"
                 >
                   {isSubmitting ? (
                     <>

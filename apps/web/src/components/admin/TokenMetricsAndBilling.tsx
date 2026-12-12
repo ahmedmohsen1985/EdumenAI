@@ -492,13 +492,13 @@ export function TokenMetricsAndBilling({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
             {/* Filter by Model */}
             <select
               aria-label="Filter metrics by model"
               value={selectedModelFilter}
               onChange={(e) => setSelectedModelFilter(e.target.value)}
-              className="glass-input !w-auto max-w-[230px] !py-1.5 !text-xs font-medium"
+              className="glass-input !w-auto max-w-full sm:max-w-[230px] !py-1.5 !text-xs font-medium"
             >
               <option value="">All Models</option>
               {(metrics?.availableModels ?? []).map((item) => (
@@ -735,7 +735,7 @@ export function TokenMetricsAndBilling({
             {/* Breakdown Tables */}
             <div className="grid gap-5 lg:grid-cols-2">
               {/* Provider / Model Breakdown */}
-              <div className="glass-panel-strong overflow-hidden">
+              <div className="glass-panel-strong min-w-0 overflow-hidden">
                 <div className="border-b border-zinc-900/[0.06] px-5 py-3.5">
                   <h3 className="text-sm font-bold text-zinc-950">
                     Provider &amp; Model P&amp;L Breakdown
@@ -805,8 +805,8 @@ export function TokenMetricsAndBilling({
               </div>
 
               {/* Top Exercises Breakdown */}
-              <div className="glass-panel-strong overflow-hidden">
-                <div className="flex items-center justify-between border-b border-zinc-900/[0.06] px-5 py-3.5">
+              <div className="glass-panel-strong min-w-0 overflow-hidden">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-900/[0.06] px-5 py-3.5">
                   <h3 className="flex items-center gap-1.5 text-sm font-bold text-zinc-950">
                     <Layers className="h-4 w-4 text-zinc-500" />
                     Top Exercises by Token Usage
@@ -825,7 +825,7 @@ export function TokenMetricsAndBilling({
                           : 0;
                       return (
                         <div key={ex.exerciseCode} className="py-3">
-                          <div className="flex items-center justify-between gap-2 text-xs">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                             <div className="min-w-0 truncate">
                               <span className="font-semibold text-zinc-900">
                                 {ex.exerciseTitle}
@@ -860,7 +860,7 @@ export function TokenMetricsAndBilling({
       )}
 
       {/* Section 4: Smart Credit Billing, Pricing & Model Catalog */}
-      <section className="glass-panel-strong space-y-7 p-6">
+      <section className="glass-panel-strong space-y-7 p-4 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-3 border-b border-zinc-900/[0.06] pb-4">
           <div>
             <h2 className="flex items-center gap-2 text-lg font-extrabold tracking-tight text-zinc-950">
@@ -889,7 +889,7 @@ export function TokenMetricsAndBilling({
             {/* Smart USD Credit Controls */}
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
               <div>
-                <div className="mb-1 flex items-center justify-between gap-1">
+                <div className="mb-1 flex flex-wrap items-center justify-between gap-1">
                   <label
                     htmlFor="billing-credit-usd"
                     className="text-xs font-semibold text-zinc-700"
@@ -1006,7 +1006,7 @@ export function TokenMetricsAndBilling({
 
             {/* Enforce Balance & Instructor Model Access Policy */}
             <div className="grid gap-4 lg:grid-cols-2">
-              <div className="flex items-center justify-between gap-4 rounded-xl border border-zinc-900/[0.06] bg-white/60 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-zinc-900/[0.06] bg-white/60 p-4 sm:flex-nowrap">
                 <div>
                   <div className="text-sm font-bold text-zinc-950">Enforce Credit Balance</div>
                   <p className="mt-0.5 text-xs text-zinc-600">
@@ -1390,7 +1390,7 @@ export function TokenMetricsAndBilling({
                   value={overrideNotes}
                   onChange={(e) => setOverrideNotes(e.target.value)}
                   placeholder="Optional admin note..."
-                  className="glass-input !w-52 !py-1 !text-xs"
+                  className="glass-input !w-full sm:!w-52 !py-1 !text-xs"
                 />
               </div>
 

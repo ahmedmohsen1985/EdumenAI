@@ -499,7 +499,7 @@ export function ListeningAudioInspector({
 
         {transcript && (
           <div className="space-y-2 pt-1">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-[11px] font-semibold text-zinc-700">Transcript Preview</span>
               <div className="flex items-center gap-1.5">
                 <button
@@ -568,7 +568,7 @@ export function ListeningAudioInspector({
                 <button
                   type="button"
                   onClick={handleAppendToComprehension}
-                  className="glass-btn-secondary w-full !py-1.5 !text-[11px]"
+                  className="glass-btn-secondary w-full !whitespace-normal !py-1.5 text-center !text-[11px]"
                 >
                   <ListPlus className="h-3.5 w-3.5" />
                   <span>
@@ -599,7 +599,7 @@ export function ListeningAudioInspector({
 
       {/* Extract Jump Cues CRUD */}
       <div className="space-y-2.5 rounded-xl border border-zinc-200/80 bg-white/60 p-3">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <span className="text-xs font-semibold text-zinc-800">
               Extract Jump Cues ({cues.length})
@@ -676,8 +676,8 @@ export function ListeningAudioInspector({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-12 gap-1.5">
-                  <div className="col-span-5 space-y-0.5">
+                <div className="grid grid-cols-1 gap-1.5 min-[400px]:grid-cols-12">
+                  <div className="space-y-0.5 min-[400px]:col-span-5">
                     <label className="block text-[10px] font-semibold text-zinc-600">
                       Task Label
                     </label>
@@ -689,7 +689,7 @@ export function ListeningAudioInspector({
                       className="glass-input w-full !rounded-lg !px-2 !py-1 !text-[11px]"
                     />
                   </div>
-                  <div className="col-span-3 space-y-0.5">
+                  <div className="space-y-0.5 min-[400px]:col-span-3">
                     <label className="block text-[10px] font-semibold text-zinc-600">
                       Extract
                     </label>
@@ -701,7 +701,7 @@ export function ListeningAudioInspector({
                       className="glass-input w-full !rounded-lg !px-2 !py-1 font-mono !text-[11px]"
                     />
                   </div>
-                  <div className="col-span-4 space-y-0.5">
+                  <div className="space-y-0.5 min-[400px]:col-span-4">
                     <label className="block text-[10px] font-semibold text-zinc-600">
                       Start (sec)
                     </label>

@@ -356,7 +356,7 @@ export function ClonedExerciseWorkspace({
                 Exercises
               </Link>
 
-              <h1 className="truncate text-lg font-extrabold tracking-tight text-zinc-950 sm:text-xl">
+              <h1 className="min-w-0 max-w-full truncate text-lg font-extrabold tracking-tight text-zinc-950 sm:text-xl">
                 {title || exercise.title}
               </h1>
 
@@ -365,9 +365,9 @@ export function ClonedExerciseWorkspace({
               </span>
 
               {exercise.sourceExercise && (
-                <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-indigo-200 bg-indigo-50/90 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-800">
-                  <Lock className="h-3 w-3" />
-                  Cloned from {exercise.sourceExercise.title}
+                <span className="inline-flex max-w-full items-center gap-1 rounded-full border border-brand-navy/20 bg-brand-navy/[0.06] px-2.5 py-0.5 text-[11px] font-semibold text-brand-navy">
+                  <Lock className="h-3 w-3 shrink-0" />
+                  <span className="truncate">Cloned from {exercise.sourceExercise.title}</span>
                 </span>
               )}
 
@@ -484,7 +484,7 @@ export function ClonedExerciseWorkspace({
 
           {/* Sub-navigation Tabs */}
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-200/70 pt-3">
-            <div className="inline-flex rounded-xl border border-zinc-200/80 bg-white/60 p-1">
+            <div className="flex max-w-full flex-wrap rounded-xl border border-zinc-200/80 bg-white/60 p-1 sm:inline-flex">
               <SlidingTabButton
                 layoutId="cloned-studio-tab"
                 isActive={activeTab === 'config'}
@@ -550,7 +550,7 @@ export function ClonedExerciseWorkspace({
       ) : (
         <div className="grid gap-5 lg:grid-cols-12">
           {/* Left Column: Details, Marks & Telegram Routing */}
-          <div className="space-y-5 lg:col-span-5">
+          <div className="min-w-0 space-y-5 lg:col-span-5">
             {/* Details & Marks */}
             <section className="glass-panel space-y-4 rounded-2xl p-5">
               <div className="flex items-center gap-2 border-b border-zinc-200/70 pb-3">
@@ -607,7 +607,7 @@ export function ClonedExerciseWorkspace({
               </div>
 
               {hasSplitMarks ? (
-                <div className="grid grid-cols-3 gap-2.5">
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                   <div className="space-y-1">
                     <label
                       htmlFor="clone-content-max"
@@ -730,7 +730,7 @@ export function ClonedExerciseWorkspace({
 
             {/* Telegram Routing */}
             <section className="glass-panel space-y-3 rounded-2xl p-5">
-              <div className="flex items-center justify-between gap-2 border-b border-zinc-200/70 pb-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200/70 pb-3">
                 <div className="flex items-center gap-2">
                   <MessageSquare className="h-4 w-4 text-zinc-700" />
                   <div>
@@ -803,7 +803,7 @@ export function ClonedExerciseWorkspace({
           </div>
 
           {/* Right Column: IP-Protected Prompt Overrides */}
-          <div className="space-y-4 lg:col-span-7">
+          <div className="min-w-0 space-y-4 lg:col-span-7">
             <section className="glass-panel space-y-4 rounded-2xl p-5">
               <div className="border-b border-zinc-200/70 pb-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -841,7 +841,7 @@ export function ClonedExerciseWorkspace({
                         key={slot.key}
                         className={`rounded-2xl border p-4 transition-colors ${
                           hasCustom
-                            ? 'border-indigo-200/90 bg-indigo-50/35'
+                            ? 'border-brand-gold/40 bg-brand-gold/10'
                             : 'border-white/80 bg-white/60'
                         }`}
                       >
@@ -863,7 +863,7 @@ export function ClonedExerciseWorkspace({
 
                           <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                             {hasCustom ? (
-                              <span className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-800">
+                              <span className="inline-flex items-center gap-1 rounded-full border border-brand-gold/50 bg-brand-gold/15 px-2.5 py-0.5 text-[11px] font-semibold text-brand-navy">
                                 Custom Override Active
                               </span>
                             ) : (
@@ -915,7 +915,7 @@ export function ClonedExerciseWorkspace({
                               placeholder={`Write your own instructions for "${slot.label}". Leave blank or click Reset to keep using the protected Platform Default...`}
                               className="glass-input w-full resize-y bg-white/90 !px-3 !py-2 font-mono !text-xs leading-relaxed"
                             />
-                            <div className="flex items-center justify-between text-[11px] text-zinc-500">
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-500">
                               <span>
                                 Output JSON schema is system-managed and automatically preserved.
                               </span>

@@ -90,12 +90,12 @@ export function AdminFinanceHub(): React.ReactElement {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           <select
             aria-label="Filter metrics by model"
             value={selectedModelFilter}
             onChange={(e) => setSelectedModelFilter(e.target.value)}
-            className="glass-input !w-auto max-w-[220px] !py-1.5 !text-xs font-medium"
+            className="glass-input !w-auto max-w-full sm:max-w-[220px] !py-1.5 !text-xs font-medium"
           >
             <option value="">All Models</option>
             {(metrics?.availableModels ?? []).map((item) => (
@@ -168,7 +168,7 @@ export function AdminFinanceHub(): React.ReactElement {
       <div
         role="tablist"
         aria-label="Finance & analytics sections"
-        className="glass-panel inline-flex flex-wrap gap-1 p-1"
+        className="glass-panel flex max-w-full flex-wrap gap-1 p-1 sm:inline-flex"
       >
         <SlidingTabButton
           asTab

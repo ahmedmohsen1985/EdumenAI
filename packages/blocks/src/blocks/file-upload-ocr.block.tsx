@@ -254,7 +254,7 @@ function FileUploadOcrBlockRuntime({
           }`}
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {isLocked ? (
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100/80 px-3 py-1 text-xs font-semibold text-emerald-800 ring-1 ring-emerald-900/[0.06]">
                   <Lock className="h-3.5 w-3.5" />
@@ -271,7 +271,7 @@ function FileUploadOcrBlockRuntime({
               </span>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {!isLocked && allowManualEdit && (
                 <button
                   type="button"
@@ -336,7 +336,7 @@ function FileUploadOcrBlockRuntime({
               className="glass-input px-4 py-3 leading-relaxed"
             />
           ) : (
-            <div className="whitespace-pre-line rounded-xl border border-white/80 bg-white/70 px-4 py-3 text-sm leading-relaxed text-zinc-800 ring-1 ring-zinc-900/[0.04]">
+            <div className="whitespace-pre-line break-words rounded-xl border border-white/80 bg-white/70 px-4 py-3 text-sm leading-relaxed text-zinc-800 ring-1 ring-zinc-900/[0.04]">
               {extractedText}
             </div>
           )}
@@ -464,8 +464,8 @@ function FileUploadOcrBlockRuntime({
             </div>
           ) : (
             <div className="glass-panel space-y-3 p-4">
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex items-center gap-3 min-w-0">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="flex min-w-0 flex-1 items-center gap-3">
                   {previewUrl ? (
                     <img
                       src={previewUrl}

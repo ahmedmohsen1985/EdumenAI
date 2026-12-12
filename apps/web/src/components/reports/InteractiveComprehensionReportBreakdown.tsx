@@ -290,7 +290,7 @@ export function InteractiveComprehensionReportBreakdown({
     <div className="space-y-6">
       {/* 1. 3-Card Monochrome KPI Strip */}
       <div className="grid gap-4 sm:grid-cols-3">
-        <div className="rounded-2xl border border-zinc-700/60 bg-gradient-to-br from-zinc-800/95 to-zinc-950/95 p-5 text-white shadow-glass-lg ring-1 ring-zinc-900/10 backdrop-blur-xl">
+        <div className="min-w-0 rounded-2xl border border-zinc-700/60 bg-gradient-to-br from-zinc-800/95 to-zinc-950/95 p-5 text-white shadow-glass-lg ring-1 ring-zinc-900/10 backdrop-blur-xl">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
               Exam Mark
@@ -308,7 +308,7 @@ export function InteractiveComprehensionReportBreakdown({
           </p>
         </div>
 
-        <div className="glass-panel flex flex-col justify-between p-5">
+        <div className="glass-panel flex min-w-0 flex-col justify-between p-5">
           <div>
             <div className="flex items-center justify-between gap-2 text-[11px] font-bold uppercase tracking-wider text-zinc-500">
               <span>Question Accuracy</span>
@@ -334,7 +334,7 @@ export function InteractiveComprehensionReportBreakdown({
           </div>
         </div>
 
-        <div className="glass-panel flex flex-col justify-between p-5">
+        <div className="glass-panel flex min-w-0 flex-col justify-between p-5">
           <div>
             <div className="flex items-center justify-between gap-2 text-[11px] font-bold uppercase tracking-wider text-zinc-500">
               <span>Assessment Progress</span>
@@ -383,7 +383,7 @@ export function InteractiveComprehensionReportBreakdown({
 
       {/* 2. Section Performance Grid (Tasks / Texts) */}
       {sectionCards.length > 0 && (
-        <section className="glass-panel p-5 sm:p-6">
+        <section className="glass-panel p-4 sm:p-6">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-base font-bold tracking-tight text-zinc-950">
@@ -482,7 +482,7 @@ export function InteractiveComprehensionReportBreakdown({
       )}
 
       {/* 3. Question-by-Question Section Breakdown */}
-      <section className="glass-panel p-5 sm:p-6">
+      <section className="glass-panel p-4 sm:p-6">
         <div className="border-b border-zinc-900/[0.06] pb-4">
           <h2 className="text-base font-bold tracking-tight text-zinc-950">
             {isListening ? 'Listening Questions Breakdown' : 'Reading Questions Breakdown'} (
@@ -548,7 +548,7 @@ export function InteractiveComprehensionReportBreakdown({
                 >
                   {/* Section Banner */}
                   <div className="flex flex-wrap items-center justify-between gap-3 border-b border-brand-gold/30 bg-brand-navy px-4 py-3 text-white sm:px-5">
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <div className="text-xs font-bold uppercase tracking-wider text-brand-goldLight">
                         {section.title}
                       </div>

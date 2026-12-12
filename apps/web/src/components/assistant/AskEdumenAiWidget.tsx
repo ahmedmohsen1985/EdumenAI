@@ -324,7 +324,7 @@ export function AskEdumenAiWidget(): React.ReactElement | null {
             transition={SPRING_SNAPPY}
             onClick={() => setIsOpen(true)}
             aria-label="Open Ask EdumenAI Assistant"
-            className="glass-btn-primary fixed bottom-5 right-5 z-40 !rounded-full !px-4 !py-3 shadow-glass-lg"
+            className="glass-btn-primary fixed bottom-4 right-4 z-40 !rounded-full !px-4 !py-2.5 shadow-glass-lg sm:bottom-5 sm:right-5 sm:!py-3"
           >
             <Sparkles className="h-4 w-4 text-brand-goldLight" />
             <span className="text-sm font-semibold">Ask EdumenAI</span>
@@ -342,10 +342,10 @@ export function AskEdumenAiWidget(): React.ReactElement | null {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 18, scale: 0.97 }}
             transition={SPRING_SNAPPY}
-            className={`glass-panel-strong fixed bottom-5 right-5 z-50 flex flex-col overflow-hidden transition-[width,height] duration-200 ${
+            className={`glass-panel-strong fixed inset-x-3 bottom-3 z-50 flex flex-col overflow-hidden transition-[width,height] duration-200 sm:inset-x-auto sm:bottom-5 sm:right-5 ${
               isExpanded
-                ? 'h-[min(86vh,780px)] w-[min(94vw,660px)]'
-                : 'h-[min(82vh,660px)] w-[min(94vw,450px)]'
+                ? 'h-[min(85dvh,780px)] sm:h-[min(86vh,780px)] sm:w-[min(94vw,660px)]'
+                : 'h-[min(82dvh,660px)] sm:h-[min(82vh,660px)] sm:w-[min(94vw,450px)]'
             }`}
           >
             {/* Header */}
@@ -490,8 +490,8 @@ export function AskEdumenAiWidget(): React.ReactElement | null {
                     <div
                       className={
                         isUser
-                          ? 'max-w-[88%] rounded-2xl rounded-tr-sm bg-brand-navy px-3.5 py-2.5 text-[13.5px] leading-relaxed text-white shadow-sm'
-                          : 'w-full rounded-2xl rounded-tl-sm border border-zinc-200/80 bg-white/95 px-4 py-3 shadow-sm'
+                          ? 'max-w-[88%] break-words rounded-2xl rounded-tr-sm bg-brand-navy px-3.5 py-2.5 text-[13.5px] leading-relaxed text-white shadow-sm'
+                          : 'w-full min-w-0 break-words rounded-2xl rounded-tl-sm border border-zinc-200/80 bg-white/95 px-4 py-3 shadow-sm'
                       }
                     >
                       {isUser ? (
@@ -570,7 +570,7 @@ export function AskEdumenAiWidget(): React.ReactElement | null {
                 </div>
               )}
 
-              <div className="mt-2 flex items-center justify-between text-[11px] text-zinc-500">
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] text-zinc-500">
                 <span>Session-only chat · Not saved to database</span>
                 <div className="flex items-center gap-2.5">
                   {input.length > 3200 && (

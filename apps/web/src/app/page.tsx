@@ -7,7 +7,7 @@ export default function HomePage(): React.ReactElement {
   return (
     <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
       <PageEntrance>
-        <section className="glass-panel-strong relative mb-10 overflow-hidden px-6 py-10 sm:px-10 sm:py-12">
+        <section className="glass-panel-strong relative mb-10 overflow-hidden px-5 py-8 sm:px-10 sm:py-12">
           <div
             aria-hidden="true"
             className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-gradient-to-br from-white via-zinc-200/60 to-transparent blur-2xl"

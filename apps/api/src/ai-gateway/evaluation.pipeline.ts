@@ -464,7 +464,7 @@ async function runStructuredHandwritingOcr(
 }> {
   const file = buildFilePayload(fileBuffer, mimeType, 'student_handwriting');
   const initialUserPrompt =
-    "Calibrate first to THIS writer's handwriting style so messy strokes in normal words are recognized cleanly without creating gibberish non-words, preserve ONLY genuine spelling/capitalisation/punctuation mistakes verbatim, merge sentences seamlessly across page breaks without extra paragraph breaks, omit crossed-out text, and return the complete JSON.";
+    "Calibrate first to THIS writer's handwriting style so messy strokes in normal words are recognized cleanly without creating gibberish non-words. Preserve EVERY distinct or indented handwritten paragraph as its own paragraph separated by a blank line (\\n\\n) - NEVER merge separate paragraphs into one block (only continue a sentence across a page break if it clearly continues mid-sentence without indentation). Preserve ONLY genuine spelling/capitalisation/punctuation mistakes verbatim, omit crossed-out text, and return the complete JSON.";
 
   const firstCall = await invokeAiModel({
     taskType: 'vision',
@@ -588,11 +588,15 @@ export async function runDynamicOcr({
     promptEntry.key === 'transcription_prompt' || Boolean(schemaProps && 'transcription' in schemaProps);
 
   if (isForensicTranscription) {
+    const resolvedSchema =
+      promptEntry.key === 'transcription_prompt'
+        ? (TRANSCRIPTION_JSON_SCHEMA as unknown as Record<string, unknown>)
+        : outputSchema ?? (TRANSCRIPTION_JSON_SCHEMA as unknown as Record<string, unknown>);
     const res = await runStructuredHandwritingOcr(
       fileBuffer,
       mimeType,
       promptEntry.content,
-      outputSchema ?? (TRANSCRIPTION_JSON_SCHEMA as unknown as Record<string, unknown>),
+      resolvedSchema,
       routeOverride
     );
     return {

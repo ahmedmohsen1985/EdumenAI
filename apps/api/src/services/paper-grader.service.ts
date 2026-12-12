@@ -1210,7 +1210,9 @@ async function runPaperGradingPipeline(
           : '   - Set "printedPassage" to "".',
       skill === 'LISTENING'
         ? '   - Set "studentAnswer" to the EXACT verbatim handwritten student answer, MCQ letter inside the box, or ticked statement letters (e.g. "A, C"). Preserve exact student spelling without auto-correcting so sound-based marking can be applied fairly. Double-check handwritten letter boxes carefully (e.g. A vs B vs C). For crossed-out words, ignore crossed-out words and read the replacement. If empty/unanswered, return "".'
-        : '   - Set "studentAnswer" to the EXACT verbatim handwritten student answer or letter inside the box. Double-check handwritten letter boxes carefully (e.g. A vs B vs C). For crossed-out words, ignore crossed-out words and read the replacement. If empty/unanswered, return "".',
+        : skill === 'WRITING'
+          ? '   - Set "studentAnswer" to the EXACT verbatim handwritten student response without auto-correcting spelling, grammar, punctuation, or capitalisation, omitting crossed-out words. Preserve EVERY distinct or indented handwritten paragraph separated by a blank line (\\n\\n); NEVER merge separate paragraphs into one block. If empty/unanswered, return "".'
+          : '   - Set "studentAnswer" to the EXACT verbatim handwritten student answer or letter inside the box. Double-check handwritten letter boxes carefully (e.g. A vs B vs C). For crossed-out words, ignore crossed-out words and read the replacement. If empty/unanswered, return "".',
       '2. If the candidate Cover Sheet / Exam Title Page is in this slice, set "coverPageInSlice" (1..' + pageList.length + ') and extract "detectedPaperCode" from the footer/header (e.g. "Jun26/9280/R", "Jun26/9280/L", or "Jun25/9280/W"). Even without the cover sheet, read the footer barcode/code if visible (e.g. "IB/M/Jun25/9280/R" -> "Jun25/9280/R").',
       '',
       'Return JSON:',

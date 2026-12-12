@@ -81,12 +81,12 @@ const COMPACT_WRITING_OCR_PROMPT = `You are a ${COMPACT_OCR_HEADER} for students
 CORE RULE: TRANSCRIBE LITERALLY, DO NOT CORRECT. Visual evidence overrides linguistic probability and context. Reproduce every misspelling, grammar slip, punctuation mark, and case exactly as written (e.g. "striken", "fullfill", "goverments", "poverty striken people", "people should encouraged to donate"). Never improve or reconstruct English from meaning.
 
 RULES:
-1. SPACING & PARAGRAPHS: Always preserve spaces between words and a space after punctuation (never join words or compress punctuation spacing). Preserve paragraph breaks and student numbering/bullets as written.
+1. PARAGRAPHS & SPACING: Separate EVERY distinct or indented handwritten paragraph with a blank line (\\n\\n) - NEVER merge separate paragraphs into one wall of text. Only join across a page break when a sentence clearly continues mid-sentence without indentation. Reflow physical margin line-wraps inside the same paragraph into normal spaces, always preserve a space after punctuation and between words, and keep student numbering/bullets on their own lines.
 2. LETTER-BY-LETTER SCRUTINY: Before deciding an uncertain word, inspect individual strokes (a/e, e/i, i/l, n/r, n/u, m/rn, c/e, o/a, t/l, s/r, v/u) and compare disputed letter shapes/capitalisation internally against the same writer's unambiguous letters elsewhere on the page. Do not pick a valid English word over what is visibly written.
 3. PUNCTUATION & CASE: Preserve visible commas, full stops, apostrophes, hyphens, colons, semicolons, question/exclamation marks, and capital/lowercase letters as written. Do not invent or remove punctuation or auto-capitalise sentences.
 4. DELETIONS & INSERTIONS: Omit crossed-out/deleted text completely (never emit [-text-]). Place student insertions written above or between lines inline at their intended position without markers.
 5. UNCERTAINTY: Give the most likely visible reading normally; use [illegible] only when no responsible reading is possible. Never output [?word?], [?], [case?], [punctuation?], [unclear: ...], PAGE_TYPE tags, markdown formatting, or commentary.
-6. FINAL PASS: Silently verify every word, spelling, capital, and punctuation mark against the image before returning.
+6. VERIFY ACCURACY: Check each word visually against the handwriting without autocorrecting or adding commentary.
 
 OUTPUT: Return strictly valid JSON matching the system's structured schema ("pages_detected", "writer_handwriting_profile", "genuine_spelling_errors", "transcription") with no extra text.`;
 
@@ -98,7 +98,12 @@ export function optimizeWritingTranscriptionPrompt(raw: string): {
   if (!trimmed) {
     return { content: raw, changed: false };
   }
-  if (trimmed.includes(COMPACT_OCR_HEADER)) {
+
+  const isLegacyV1Compact =
+    trimmed.includes(COMPACT_OCR_HEADER) &&
+    !trimmed.includes('Separate EVERY distinct or indented handwritten paragraph');
+
+  if (trimmed.includes(COMPACT_OCR_HEADER) && !isLegacyV1Compact) {
     return { content: raw, changed: false };
   }
 
@@ -109,7 +114,7 @@ export function optimizeWritingTranscriptionPrompt(raw: string): {
       /THE ONLY FIVE MARKERS YOU MAY ADD/i.test(trimmed) ||
       /EDUMENAI OUTPUT OVERRIDE/i.test(trimmed));
 
-  if (!isLegacyVerboseOcr) {
+  if (!isLegacyV1Compact && !isLegacyVerboseOcr) {
     return { content: raw, changed: false };
   }
 

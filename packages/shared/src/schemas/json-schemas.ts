@@ -181,7 +181,8 @@ export const TRANSCRIPTION_JSON_SCHEMA = {
     },
     transcription: {
       type: 'string',
-      description: 'Complete verbatim transcription across all pages, merging continuing sentences smoothly across page breaks, keeping genuine errors while decoding messy penmanship accurately and omitting crossed-out text.'
+      description:
+        'Complete verbatim transcription across all pages. Separate every distinct or indented handwritten paragraph with a blank line (\\n\\n); NEVER merge separate paragraphs into one block. Only join text across a page break when the bottom of one page clearly continues mid-sentence without indentation onto the next page. Keep genuine spelling/grammar/punctuation/case errors verbatim, decode messy penmanship accurately, and omit crossed-out text.'
     }
   },
   required: ['pages_detected', 'writer_handwriting_profile', 'genuine_spelling_errors', 'transcription']

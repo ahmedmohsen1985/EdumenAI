@@ -22,6 +22,7 @@ const DEFAULT_BILLING_CONFIG: PlatformBillingConfigView = {
   markupPercent: 30,
   instructorModelMode: 'OPEN_CATALOG',
   instructorMaxPricePerMillion: null,
+  metricsResetAt: null,
   updatedAt: null
 };
 
@@ -39,6 +40,7 @@ function toBillingConfigView(row: PlatformBillingConfig | null): PlatformBilling
     instructorModelMode:
       row.instructorModelMode === 'CURATED_ONLY' ? 'CURATED_ONLY' : 'OPEN_CATALOG',
     instructorMaxPricePerMillion: row.instructorMaxPricePerMillion ?? null,
+    metricsResetAt: row.metricsResetAt ? row.metricsResetAt.toISOString() : null,
     updatedAt: row.updatedAt.toISOString()
   };
 }

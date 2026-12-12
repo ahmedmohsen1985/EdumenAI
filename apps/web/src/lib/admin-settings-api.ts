@@ -4,10 +4,12 @@ import type {
   AiTaskRouteView,
   AiTaskType,
   CreateTelegramTarget,
+  FinanceResetResponse,
   ModelPricingOverrideView,
   OpenRouterModelInfo,
   PlatformBillingConfigView,
   PlatformIntegrityConfigView,
+  ResetFinanceCountersInput,
   TelegramConfigView,
   TelegramTargetView,
   TokenMetricsResponse,
@@ -422,5 +424,23 @@ export async function updateIntegrityConfig(
     }
   );
   invalidateCache('admin:integrity');
+  return res.data;
+}
+
+export async function resetFinanceCountersAdmin(
+  input: Partial<ResetFinanceCountersInput>
+): Promise<FinanceResetResponse> {
+  const res = await adminFetch<{ success: true; data: FinanceResetResponse }>(
+    '/api/admin/metrics/reset',
+    {
+      method: 'POST',
+      body: JSON.stringify(input)
+    }
+  );
+  if (!input.dryRun) {
+    invalidateCache('admin:metrics:');
+    invalidateCache('admin:billing');
+    invalidateCache('admin:stats');
+  }
   return res.data;
 }

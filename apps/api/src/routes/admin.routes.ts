@@ -65,7 +65,10 @@ import {
   searchOpenRouterModels,
   upsertModelPricingOverride
 } from '../services/openrouter-catalog.service.js';
-import { getTokenConsumptionMetrics } from '../services/metrics.service.js';
+import {
+  getTokenConsumptionMetrics,
+  resetFinanceCountersAdmin
+} from '../services/metrics.service.js';
 import {
   buildMetricsCsv,
   buildMetricsWorkbookBuffer
@@ -711,6 +714,16 @@ router.get('/metrics/tokens/export', async (req: Request, res: Response, next: N
       `attachment; filename="edumenai-ai-metrics-${dateSlug}.csv"`
     );
     res.send(csv);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/metrics/reset', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const actorUser = res.locals.authUser as User | undefined;
+    const data = await resetFinanceCountersAdmin(req.body ?? {}, actorUser?.id ?? null);
+    res.json({ success: true, data });
   } catch (err) {
     next(err);
   }

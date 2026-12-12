@@ -73,7 +73,43 @@ export interface PlatformBillingConfigView {
   markupPercent: number;
   instructorModelMode: InstructorModelMode;
   instructorMaxPricePerMillion: number | null;
+  metricsResetAt?: string | null;
   updatedAt: string | null;
+}
+
+export const ResetFinanceCountersModeSchema = z.enum([
+  'counters_only',
+  'restore_history',
+  'purge_test_data'
+]);
+export type ResetFinanceCountersMode = z.infer<typeof ResetFinanceCountersModeSchema>;
+
+export const ResetFinanceCountersSchema = z.object({
+  mode: ResetFinanceCountersModeSchema.default('counters_only'),
+  resetUserBalances: z.boolean().default(false),
+  confirmText: z.string().optional(),
+  dryRun: z.boolean().default(false)
+});
+export type ResetFinanceCountersInput = z.infer<typeof ResetFinanceCountersSchema>;
+
+export interface FinanceResetCounts {
+  creditTransactions: number;
+  submissions: number;
+  evaluationReports: number;
+  paperAssets: number;
+  interactiveStates: number;
+  coTeacherSessions: number;
+  coTeacherMessages: number;
+  notifications: number;
+  usersWithNonZeroBalance: number;
+}
+
+export interface FinanceResetResponse {
+  dryRun: boolean;
+  mode: ResetFinanceCountersMode;
+  metricsResetAt: string | null;
+  counts: FinanceResetCounts;
+  balancesResetCount: number;
 }
 
 export interface CreditTransactionView {
@@ -169,6 +205,7 @@ export interface RoleFinancialSummary {
 export interface TokenMetricsResponse {
   periodDays: number;
   modelFilter: string | null;
+  metricsResetAt?: string | null;
   availableModels: TokenMetricsAvailableModel[];
   summary: {
     totalEvaluations: number;

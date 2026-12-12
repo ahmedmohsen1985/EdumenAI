@@ -387,10 +387,11 @@ model PlatformBillingConfig {
   enforceCredits               Boolean  @default(false)
   creditUsdValue               Float    @default(0.002)
   markupPercent                Float    @default(30)
-  instructorModelMode          String   @default("OPEN_CATALOG")
+  instructorModelMode          String    @default("OPEN_CATALOG")
   instructorMaxPricePerMillion Float?
-  createdAt                    DateTime @default(now())
-  updatedAt                    DateTime @updatedAt
+  metricsResetAt               DateTime?
+  createdAt                    DateTime  @default(now())
+  updatedAt                    DateTime  @updatedAt
 }
 
 model ModelPricingOverride {

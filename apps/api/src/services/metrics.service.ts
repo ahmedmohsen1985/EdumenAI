@@ -1,14 +1,19 @@
-import type {
-  MetricsOperationKey,
-  OperationMetricsRow,
-  RoleFinancialSummary,
-  TokenMetricsAvailableModel,
-  TokenMetricsResponse,
-  UserConsumptionMetricsRow
+import {
+  ResetFinanceCountersSchema,
+  type FinanceResetCounts,
+  type FinanceResetResponse,
+  type MetricsOperationKey,
+  type OperationMetricsRow,
+  type RoleFinancialSummary,
+  type TokenMetricsAvailableModel,
+  type TokenMetricsResponse,
+  type UserConsumptionMetricsRow
 } from '@edumenai/shared';
 import { appCache } from '../lib/cache.js';
-import { prisma } from '../lib/prisma.js';
+import { logger } from '../lib/logger.js';
+import { prisma, TX_OPTIONS } from '../lib/prisma.js';
 import { getBillingConfig } from './credits.service.js';
+import { HttpError } from './exercise.service.js';
 import { resolveModelPricing, type ResolvedModelPricing } from './openrouter-catalog.service.js';
 
 function roundUsd(value: number): number {
@@ -72,12 +77,18 @@ export async function getTokenConsumptionMetrics(
   return appCache.getOrSet(
     `metrics:tokens:${periodDays}:${normalizedFilter || 'all'}`,
     async () => {
-      const since = new Date(Date.now() - periodDays * 24 * 60 * 60 * 1000);
+      const billing = await getBillingConfig();
+      const windowSince = new Date(Date.now() - periodDays * 24 * 60 * 60 * 1000);
+      const resetDate = billing.metricsResetAt ? new Date(billing.metricsResetAt) : null;
+      const effectiveSince =
+        resetDate && !Number.isNaN(resetDate.getTime()) && resetDate > windowSince
+          ? resetDate
+          : windowSince;
 
-      const [reports, deductions, billing] = await Promise.all([
+      const [reports, deductions] = await Promise.all([
         prisma.evaluationReport.findMany({
           where: {
-            createdAt: { gte: since },
+            createdAt: { gte: effectiveSince },
             submission: { isPreview: false }
           },
           select: {
@@ -120,7 +131,7 @@ export async function getTokenConsumptionMetrics(
         prisma.creditTransaction.findMany({
           where: {
             type: 'DEDUCTION',
-            createdAt: { gte: since }
+            createdAt: { gte: effectiveSince }
           },
           select: {
             userId: true,
@@ -144,8 +155,7 @@ export async function getTokenConsumptionMetrics(
               }
             }
           }
-        }),
-        getBillingConfig()
+        })
       ]);
 
       const availableMap = new Map<string, TokenMetricsAvailableModel>();
@@ -921,6 +931,7 @@ export async function getTokenConsumptionMetrics(
       return {
         periodDays,
         modelFilter: normalizedFilter,
+        metricsResetAt: billing.metricsResetAt ?? null,
         availableModels,
         summary: {
           totalEvaluations: opBuckets.evaluation.runs,
@@ -961,4 +972,176 @@ export async function getTokenConsumptionMetrics(
       };
     }
   );
+}
+
+async function getOperationalResetCounts(): Promise<FinanceResetCounts> {
+  const [
+    creditTransactions,
+    submissions,
+    evaluationReports,
+    paperAssets,
+    interactiveStates,
+    coTeacherSessions,
+    coTeacherMessages,
+    notifications,
+    usersWithNonZeroBalance
+  ] = await Promise.all([
+    prisma.creditTransaction.count(),
+    prisma.submission.count(),
+    prisma.evaluationReport.count(),
+    prisma.paperSubmissionAsset.count(),
+    prisma.interactiveAttemptState.count(),
+    prisma.coTeacherSession.count(),
+    prisma.coTeacherMessage.count(),
+    prisma.notification.count(),
+    prisma.user.count({ where: { creditBalance: { not: 0 } } })
+  ]);
+
+  return {
+    creditTransactions,
+    submissions,
+    evaluationReports,
+    paperAssets,
+    interactiveStates,
+    coTeacherSessions,
+    coTeacherMessages,
+    notifications,
+    usersWithNonZeroBalance
+  };
+}
+
+function zeroResetCounts(): FinanceResetCounts {
+  return {
+    creditTransactions: 0,
+    submissions: 0,
+    evaluationReports: 0,
+    paperAssets: 0,
+    interactiveStates: 0,
+    coTeacherSessions: 0,
+    coTeacherMessages: 0,
+    notifications: 0,
+    usersWithNonZeroBalance: 0
+  };
+}
+
+export async function resetFinanceCountersAdmin(
+  rawInput: unknown,
+  actorUserId?: string | null
+): Promise<FinanceResetResponse> {
+  const input = ResetFinanceCountersSchema.parse(rawInput ?? {});
+  const [counts, billing] = await Promise.all([getOperationalResetCounts(), getBillingConfig()]);
+
+  if (input.dryRun) {
+    return {
+      dryRun: true,
+      mode: input.mode,
+      metricsResetAt: billing.metricsResetAt ?? null,
+      counts,
+      balancesResetCount: input.resetUserBalances ? counts.usersWithNonZeroBalance : 0
+    };
+  }
+
+  if (input.mode === 'counters_only') {
+    const now = new Date();
+    await prisma.platformBillingConfig.upsert({
+      where: { key: 'default' },
+      create: { key: 'default', metricsResetAt: now },
+      update: { metricsResetAt: now }
+    });
+    appCache.del('billing:config');
+    appCache.delPrefix('metrics:tokens:');
+
+    logger.info(
+      { actorUserId: actorUserId ?? null, metricsResetAt: now.toISOString() },
+      '[Finance] Reset analytics counters baseline (non-destructive)'
+    );
+
+    return {
+      dryRun: false,
+      mode: 'counters_only',
+      metricsResetAt: now.toISOString(),
+      counts: zeroResetCounts(),
+      balancesResetCount: 0
+    };
+  }
+
+  if (input.mode === 'restore_history') {
+    await prisma.platformBillingConfig.upsert({
+      where: { key: 'default' },
+      create: { key: 'default', metricsResetAt: null },
+      update: { metricsResetAt: null }
+    });
+    appCache.del('billing:config');
+    appCache.delPrefix('metrics:tokens:');
+
+    logger.info(
+      { actorUserId: actorUserId ?? null },
+      '[Finance] Restored full historical analytics baseline'
+    );
+
+    return {
+      dryRun: false,
+      mode: 'restore_history',
+      metricsResetAt: null,
+      counts: zeroResetCounts(),
+      balancesResetCount: 0
+    };
+  }
+
+  if (input.confirmText?.trim().toUpperCase() !== 'RESET') {
+    throw new HttpError(
+      400,
+      'Type RESET to confirm purging test operational data.',
+      'CONFIRMATION_REQUIRED'
+    );
+  }
+
+  const now = new Date();
+  let balancesResetCount = 0;
+
+  await prisma.$transaction(async (tx) => {
+    await tx.creditTransaction.deleteMany({});
+    await tx.paperSubmissionAsset.deleteMany({});
+    await tx.interactiveAttemptState.deleteMany({});
+    await tx.evaluationReport.deleteMany({});
+    await tx.submission.deleteMany({});
+    await tx.coTeacherMessage.deleteMany({});
+    await tx.coTeacherSession.deleteMany({});
+    await tx.notification.deleteMany({});
+
+    if (input.resetUserBalances) {
+      const updatedUsers = await tx.user.updateMany({
+        where: { creditBalance: { not: 0 } },
+        data: { creditBalance: 0 }
+      });
+      balancesResetCount = updatedUsers.count;
+    }
+
+    await tx.platformBillingConfig.upsert({
+      where: { key: 'default' },
+      create: { key: 'default', metricsResetAt: now },
+      update: { metricsResetAt: now }
+    });
+  }, TX_OPTIONS);
+
+  appCache.del('billing:config');
+  appCache.delPrefix('metrics:tokens:');
+
+  logger.warn(
+    {
+      actorUserId: actorUserId ?? null,
+      metricsResetAt: now.toISOString(),
+      deleted: counts,
+      balancesResetCount
+    },
+    '[Finance] Purged test operational records and reset analytics counters'
+  );
+
+  return {
+    dryRun: false,
+    mode: 'purge_test_data',
+    metricsResetAt: now.toISOString(),
+    counts,
+    balancesResetCount
+  };
 }

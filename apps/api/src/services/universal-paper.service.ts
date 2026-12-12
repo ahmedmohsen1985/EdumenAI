@@ -1,5 +1,6 @@
 import type { Prisma, User } from '@prisma/client';
 import {
+  ReorderMarkSchemesSchema,
   UpsertReadingMarkSchemeSchema,
   UpsertUniversalPromptExerciseSchema,
   type ReadingMarkSchemeSection,
@@ -14,7 +15,7 @@ import { extractAndParseJson } from '../ai-gateway/evaluation.pipeline.js';
 import { invokeAiModel } from '../ai-gateway/index.js';
 import { appCache } from '../lib/cache.js';
 import { logger } from '../lib/logger.js';
-import { prisma } from '../lib/prisma.js';
+import { prisma, TX_OPTIONS } from '../lib/prisma.js';
 import { HttpError } from './exercise.service.js';
 
 export const SYSTEM_PAPER_EXERCISE_CODES: Record<UniversalPaperSkill, string> = {
@@ -899,6 +900,7 @@ function toMarkSchemeView(row: {
   examSession: string | null;
   totalMarks: number;
   isActive: boolean;
+  sortOrder: number;
   sections: unknown;
   createdAt: Date;
   updatedAt: Date;
@@ -915,6 +917,7 @@ function toMarkSchemeView(row: {
     examSession: row.examSession,
     totalMarks: row.totalMarks,
     isActive: row.isActive,
+    sortOrder: row.sortOrder,
     sections,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString()
@@ -1297,7 +1300,7 @@ export async function listReadingMarkSchemes(params: {
   const rows = await prisma.readingMarkScheme.findMany({
     where,
     include: { owner: { select: { name: true } } },
-    orderBy: [{ ownerId: 'asc' }, { createdAt: 'desc' }]
+    orderBy: [{ ownerId: 'asc' }, { sortOrder: 'asc' }, { createdAt: 'desc' }]
   });
 
   return rows.map(toMarkSchemeView);
@@ -1316,19 +1319,81 @@ export async function createReadingMarkScheme(
   ownerId: string | null
 ): Promise<ReadingMarkSchemeView> {
   const parsed = UpsertReadingMarkSchemeSchema.parse(rawInput);
-  const created = await prisma.readingMarkScheme.create({
-    data: {
-      ownerId,
-      title: parsed.title,
-      paperCode: parsed.paperCode,
-      examSession: parsed.examSession ?? null,
-      totalMarks: parsed.totalMarks,
-      isActive: parsed.isActive,
-      sections: parsed.sections as unknown as Prisma.InputJsonValue
-    },
-    include: { owner: { select: { name: true } } }
-  });
+  const created = await prisma.$transaction(async (tx) => {
+    const maxOrder = await tx.readingMarkScheme.aggregate({
+      where: { ownerId: ownerId ?? null },
+      _max: { sortOrder: true }
+    });
+
+    return tx.readingMarkScheme.create({
+      data: {
+        ownerId,
+        title: parsed.title,
+        paperCode: parsed.paperCode,
+        examSession: parsed.examSession ?? null,
+        totalMarks: parsed.totalMarks,
+        isActive: parsed.isActive,
+        sortOrder: (maxOrder._max.sortOrder ?? 0) + 1,
+        sections: parsed.sections as unknown as Prisma.InputJsonValue
+      },
+      include: { owner: { select: { name: true } } }
+    });
+  }, TX_OPTIONS);
   return toMarkSchemeView(created);
+}
+
+export async function reorderReadingMarkSchemes(
+  rawInput: unknown,
+  viewerUser: User | null,
+  isAdmin: boolean
+): Promise<ReadingMarkSchemeView[]> {
+  const input = ReorderMarkSchemesSchema.parse(rawInput ?? {});
+  const uniqueIds = Array.from(new Set(input.orderedIds));
+  const adminAccess = isAdmin || viewerUser?.role === 'ADMIN';
+
+  if (!adminAccess && viewerUser?.role !== 'INSTRUCTOR') {
+    throw new HttpError(403, 'You do not have permission to reorder Reading Mark Schemes.', 'FORBIDDEN');
+  }
+
+  await prisma.$transaction(async (tx) => {
+    const existing = await tx.readingMarkScheme.findMany({
+      where: { id: { in: uniqueIds } },
+      select: { id: true, ownerId: true }
+    });
+
+    if (!adminAccess) {
+      const hasNonOwned = existing.some((item) => item.ownerId !== viewerUser?.id);
+      if (hasNonOwned) {
+        throw new HttpError(
+          403,
+          'You can only reorder your own custom Reading Mark Schemes.',
+          'FORBIDDEN'
+        );
+      }
+    }
+
+    const existingSet = new Set(existing.map((item) => item.id));
+    const validIds = uniqueIds.filter((id) => existingSet.has(id));
+
+    if (validIds.length === 0) {
+      throw new HttpError(
+        400,
+        'No valid mark schemes provided for reordering.',
+        'INVALID_MARK_SCHEME_ORDER'
+      );
+    }
+
+    await Promise.all(
+      validIds.map((id, idx) =>
+        tx.readingMarkScheme.update({
+          where: { id },
+          data: { sortOrder: idx + 1 }
+        })
+      )
+    );
+  }, TX_OPTIONS);
+
+  return listReadingMarkSchemes({ viewerUser, isAdmin, onlyActive: false });
 }
 
 export async function updateReadingMarkScheme(

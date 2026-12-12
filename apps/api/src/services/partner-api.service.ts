@@ -381,7 +381,7 @@ export async function getPartnerCatalog(owner: User): Promise<PartnerCatalogPayl
         examSession: true,
         totalMarks: true
       },
-      orderBy: [{ ownerId: 'asc' }, { createdAt: 'desc' }]
+      orderBy: [{ ownerId: 'asc' }, { sortOrder: 'asc' }, { createdAt: 'desc' }]
     })
   ]);
 

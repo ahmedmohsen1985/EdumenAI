@@ -249,6 +249,21 @@ export async function deleteMarkScheme(
   return unwrap<{ deleted: boolean; id: string }>(res);
 }
 
+export async function reorderMarkSchemes(
+  scope: MarkSchemeScope,
+  orderedIds: string[]
+): Promise<ReadingMarkSchemeView[]> {
+  const res = await scopedFetch<unknown>(
+    scope,
+    `/api/paper-grader/${scope}/mark-schemes/reorder`,
+    {
+      method: 'PUT',
+      body: JSON.stringify({ orderedIds })
+    }
+  );
+  return unwrap<ReadingMarkSchemeView[]>(res);
+}
+
 export async function extractMarkSchemeFromPdf(
   scope: MarkSchemeScope,
   pdfFile: File

@@ -19,6 +19,7 @@ import {
   extractReadingMarkSchemeFromPdf,
   listReadingMarkSchemes,
   listUniversalPromptExercises,
+  reorderReadingMarkSchemes,
   updateReadingMarkScheme,
   updateUniversalPromptExercise
 } from '../services/universal-paper.service.js';
@@ -300,6 +301,20 @@ router.post(
 );
 
 router.put(
+  '/admin/mark-schemes/reorder',
+  adminAuthMiddleware,
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const authUser = res.locals.authUser as User | undefined;
+      const data = await reorderReadingMarkSchemes(req.body, authUser ?? null, true);
+      res.json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.put(
   '/admin/mark-schemes/:id',
   adminAuthMiddleware,
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
@@ -385,6 +400,24 @@ router.post(
       const ownerId = authUser.role === 'ADMIN' ? null : authUser.id;
       const data = await createReadingMarkScheme(req.body, ownerId);
       res.status(201).json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.put(
+  '/instructor/mark-schemes/reorder',
+  requireRole('INSTRUCTOR', 'ADMIN'),
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const authUser = res.locals.authUser as User;
+      const data = await reorderReadingMarkSchemes(
+        req.body,
+        authUser,
+        authUser.role === 'ADMIN'
+      );
+      res.json({ success: true, data });
     } catch (err) {
       next(err);
     }

@@ -83,11 +83,17 @@ export const ReadingMarkSchemeViewSchema = z.object({
   examSession: z.string().nullable().optional(),
   totalMarks: z.number().int().positive(),
   isActive: z.boolean(),
+  sortOrder: z.number().int().default(0),
   sections: z.array(ReadingMarkSchemeSectionSchema),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime()
 });
 export type ReadingMarkSchemeView = z.infer<typeof ReadingMarkSchemeViewSchema>;
+
+export const ReorderMarkSchemesSchema = z.object({
+  orderedIds: z.array(z.string().min(1)).min(1).max(500)
+});
+export type ReorderMarkSchemes = z.infer<typeof ReorderMarkSchemesSchema>;
 
 export const UpsertReadingMarkSchemeSchema = z.object({
   title: z.string().trim().min(1).max(200),

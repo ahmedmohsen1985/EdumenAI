@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   ReadingMarkSchemeQuestion,
   ReadingMarkSchemeSection,
@@ -8,20 +8,42 @@ import type {
   UpsertReadingMarkScheme
 } from '@edumenai/shared';
 import {
+  closestCenter,
+  DndContext,
+  DragOverlay,
+  KeyboardSensor,
+  PointerSensor,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+  type DragStartEvent
+} from '@dnd-kit/core';
+import {
+  arrayMove,
+  SortableContext,
+  sortableKeyboardCoordinates,
+  useSortable,
+  verticalListSortingStrategy
+} from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
+import {
   AlertCircle,
   BookOpen,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  ChevronUp,
   Copy,
   FileUp,
+  GripVertical,
   Loader2,
   Lock,
   Plus,
   RefreshCw,
   Save,
   Sparkles,
-  Trash2
+  Trash2,
+  X
 } from 'lucide-react';
 import {
   createMarkScheme,
@@ -29,12 +51,21 @@ import {
   extractMarkSchemeFromPdf,
   fetchMarkSchemes,
   type MarkSchemeScope,
+  reorderMarkSchemes,
   updateMarkScheme
 } from '../../lib/paper-grader-api';
 
 interface MarkSchemesManagerProps {
   scope: MarkSchemeScope;
 }
+
+type SchemeSkillFilter = 'ALL' | 'READING' | 'LISTENING';
+
+const SKILL_FILTERS: ReadonlyArray<{ id: SchemeSkillFilter; label: string }> = [
+  { id: 'ALL', label: 'All' },
+  { id: 'READING', label: 'Reading' },
+  { id: 'LISTENING', label: 'Listening' }
+];
 
 const QUESTION_TYPES: Array<{ value: ReadingMarkSchemeQuestion['questionType']; label: string }> = [
   { value: 'short_answer', label: 'Short Answer' },
@@ -44,6 +75,45 @@ const QUESTION_TYPES: Array<{ value: ReadingMarkSchemeQuestion['questionType']; 
   { value: 'inference', label: 'Inference / Explain' },
   { value: 'list', label: 'List / Identify' }
 ];
+
+function isListeningMarkScheme(ms: ReadingMarkSchemeView): boolean {
+  const code = ms.paperCode.toUpperCase();
+  const title = ms.title.toUpperCase();
+  if (code.includes('9280/L') || code.includes('9280L') || title.includes('LISTENING')) {
+    return true;
+  }
+  return ms.sections.some((s) => /^task\d+/i.test(s.exerciseCode));
+}
+
+function matchesSchemeSkillFilter(
+  ms: ReadingMarkSchemeView,
+  filter: SchemeSkillFilter
+): boolean {
+  if (filter === 'ALL') return true;
+  const listening = isListeningMarkScheme(ms);
+  return filter === 'LISTENING' ? listening : !listening;
+}
+
+function canReorderScheme(scope: MarkSchemeScope, scheme: ReadingMarkSchemeView): boolean {
+  return scope === 'admin' || Boolean(scheme.ownerId);
+}
+
+function mergeFilteredSchemeOrder(
+  allSchemes: ReadingMarkSchemeView[],
+  skillFilter: SchemeSkillFilter,
+  scope: MarkSchemeScope,
+  nextReorderableFiltered: ReadingMarkSchemeView[]
+): ReadingMarkSchemeView[] {
+  let idx = 0;
+  return allSchemes.map((scheme) => {
+    if (!canReorderScheme(scope, scheme) || !matchesSchemeSkillFilter(scheme, skillFilter)) {
+      return scheme;
+    }
+    const replacement = nextReorderableFiltered[idx];
+    idx += 1;
+    return replacement ?? scheme;
+  });
+}
 
 function createEmptyDraft(): UpsertReadingMarkScheme {
   return {
@@ -97,8 +167,254 @@ function toDraftFromView(view: ReadingMarkSchemeView): UpsertReadingMarkScheme {
   };
 }
 
+interface SchemeCardBodyProps {
+  scheme: ReadingMarkSchemeView;
+  isSelected: boolean;
+  isOfficial: boolean;
+  controls?: React.ReactNode;
+}
+
+function SchemeCardBody({
+  scheme,
+  isSelected,
+  isOfficial,
+  controls
+}: SchemeCardBodyProps): React.ReactElement {
+  const isListening = isListeningMarkScheme(scheme);
+
+  return (
+    <div className="min-w-0 space-y-2">
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex min-w-0 flex-1 items-start gap-2">
+          {controls}
+          <span className="min-w-0 flex-1 break-words text-sm font-bold leading-snug">
+            {scheme.title}
+          </span>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1">
+          {!scheme.isActive && (
+            <span
+              className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                isSelected ? 'bg-white/20 text-white' : 'bg-zinc-200 text-zinc-700'
+              }`}
+            >
+              Inactive
+            </span>
+          )}
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+        <span
+          className={`max-w-full truncate rounded-full px-2 py-0.5 font-mono font-semibold ${
+            isSelected ? 'bg-white/15 text-white' : 'bg-zinc-100 text-zinc-700'
+          }`}
+          title={scheme.paperCode}
+        >
+          {scheme.paperCode}
+        </span>
+        <span
+          className={`rounded-full px-2 py-0.5 font-medium ${
+            isSelected
+              ? 'bg-brand-gold/25 text-amber-100'
+              : 'bg-zinc-100 text-zinc-700'
+          }`}
+        >
+          {isListening ? 'Listening' : 'Reading'}
+        </span>
+        <span
+          className={`rounded-full px-2 py-0.5 font-medium ${
+            isOfficial
+              ? isSelected
+                ? 'bg-emerald-500/25 text-emerald-200'
+                : 'bg-emerald-50 text-emerald-800'
+              : isSelected
+              ? 'bg-sky-500/25 text-sky-200'
+              : 'bg-sky-50 text-sky-800'
+          }`}
+        >
+          {isOfficial ? 'Official' : scheme.ownerName || 'Private'}
+        </span>
+        <span className={isSelected ? 'text-zinc-300' : 'text-zinc-500'}>
+          · {scheme.totalMarks} marks
+        </span>
+      </div>
+    </div>
+  );
+}
+
+interface SortableSchemeCardProps {
+  scheme: ReadingMarkSchemeView;
+  isSelected: boolean;
+  reorderIndex: number;
+  reorderTotal: number;
+  isSavingOrder: boolean;
+  onSelect: (scheme: ReadingMarkSchemeView) => void;
+  onMoveStep: (id: string, direction: 'prev' | 'next') => void;
+}
+
+function SortableSchemeCard({
+  scheme,
+  isSelected,
+  reorderIndex,
+  reorderTotal,
+  isSavingOrder,
+  onSelect,
+  onMoveStep
+}: SortableSchemeCardProps): React.ReactElement {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+    id: scheme.id,
+    disabled: isSavingOrder
+  });
+
+  // Only dnd-kit owns transform/transition on this outer wrapper.
+  const style: React.CSSProperties = {
+    transform: CSS.Transform.toString(transform),
+    transition
+  };
+
+  const isOfficial = !scheme.ownerId;
+
+  return (
+    <div ref={setNodeRef} style={style}>
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={() => onSelect(scheme)}
+        onKeyDown={(e) => {
+          if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+            e.preventDefault();
+            onSelect(scheme);
+          }
+        }}
+        className={`w-full cursor-pointer rounded-2xl border p-3 text-left transition-colors sm:p-3.5 ${
+          isDragging
+            ? 'border-dashed border-zinc-400 bg-white/80 opacity-40 ring-2 ring-zinc-400/60'
+            : isSelected
+            ? 'border-brand-navy bg-brand-navy text-white shadow-sm'
+            : 'border-zinc-900/[0.08] bg-white/75 text-zinc-900 hover:bg-white'
+        }`}
+      >
+        <SchemeCardBody
+          scheme={scheme}
+          isSelected={isSelected}
+          isOfficial={isOfficial}
+          controls={
+            <div className="flex shrink-0 items-center gap-1 pt-0.5">
+              <button
+                type="button"
+                {...attributes}
+                {...listeners}
+                disabled={isSavingOrder}
+                onClick={(e) => e.stopPropagation()}
+                title="Drag to reorder"
+                aria-label={`Drag to reorder ${scheme.title}`}
+                className={`inline-flex h-6 w-6 cursor-grab items-center justify-center rounded-md border transition-colors active:cursor-grabbing disabled:cursor-not-allowed disabled:opacity-45 ${
+                  isSelected
+                    ? 'border-white/20 bg-white/10 text-white/80 hover:bg-white/20 hover:text-white'
+                    : 'border-zinc-200/80 bg-white text-zinc-400 hover:border-zinc-300 hover:text-zinc-700'
+                }`}
+              >
+                <GripVertical className="h-3.5 w-3.5" />
+              </button>
+              {reorderTotal > 1 && (
+                <div
+                  className={`inline-flex items-center rounded-md border p-0.5 ${
+                    isSelected
+                      ? 'border-white/20 bg-white/10'
+                      : 'border-zinc-200/80 bg-white/80'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    disabled={reorderIndex === 0 || isSavingOrder}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onMoveStep(scheme.id, 'prev');
+                    }}
+                    title="Move up"
+                    aria-label={`Move ${scheme.title} up`}
+                    className={`rounded p-0.5 transition-colors disabled:cursor-not-allowed disabled:opacity-35 ${
+                      isSelected
+                        ? 'text-white/85 hover:bg-white/15'
+                        : 'text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900'
+                    }`}
+                  >
+                    <ChevronUp className="h-3 w-3" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={reorderIndex === reorderTotal - 1 || isSavingOrder}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onMoveStep(scheme.id, 'next');
+                    }}
+                    title="Move down"
+                    aria-label={`Move ${scheme.title} down`}
+                    className={`rounded p-0.5 transition-colors disabled:cursor-not-allowed disabled:opacity-35 ${
+                      isSelected
+                        ? 'text-white/85 hover:bg-white/15'
+                        : 'text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900'
+                    }`}
+                  >
+                    <ChevronDown className="h-3 w-3" />
+                  </button>
+                </div>
+              )}
+            </div>
+          }
+        />
+      </div>
+    </div>
+  );
+}
+
+interface StaticSchemeCardProps {
+  scheme: ReadingMarkSchemeView;
+  isSelected: boolean;
+  onSelect: (scheme: ReadingMarkSchemeView) => void;
+}
+
+function StaticSchemeCard({
+  scheme,
+  isSelected,
+  onSelect
+}: StaticSchemeCardProps): React.ReactElement {
+  return (
+    <button
+      type="button"
+      onClick={() => onSelect(scheme)}
+      className={`w-full rounded-2xl border p-3 text-left transition-colors sm:p-3.5 ${
+        isSelected
+          ? 'border-brand-navy bg-brand-navy text-white shadow-sm'
+          : 'border-zinc-900/[0.08] bg-white/70 text-zinc-900 hover:bg-white'
+      }`}
+    >
+      <SchemeCardBody
+        scheme={scheme}
+        isSelected={isSelected}
+        isOfficial={!scheme.ownerId}
+        controls={
+          <span
+            title="Official schemes cannot be reordered by instructors"
+            className={`mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border ${
+              isSelected
+                ? 'border-white/20 bg-white/10 text-white/80'
+                : 'border-zinc-200/80 bg-zinc-50 text-zinc-400'
+            }`}
+          >
+            <Lock className="h-3 w-3" />
+          </span>
+        }
+      />
+    </button>
+  );
+}
+
 export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.ReactElement {
   const [schemes, setSchemes] = useState<ReadingMarkSchemeView[]>([]);
+  const [skillFilter, setSkillFilter] = useState<SchemeSkillFilter>('ALL');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [isCreating, setIsCreating] = useState<boolean>(false);
   const [draft, setDraft] = useState<UpsertReadingMarkScheme>(createEmptyDraft());
@@ -111,7 +427,27 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
   const [error, setError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
+  // Drag-and-drop & quick-move ordering state
+  const [activeDragId, setActiveDragId] = useState<string | null>(null);
+  const [isSavingOrder, setIsSavingOrder] = useState<boolean>(false);
+  const [orderSavedTick, setOrderSavedTick] = useState<boolean>(false);
+  const [orderError, setOrderError] = useState<string | null>(null);
+  const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   const pdfInputRef = useRef<HTMLInputElement | null>(null);
+
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
+  );
+
+  useEffect(() => {
+    return () => {
+      if (savedTimerRef.current) {
+        clearTimeout(savedTimerRef.current);
+      }
+    };
+  }, []);
 
   const loadSchemes = useCallback(async () => {
     setIsLoading(true);
@@ -136,6 +472,49 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
     void loadSchemes();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scope]);
+
+  const countsBySkill = useMemo(() => {
+    let reading = 0;
+    let listening = 0;
+    for (const s of schemes) {
+      if (isListeningMarkScheme(s)) {
+        listening += 1;
+      } else {
+        reading += 1;
+      }
+    }
+    return {
+      ALL: schemes.length,
+      READING: reading,
+      LISTENING: listening
+    };
+  }, [schemes]);
+
+  const filteredSchemes = useMemo(
+    () => schemes.filter((s) => matchesSchemeSkillFilter(s, skillFilter)),
+    [schemes, skillFilter]
+  );
+
+  const reorderableFilteredSchemes = useMemo(
+    () => filteredSchemes.filter((s) => canReorderScheme(scope, s)),
+    [filteredSchemes, scope]
+  );
+
+  const reorderIndexById = useMemo(() => {
+    const map = new Map<string, number>();
+    reorderableFilteredSchemes.forEach((s, idx) => {
+      map.set(s.id, idx);
+    });
+    return map;
+  }, [reorderableFilteredSchemes]);
+
+  const activeDraggedScheme = useMemo(
+    () =>
+      activeDragId
+        ? reorderableFilteredSchemes.find((s) => s.id === activeDragId) ?? null
+        : null,
+    [activeDragId, reorderableFilteredSchemes]
+  );
 
   const selectedScheme = schemes.find((s) => s.id === selectedId) ?? null;
   const isOfficialLocked =
@@ -168,6 +547,77 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
     setExpandedSections({ 0: true });
     setError(null);
     setStatusMessage('Cloned official mark scheme as a new private draft. Edit and save below.');
+  };
+
+  const commitOrder = async (
+    nextReorderableFiltered: ReadingMarkSchemeView[]
+  ): Promise<void> => {
+    if (isSavingOrder) return;
+    const previous = schemes;
+    const merged = mergeFilteredSchemeOrder(
+      schemes,
+      skillFilter,
+      scope,
+      nextReorderableFiltered
+    );
+    const orderedIds = merged
+      .filter((item) => canReorderScheme(scope, item))
+      .map((item) => item.id);
+
+    if (orderedIds.length === 0) return;
+
+    setSchemes(merged);
+    setIsSavingOrder(true);
+    setOrderError(null);
+    setOrderSavedTick(false);
+    if (savedTimerRef.current) {
+      clearTimeout(savedTimerRef.current);
+      savedTimerRef.current = null;
+    }
+
+    try {
+      const updatedList = await reorderMarkSchemes(scope, orderedIds);
+      setSchemes(updatedList);
+      setOrderSavedTick(true);
+      savedTimerRef.current = setTimeout(() => {
+        setOrderSavedTick(false);
+      }, 2200);
+    } catch (err: unknown) {
+      setSchemes(previous);
+      setOrderError(err instanceof Error ? err.message : 'Failed to save mark scheme order.');
+    } finally {
+      setIsSavingOrder(false);
+    }
+  };
+
+  const handleDragStart = (event: DragStartEvent): void => {
+    setActiveDragId(String(event.active.id));
+  };
+
+  const handleDragCancel = (): void => {
+    setActiveDragId(null);
+  };
+
+  const handleDragEnd = (event: DragEndEvent): void => {
+    setActiveDragId(null);
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+
+    const oldIndex = reorderableFilteredSchemes.findIndex((s) => s.id === String(active.id));
+    const newIndex = reorderableFilteredSchemes.findIndex((s) => s.id === String(over.id));
+    if (oldIndex === -1 || newIndex === -1 || oldIndex === newIndex) return;
+
+    const reordered = arrayMove(reorderableFilteredSchemes, oldIndex, newIndex);
+    void commitOrder(reordered);
+  };
+
+  const handleMoveStep = (id: string, direction: 'prev' | 'next'): void => {
+    const idx = reorderableFilteredSchemes.findIndex((s) => s.id === id);
+    if (idx === -1) return;
+    const targetIdx = direction === 'prev' ? idx - 1 : idx + 1;
+    if (targetIdx < 0 || targetIdx >= reorderableFilteredSchemes.length) return;
+    const reordered = arrayMove(reorderableFilteredSchemes, idx, targetIdx);
+    void commitOrder(reordered);
   };
 
   const handleExtractPdf = async (file: File): Promise<void> => {
@@ -300,7 +750,11 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
       let saved: ReadingMarkSchemeView;
       if (isCreating || !selectedId) {
         saved = await createMarkScheme(scope, payload);
-        setSchemes((prev) => [saved, ...prev]);
+        const refreshed = await fetchMarkSchemes(scope).catch(() => [...schemes, saved]);
+        setSchemes(refreshed);
+        if (!matchesSchemeSkillFilter(saved, skillFilter)) {
+          setSkillFilter('ALL');
+        }
         setIsCreating(false);
         setSelectedId(saved.id);
         setDraft(toDraftFromView(saved));
@@ -343,12 +797,12 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
   };
 
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-6">
       {/* Header & Top Actions */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
+      <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+        <div className="min-w-0 flex-1">
           <h2 className="text-lg font-bold tracking-tight text-zinc-950">
-            Reading & Listening Mark Schemes Library
+            Reading &amp; Listening Mark Schemes Library
           </h2>
           <p className="mt-0.5 text-sm text-zinc-600">
             {scope === 'admin'
@@ -372,7 +826,7 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
             type="button"
             disabled={isExtracting}
             onClick={() => pdfInputRef.current?.click()}
-            className="glass-btn-secondary inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold"
+            className="glass-btn-secondary inline-flex w-full items-center justify-center gap-2 rounded-full px-4 py-2 text-xs font-semibold sm:w-auto"
           >
             {isExtracting ? (
               <>
@@ -381,7 +835,7 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
               </>
             ) : (
               <>
-                <FileUp className="h-3.5 w-3.5 text-emerald-700" />
+                <FileUp className="h-3.5 w-3.5 shrink-0 text-emerald-700" />
                 Upload MS PDF (Auto-Extract)
               </>
             )}
@@ -390,9 +844,9 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
           <button
             type="button"
             onClick={startNewScheme}
-            className="glass-btn-primary inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold"
+            className="glass-btn-primary inline-flex flex-1 items-center justify-center gap-2 rounded-full px-4 py-2 text-xs font-semibold sm:flex-initial"
           >
-            <Plus className="h-3.5 w-3.5" />
+            <Plus className="h-3.5 w-3.5 shrink-0" />
             New Mark Scheme
           </button>
 
@@ -401,7 +855,7 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
             onClick={() => void loadSchemes()}
             disabled={isLoading}
             title="Refresh mark schemes"
-            className="glass-btn-secondary !rounded-full !px-3.5 !py-2 text-xs"
+            className="glass-btn-secondary inline-flex items-center justify-center gap-1.5 !rounded-full !px-3.5 !py-2 text-xs"
           >
             <RefreshCw className={`h-3.5 w-3.5 shrink-0 ${isLoading ? 'animate-spin' : ''}`} />
             <span>Refresh</span>
@@ -410,106 +864,193 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
       </div>
 
       {error && (
-        <div className="flex items-start gap-2.5 rounded-2xl border border-rose-200 bg-rose-50/90 px-4 py-3 text-sm text-rose-800">
+        <div className="flex min-w-0 items-start gap-2.5 rounded-2xl border border-rose-200 bg-rose-50/90 px-4 py-3 text-sm text-rose-800">
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
-          <span>{error}</span>
+          <span className="min-w-0 break-words">{error}</span>
         </div>
       )}
 
       {statusMessage && (
-        <div className="flex items-start gap-2.5 rounded-2xl border border-emerald-200 bg-emerald-50/90 px-4 py-3 text-sm text-emerald-900">
+        <div className="flex min-w-0 items-start gap-2.5 rounded-2xl border border-emerald-200 bg-emerald-50/90 px-4 py-3 text-sm text-emerald-900">
           <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
-          <span>{statusMessage}</span>
+          <span className="min-w-0 break-words">{statusMessage}</span>
         </div>
       )}
 
       {/* Main Split View: Left list + Right editor */}
-      <div className="grid gap-6 lg:grid-cols-[320px_1fr]">
+      <div className="grid min-w-0 gap-6 lg:grid-cols-[340px_minmax(0,1fr)]">
         {/* Left List */}
-        <div className="glass-card space-y-2.5 rounded-3xl p-4">
-          <div className="flex items-center justify-between px-1 pb-1">
+        <div className="glass-card min-w-0 space-y-3 rounded-3xl p-3.5 sm:p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
             <span className="text-xs font-semibold uppercase tracking-wider text-zinc-500">
-              Saved Schemes ({schemes.length})
+              Saved Schemes ({filteredSchemes.length}
+              {skillFilter !== 'ALL' ? ` of ${schemes.length}` : ''})
             </span>
+
+            {isSavingOrder ? (
+              <span className="inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-white/85 px-2 py-0.5 text-[11px] font-medium text-zinc-700">
+                <Loader2 className="h-3 w-3 animate-spin" />
+                Saving order...
+              </span>
+            ) : orderSavedTick ? (
+              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50/90 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
+                <CheckCircle2 className="h-3 w-3" />
+                Order saved
+              </span>
+            ) : null}
           </div>
+
+          {/* All / Reading / Listening Filter Pills */}
+          <div
+            role="tablist"
+            aria-label="Filter mark schemes by skill"
+            className="flex flex-wrap items-center gap-1.5"
+          >
+            {SKILL_FILTERS.map((tab) => {
+              const active = skillFilter === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setSkillFilter(tab.id)}
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold transition-colors ${
+                    active
+                      ? 'border-brand-navy bg-brand-navy text-white shadow-sm'
+                      : 'border-zinc-200/90 bg-white/75 text-zinc-700 hover:bg-white'
+                  }`}
+                >
+                  <span>{tab.label}</span>
+                  <span
+                    className={`rounded-full px-1.5 py-0.2 text-[10px] ${
+                      active ? 'bg-white/20 text-white' : 'bg-zinc-100 text-zinc-600'
+                    }`}
+                  >
+                    {countsBySkill[tab.id]}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {orderError && (
+            <div
+              role="alert"
+              className="flex items-start justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50/90 px-3 py-2 text-xs text-rose-800"
+            >
+              <div className="flex min-w-0 items-start gap-1.5">
+                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-600" />
+                <span className="min-w-0 break-words">{orderError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setOrderError(null)}
+                aria-label="Dismiss order error"
+                className="shrink-0 rounded p-0.5 hover:bg-rose-100"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
+          {reorderableFilteredSchemes.length > 1 && (
+            <p className="flex items-center gap-1.5 px-1 text-[11px] text-zinc-500">
+              <GripVertical className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+              <span>
+                {scope === 'instructor'
+                  ? 'Drag or use arrows to reorder your private schemes.'
+                  : 'Drag or use arrows to reorder schemes.'}
+              </span>
+            </p>
+          )}
 
           {isLoading ? (
             <div className="flex items-center justify-center py-12 text-xs text-zinc-500">
               <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Loading schemes...
             </div>
-          ) : schemes.length === 0 ? (
+          ) : filteredSchemes.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-zinc-300 px-4 py-8 text-center text-xs text-zinc-500">
-              No Reading or Listening mark schemes yet. Upload an official MS PDF or create one manually.
+              {schemes.length === 0
+                ? 'No Reading or Listening mark schemes yet. Upload an official MS PDF or create one manually.'
+                : `No ${skillFilter.toLowerCase()} mark schemes match this filter.`}
             </div>
           ) : (
-            <div className="space-y-2">
-              {schemes.map((scheme) => {
-                const isSelected = !isCreating && selectedId === scheme.id;
-                const isOfficial = !scheme.ownerId;
-                return (
-                  <button
-                    key={scheme.id}
-                    type="button"
-                    onClick={() => selectScheme(scheme)}
-                    className={`w-full rounded-2xl border p-3.5 text-left transition ${
-                      isSelected
-                        ? 'border-brand-navy bg-brand-navy text-white shadow-sm'
-                        : 'border-zinc-900/[0.08] bg-white/70 text-zinc-900 hover:bg-white'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <span className="text-sm font-bold leading-snug">{scheme.title}</span>
-                      {!scheme.isActive && (
-                        <span
-                          className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                            isSelected ? 'bg-white/20 text-white' : 'bg-zinc-200 text-zinc-700'
-                          }`}
-                        >
-                          Inactive
+            <DndContext
+              sensors={sensors}
+              collisionDetection={closestCenter}
+              onDragStart={handleDragStart}
+              onDragEnd={handleDragEnd}
+              onDragCancel={handleDragCancel}
+            >
+              <SortableContext
+                items={reorderableFilteredSchemes.map((s) => s.id)}
+                strategy={verticalListSortingStrategy}
+              >
+                <div className="space-y-2">
+                  {filteredSchemes.map((scheme) => {
+                    const isSelected = !isCreating && selectedId === scheme.id;
+                    if (!canReorderScheme(scope, scheme)) {
+                      return (
+                        <StaticSchemeCard
+                          key={scheme.id}
+                          scheme={scheme}
+                          isSelected={isSelected}
+                          onSelect={selectScheme}
+                        />
+                      );
+                    }
+                    const reorderIdx = reorderIndexById.get(scheme.id) ?? 0;
+                    return (
+                      <SortableSchemeCard
+                        key={scheme.id}
+                        scheme={scheme}
+                        isSelected={isSelected}
+                        reorderIndex={reorderIdx}
+                        reorderTotal={reorderableFilteredSchemes.length}
+                        isSavingOrder={isSavingOrder}
+                        onSelect={selectScheme}
+                        onMoveStep={handleMoveStep}
+                      />
+                    );
+                  })}
+                </div>
+              </SortableContext>
+
+              <DragOverlay
+                dropAnimation={{
+                  duration: 180,
+                  easing: 'cubic-bezier(0.22, 1, 0.36, 1)'
+                }}
+              >
+                {activeDraggedScheme ? (
+                  <div className="scale-[1.02] rounded-2xl border border-brand-navy/25 bg-white/95 p-3.5 text-zinc-900 shadow-2xl ring-2 ring-brand-navy/15">
+                    <SchemeCardBody
+                      scheme={activeDraggedScheme}
+                      isSelected={false}
+                      isOfficial={!activeDraggedScheme.ownerId}
+                      controls={
+                        <span className="mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-zinc-200 bg-zinc-50 text-zinc-500">
+                          <GripVertical className="h-3.5 w-3.5" />
                         </span>
-                      )}
-                    </div>
-                    <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
-                      <span
-                        className={`rounded-full px-2 py-0.5 font-mono font-semibold ${
-                          isSelected ? 'bg-white/15 text-white' : 'bg-zinc-100 text-zinc-700'
-                        }`}
-                      >
-                        {scheme.paperCode}
-                      </span>
-                      <span
-                        className={`rounded-full px-2 py-0.5 font-medium ${
-                          isOfficial
-                            ? isSelected
-                              ? 'bg-emerald-500/25 text-emerald-200'
-                              : 'bg-emerald-50 text-emerald-800'
-                            : isSelected
-                            ? 'bg-sky-500/25 text-sky-200'
-                            : 'bg-sky-50 text-sky-800'
-                        }`}
-                      >
-                        {isOfficial ? 'Official' : scheme.ownerName || 'Private'}
-                      </span>
-                      <span className={isSelected ? 'text-zinc-300' : 'text-zinc-500'}>
-                        · {scheme.totalMarks} marks
-                      </span>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
+                      }
+                    />
+                  </div>
+                ) : null}
+              </DragOverlay>
+            </DndContext>
           )}
         </div>
 
         {/* Right Editor */}
-        <div className="glass-card space-y-5 rounded-3xl p-6">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-900/[0.06] pb-4">
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-navy text-white">
+        <div className="glass-card min-w-0 space-y-5 rounded-3xl p-4 sm:p-6">
+          <div className="flex flex-col gap-3 border-b border-zinc-900/[0.06] pb-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+            <div className="flex min-w-0 flex-1 items-start gap-2.5 sm:items-center">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-navy text-white">
                 <BookOpen className="h-4 w-4" />
               </div>
-              <div>
-                <h3 className="text-base font-bold text-zinc-950">
+              <div className="min-w-0 flex-1">
+                <h3 className="break-words text-base font-bold text-zinc-950">
                   {isCreating
                     ? 'New Mark Scheme Draft'
                     : selectedScheme?.title || 'Edit Mark Scheme'}
@@ -522,14 +1063,14 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
               {isOfficialLocked && selectedScheme && (
                 <button
                   type="button"
                   onClick={() => cloneOfficialScheme(selectedScheme)}
-                  className="glass-btn-secondary inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold"
+                  className="glass-btn-secondary inline-flex flex-1 items-center justify-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold sm:flex-initial"
                 >
-                  <Copy className="h-3.5 w-3.5" />
+                  <Copy className="h-3.5 w-3.5 shrink-0" />
                   Clone to Customize
                 </button>
               )}
@@ -539,7 +1080,7 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
                   type="button"
                   disabled={deletingId === selectedScheme.id}
                   onClick={() => void handleDelete(selectedScheme)}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-full border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
                 >
                   {deletingId === selectedScheme.id ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -555,7 +1096,7 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
                   type="button"
                   disabled={isSaving || !draft.title.trim() || !draft.paperCode.trim()}
                   onClick={() => void handleSave()}
-                  className="glass-btn-primary inline-flex items-center gap-1.5 rounded-full px-5 py-2 text-xs font-semibold disabled:opacity-50"
+                  className="glass-btn-primary inline-flex flex-1 items-center justify-center gap-1.5 rounded-full px-5 py-2 text-xs font-semibold disabled:opacity-50 sm:flex-initial"
                 >
                   {isSaving ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -569,9 +1110,9 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
           </div>
 
           {isOfficialLocked && (
-            <div className="flex items-center gap-2 rounded-2xl border border-amber-200 bg-amber-50/90 px-4 py-2.5 text-xs text-amber-900">
-              <Lock className="h-3.5 w-3.5 shrink-0" />
-              <span>
+            <div className="flex items-start gap-2 rounded-2xl border border-amber-200 bg-amber-50/90 px-4 py-2.5 text-xs text-amber-900 sm:items-center">
+              <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 sm:mt-0" />
+              <span className="min-w-0 break-words">
                 Official schemes are managed by Platform Admins. Click{' '}
                 <strong>Clone to Customize</strong> if you want your own editable version.
               </span>
@@ -579,8 +1120,8 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
           )}
 
           {/* Paper Metadata */}
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="sm:col-span-2">
+          <div className="grid min-w-0 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-4">
+            <div className="min-w-0 sm:col-span-2">
               <label className="mb-1 block text-xs font-semibold text-zinc-700">
                 Scheme Title
               </label>
@@ -590,11 +1131,11 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
                 value={draft.title}
                 onChange={(e) => setDraft((p) => ({ ...p, title: e.target.value }))}
                 placeholder="Oxford AQA 9280/R or 9280/L — June 2026"
-                className="w-full rounded-xl border border-zinc-900/10 bg-white/80 px-3 py-2 text-sm text-zinc-950 outline-none focus:border-brand-gold disabled:bg-zinc-100"
+                className="w-full min-w-0 rounded-xl border border-zinc-900/10 bg-white/80 px-3 py-2 text-sm text-zinc-950 outline-none focus:border-brand-gold disabled:bg-zinc-100"
               />
             </div>
 
-            <div>
+            <div className="min-w-0">
               <label className="mb-1 block text-xs font-semibold text-zinc-700">
                 Paper Code
               </label>
@@ -604,11 +1145,11 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
                 value={draft.paperCode}
                 onChange={(e) => setDraft((p) => ({ ...p, paperCode: e.target.value }))}
                 placeholder="Jun26/9280/R or Jun26/9280/L"
-                className="w-full rounded-xl border border-zinc-900/10 bg-white/80 px-3 py-2 font-mono text-sm text-zinc-950 outline-none focus:border-brand-gold disabled:bg-zinc-100"
+                className="w-full min-w-0 rounded-xl border border-zinc-900/10 bg-white/80 px-3 py-2 font-mono text-sm text-zinc-950 outline-none focus:border-brand-gold disabled:bg-zinc-100"
               />
             </div>
 
-            <div>
+            <div className="min-w-0">
               <label className="mb-1 block text-xs font-semibold text-zinc-700">
                 Exam Session
               </label>
@@ -618,13 +1159,13 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
                 value={draft.examSession ?? ''}
                 onChange={(e) => setDraft((p) => ({ ...p, examSession: e.target.value }))}
                 placeholder="June 2026"
-                className="w-full rounded-xl border border-zinc-900/10 bg-white/80 px-3 py-2 text-sm text-zinc-950 outline-none focus:border-brand-gold disabled:bg-zinc-100"
+                className="w-full min-w-0 rounded-xl border border-zinc-900/10 bg-white/80 px-3 py-2 text-sm text-zinc-950 outline-none focus:border-brand-gold disabled:bg-zinc-100"
               />
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-zinc-900/[0.06] bg-white/60 px-4 py-3">
-            <div className="flex flex-wrap items-center gap-4">
+          <div className="flex flex-col gap-3 rounded-2xl border border-zinc-900/[0.06] bg-white/60 px-3.5 py-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:px-4">
+            <div className="flex flex-wrap items-center gap-3 sm:gap-4">
               <div className="flex items-center gap-2">
                 <label className="text-xs font-semibold text-zinc-700">Total Marks:</label>
                 <input
@@ -666,8 +1207,8 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
           </div>
 
           {/* Sections & Questions */}
-          <div className="space-y-3">
-            <div className="flex items-center justify-between">
+          <div className="min-w-0 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h4 className="text-sm font-bold text-zinc-900">
                 Paper Sections ({draft.sections.length})
               </h4>
@@ -687,34 +1228,36 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
               return (
                 <div
                   key={`${sec.exerciseCode}-${secIdx}`}
-                  className="rounded-2xl border border-zinc-900/[0.08] bg-white/75"
+                  className="min-w-0 rounded-2xl border border-zinc-900/[0.08] bg-white/75"
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 sm:px-4 sm:py-3">
                     <button
                       type="button"
                       onClick={() =>
                         setExpandedSections((prev) => ({ ...prev, [secIdx]: !prev[secIdx] }))
                       }
-                      className="flex items-center gap-2 text-left"
+                      className="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-left"
                     >
                       {isOpen ? (
-                        <ChevronDown className="h-4 w-4 text-zinc-500" />
+                        <ChevronDown className="h-4 w-4 shrink-0 text-zinc-500" />
                       ) : (
-                        <ChevronRight className="h-4 w-4 text-zinc-500" />
+                        <ChevronRight className="h-4 w-4 shrink-0 text-zinc-500" />
                       )}
-                      <span className="rounded-md bg-brand-navy px-2 py-0.5 font-mono text-[11px] font-bold uppercase text-white">
+                      <span className="shrink-0 rounded-md bg-brand-navy px-2 py-0.5 font-mono text-[11px] font-bold uppercase text-white">
                         {sec.exerciseCode}
                       </span>
-                      <span className="text-sm font-bold text-zinc-900">
+                      <span className="min-w-0 break-words text-sm font-bold text-zinc-900">
                         {sec.title || sec.exerciseCode.toUpperCase()}
                       </span>
                       {sec.textTitle && (
-                        <span className="text-xs text-zinc-500">— {sec.textTitle}</span>
+                        <span className="min-w-0 break-words text-xs text-zinc-500">
+                          — {sec.textTitle}
+                        </span>
                       )}
                     </button>
 
-                    <div className="flex items-center gap-2 text-xs text-zinc-600">
-                      <span className="rounded-full bg-zinc-100 px-2.5 py-0.5 font-semibold">
+                    <div className="flex shrink-0 items-center gap-2 text-xs text-zinc-600">
+                      <span className="rounded-full bg-zinc-100 px-2.5 py-0.5 font-semibold whitespace-nowrap">
                         {sec.questions.length} Qs · {sec.maxMarks} marks
                       </span>
                       {!isOfficialLocked && draft.sections.length > 1 && (
@@ -731,9 +1274,9 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
                   </div>
 
                   {isOpen && (
-                    <div className="space-y-4 border-t border-zinc-900/[0.06] p-4">
-                      <div className="grid gap-3 sm:grid-cols-4">
-                        <div>
+                    <div className="space-y-4 border-t border-zinc-900/[0.06] p-3 sm:p-4">
+                      <div className="grid min-w-0 gap-3 sm:grid-cols-4">
+                        <div className="min-w-0">
                           <label className="mb-1 block text-[11px] font-semibold text-zinc-600">
                             Exercise Code
                           </label>
@@ -744,10 +1287,10 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
                             onChange={(e) =>
                               updateSection(secIdx, (s) => ({ ...s, exerciseCode: e.target.value }))
                             }
-                            className="w-full rounded-lg border border-zinc-900/10 bg-white px-2.5 py-1.5 font-mono text-xs outline-none disabled:bg-zinc-100"
+                            className="w-full min-w-0 rounded-lg border border-zinc-900/10 bg-white px-2.5 py-1.5 font-mono text-xs outline-none disabled:bg-zinc-100"
                           />
                         </div>
-                        <div className="sm:col-span-2">
+                        <div className="min-w-0 sm:col-span-2">
                           <label className="mb-1 block text-[11px] font-semibold text-zinc-600">
                             Section Title / Passage
                           </label>
@@ -762,10 +1305,10 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
                                 textTitle: e.target.value
                               }))
                             }
-                            className="w-full rounded-lg border border-zinc-900/10 bg-white px-2.5 py-1.5 text-xs outline-none disabled:bg-zinc-100"
+                            className="w-full min-w-0 rounded-lg border border-zinc-900/10 bg-white px-2.5 py-1.5 text-xs outline-none disabled:bg-zinc-100"
                           />
                         </div>
-                        <div>
+                        <div className="min-w-0">
                           <label className="mb-1 block text-[11px] font-semibold text-zinc-600">
                             Max Marks
                           </label>
@@ -780,20 +1323,20 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
                                 maxMarks: Number(e.target.value) || 1
                               }))
                             }
-                            className="w-full rounded-lg border border-zinc-900/10 bg-white px-2.5 py-1.5 text-xs font-semibold outline-none disabled:bg-zinc-100"
+                            className="w-full min-w-0 rounded-lg border border-zinc-900/10 bg-white px-2.5 py-1.5 text-xs font-semibold outline-none disabled:bg-zinc-100"
                           />
                         </div>
                       </div>
 
                       {/* Questions Table/Cards */}
-                      <div className="space-y-2.5">
+                      <div className="min-w-0 space-y-2.5">
                         {sec.questions.map((q, qIdx) => (
                           <div
                             key={`${secIdx}-q-${qIdx}`}
-                            className="rounded-xl border border-zinc-900/[0.07] bg-zinc-50/70 p-3"
+                            className="min-w-0 rounded-xl border border-zinc-900/[0.07] bg-zinc-50/70 p-2.5 sm:p-3"
                           >
-                            <div className="grid gap-2 sm:grid-cols-[72px_68px_1fr_130px_32px]">
-                              <div>
+                            <div className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-[72px_68px_minmax(0,1fr)_130px_32px]">
+                              <div className="min-w-0">
                                 <label className="mb-0.5 block text-[10px] font-semibold text-zinc-500">
                                   Q#
                                 </label>
@@ -809,11 +1352,11 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
                                       )
                                     }))
                                   }
-                                  className="w-full rounded-lg border border-zinc-200 bg-white px-2 py-1 font-mono text-xs font-bold outline-none disabled:bg-zinc-100"
+                                  className="w-full min-w-0 rounded-lg border border-zinc-200 bg-white px-2 py-1 font-mono text-xs font-bold outline-none disabled:bg-zinc-100"
                                 />
                               </div>
 
-                              <div>
+                              <div className="min-w-0">
                                 <label className="mb-0.5 block text-[10px] font-semibold text-zinc-500">
                                   Marks
                                 </label>
@@ -832,11 +1375,11 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
                                       )
                                     }))
                                   }
-                                  className="w-full rounded-lg border border-zinc-200 bg-white px-2 py-1 text-xs font-semibold outline-none disabled:bg-zinc-100"
+                                  className="w-full min-w-0 rounded-lg border border-zinc-200 bg-white px-2 py-1 text-xs font-semibold outline-none disabled:bg-zinc-100"
                                 />
                               </div>
 
-                              <div>
+                              <div className="col-span-2 min-w-0 sm:col-span-1">
                                 <label className="mb-0.5 block text-[10px] font-semibold text-zinc-500">
                                   Topic / Skill Focus
                                 </label>
@@ -852,11 +1395,11 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
                                       )
                                     }))
                                   }
-                                  className="w-full rounded-lg border border-zinc-200 bg-white px-2 py-1 text-xs outline-none disabled:bg-zinc-100"
+                                  className="w-full min-w-0 rounded-lg border border-zinc-200 bg-white px-2 py-1 text-xs outline-none disabled:bg-zinc-100"
                                 />
                               </div>
 
-                              <div>
+                              <div className="min-w-0">
                                 <label className="mb-0.5 block text-[10px] font-semibold text-zinc-500">
                                   Type
                                 </label>
@@ -877,7 +1420,7 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
                                       )
                                     }))
                                   }
-                                  className="w-full rounded-lg border border-zinc-200 bg-white px-2 py-1 text-xs outline-none disabled:bg-zinc-100"
+                                  className="w-full min-w-0 rounded-lg border border-zinc-200 bg-white px-2 py-1 text-xs outline-none disabled:bg-zinc-100"
                                 >
                                   {QUESTION_TYPES.map((t) => (
                                     <option key={t.value} value={t.value}>
@@ -906,8 +1449,8 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
                               </div>
                             </div>
 
-                            <div className="mt-2 grid gap-2 sm:grid-cols-2">
-                              <div>
+                            <div className="mt-2 grid min-w-0 gap-2 sm:grid-cols-2">
+                              <div className="min-w-0">
                                 <label className="mb-0.5 block text-[10px] font-semibold text-zinc-500">
                                   Accepted Answers (one per line)
                                 </label>
@@ -929,11 +1472,11 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
                                     }))
                                   }
                                   placeholder="A&#10;exact answer point"
-                                  className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs outline-none disabled:bg-zinc-100"
+                                  className="w-full min-w-0 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs outline-none disabled:bg-zinc-100"
                                 />
                               </div>
 
-                              <div>
+                              <div className="min-w-0">
                                 <label className="mb-0.5 block text-[10px] font-semibold text-zinc-500">
                                   Marking Guidance / Do-Not-Accept Notes
                                 </label>
@@ -952,7 +1495,7 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
                                     }))
                                   }
                                   placeholder="e.g. Award 1 mark for each valid point; accept own words."
-                                  className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs outline-none disabled:bg-zinc-100"
+                                  className="w-full min-w-0 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs outline-none disabled:bg-zinc-100"
                                 />
                               </div>
                             </div>

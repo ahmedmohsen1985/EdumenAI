@@ -510,11 +510,13 @@ model ReadingMarkScheme {
   examSession String?
   totalMarks  Int      @default(60)
   isActive    Boolean  @default(true)
+  sortOrder   Int      @default(0)
   sections    Json
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
   @@index([ownerId, isActive])
+  @@index([ownerId, isActive, sortOrder])
   @@index([paperCode])
 }
 

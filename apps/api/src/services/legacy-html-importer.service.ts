@@ -25,6 +25,12 @@ import {
   type AdminExerciseDetail,
   type AdminPromptVersionView
 } from './exercise.service.js';
+import {
+  buildWritingOutputContract,
+  optimizeWritingCalibrationPrompt,
+  optimizeWritingExaminerPrompt,
+  optimizeWritingTranscriptionPrompt
+} from './writing-prompt-optimizer.service.js';
 
 export interface ParsedLegacyHtmlResult {
   title: string;
@@ -550,7 +556,8 @@ function sanitizeWritingTranscriptionPrompt(raw: string | null): string {
     /##\s*\d+[a-z]?\.\s*ONE PAGE-TYPE TAG[\s\S]*?(?=\n##\s|$)/i,
     ''
   );
-  return `${stripLegacyBrandingMultiline(withoutPageType)}\n\n${WRITING_OCR_OVERRIDE}`;
+  const assembled = `${stripLegacyBrandingMultiline(withoutPageType)}\n\n${WRITING_OCR_OVERRIDE}`;
+  return optimizeWritingTranscriptionPrompt(assembled).content;
 }
 
 function sanitizeWritingCalibrationPrompt(protocol: string | null, overrides: string[]): string {
@@ -559,7 +566,7 @@ function sanitizeWritingCalibrationPrompt(protocol: string | null, overrides: st
     .filter(Boolean)
     .join('\n\n');
   if (!joined) return '';
-  return stripLegacyBrandingMultiline(
+  const sanitized = stripLegacyBrandingMultiline(
     joined
       .replace(/the required HTML structure/gi, 'the required EdumenAI JSON report structure')
       .replace(
@@ -568,14 +575,7 @@ function sanitizeWritingCalibrationPrompt(protocol: string | null, overrides: st
       )
       .replace(/(?:exact |existing |required )*HTML format/gi, 'EdumenAI JSON report format')
   );
-}
-
-function buildWritingOutputContract(limits: {
-  contentMax: number;
-  languageMax: number;
-  totalMarks: number;
-}): string {
-  return `OUTPUT CONTRACT (EdumenAI): Return ONLY valid JSON matching the MarkingReport schema enforced by the system (marks, justification, errors, content_feedback, corrected_version). Content max ${limits.contentMax}, Language max ${limits.languageMax}, Total max ${limits.totalMarks}. In "errors" list every genuine error with the student's text copied verbatim in "original", the minimal fix in "correction", a precise category name (Spelling, Word Boundary, Subject-Verb Agreement, Verb Tense, Article, Preposition, Word Form, Word Choice, Comma Splice, Run-on Sentence, Sentence Fragment, Comma Use, Apostrophe, Capital Letter, etc.) and a one-sentence plain-English explanation that clearly quotes the student's wrong text in single quotes and the correct form in single quotes (e.g., "You wrote 'don't', but 'the city' is singular so use 'doesn't'."). Never flag a mid-sentence capital on an ordinary word, a valid British/American spelling, or correct English worded differently. Never mention word count. Never use em dashes. "corrected_version" must reproduce the complete response with direct error corrections wrapped in <mark>...</mark> tags AND, whenever Content is below ${limits.contentMax} (marks.content < ${limits.contentMax}), must also include 1 to 3 concise, A2-B1 suggested detail or phrasing enhancements wrapped in <ins>...</ins> tags matching your "content_feedback" notes (omit <ins> only when Content earns full marks). Address the student by first name as given in the user message.`;
+  return optimizeWritingCalibrationPrompt(sanitized).content;
 }
 
 function sanitizeWritingExaminerPrompt(
@@ -650,7 +650,7 @@ ${contract}`;
   // e. Strip branding.
   text = stripLegacyBrandingMultiline(text);
 
-  return `${text}\n\n${contract}`;
+  return optimizeWritingExaminerPrompt(`${text}\n\n${contract}`, limits).content;
 }
 
 function extractWritingTitle(html: string): string {

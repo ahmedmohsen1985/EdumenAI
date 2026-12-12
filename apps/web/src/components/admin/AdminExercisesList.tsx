@@ -37,6 +37,7 @@ import {
   Layers,
   Loader2,
   Plus,
+  Sparkles,
   Trash2,
   Wrench,
   X
@@ -47,9 +48,11 @@ import {
   deleteAdminExercise,
   duplicateAdminExercise,
   fetchAdminExercises,
+  optimizeLegacyPromptsAdmin,
   reorderAdminExercises,
   setAdminExerciseVisibility,
-  type AdminExerciseSummary
+  type AdminExerciseSummary,
+  type LegacyPromptOptimizationReport
 } from '../../lib/admin-exercises-api';
 import { getCached, isCacheFresh } from '../../lib/client-cache';
 import {
@@ -388,6 +391,13 @@ export function AdminExercisesList(): React.ReactElement {
   const [orderError, setOrderError] = useState<string | null>(null);
   const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // Legacy prompt optimization modal state
+  const [isOptimizeOpen, setIsOptimizeOpen] = useState<boolean>(false);
+  const [isScanningPrompts, setIsScanningPrompts] = useState<boolean>(false);
+  const [isApplyingOptimize, setIsApplyingOptimize] = useState<boolean>(false);
+  const [optimizeReport, setOptimizeReport] = useState<LegacyPromptOptimizationReport | null>(null);
+  const [optimizeError, setOptimizeError] = useState<string | null>(null);
+
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
@@ -576,6 +586,39 @@ export function AdminExercisesList(): React.ReactElement {
     }
   };
 
+  const handleOpenOptimizeModal = async (): Promise<void> => {
+    setIsOptimizeOpen(true);
+    setOptimizeError(null);
+    setOptimizeReport(null);
+    setIsScanningPrompts(true);
+    try {
+      const report = await optimizeLegacyPromptsAdmin({ dryRun: true });
+      setOptimizeReport(report);
+    } catch (err: unknown) {
+      setOptimizeError(
+        err instanceof Error ? err.message : 'Failed to scan legacy exercise prompts.'
+      );
+    } finally {
+      setIsScanningPrompts(false);
+    }
+  };
+
+  const handleApplyOptimize = async (): Promise<void> => {
+    setOptimizeError(null);
+    setIsApplyingOptimize(true);
+    try {
+      const report = await optimizeLegacyPromptsAdmin({ dryRun: false, publish: true });
+      setOptimizeReport(report);
+      await loadExercises({ silent: true, force: true });
+    } catch (err: unknown) {
+      setOptimizeError(
+        err instanceof Error ? err.message : 'Failed to apply prompt optimization.'
+      );
+    } finally {
+      setIsApplyingOptimize(false);
+    }
+  };
+
   const commitOrder = async (nextFiltered: AdminExerciseSummary[]): Promise<void> => {
     if (isSavingOrder) return;
     const previous = exercises;
@@ -652,17 +695,29 @@ export function AdminExercisesList(): React.ReactElement {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            resetModal();
-            setIsCreateOpen(true);
-          }}
-          className="glass-btn-primary"
-        >
-          <Plus className="h-4 w-4" />
-          Create New Exercise
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void handleOpenOptimizeModal()}
+            className="glass-btn-secondary"
+            title="Deduplicate & compress bloated legacy HTML prompts while preserving 100% of mark scheme & anchor accuracy"
+          >
+            <Sparkles className="h-4 w-4 text-[#b79043]" />
+            <span>Optimize Legacy Prompts</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              resetModal();
+              setIsCreateOpen(true);
+            }}
+            className="glass-btn-primary"
+          >
+            <Plus className="h-4 w-4" />
+            Create New Exercise
+          </button>
+        </div>
       </div>
 
       {/* Skill Filter Tabs & Order Status */}
@@ -1074,6 +1129,185 @@ export function AdminExercisesList(): React.ReactElement {
             </button>
           </div>
         </form>
+      </AnimatedModal>
+
+      {/* Optimize Legacy Prompts Modal */}
+      <AnimatedModal
+        open={isOptimizeOpen}
+        onClose={() => {
+          if (!isApplyingOptimize) setIsOptimizeOpen(false);
+        }}
+        ariaLabelledBy="optimize-prompts-title"
+        className="max-w-2xl overflow-hidden"
+      >
+        <div className="flex items-center justify-between gap-2 border-b border-zinc-200/70 bg-white/60 px-4 py-4 sm:px-6">
+          <h2 id="optimize-prompts-title" className="text-base font-bold text-zinc-900">
+            Optimize Legacy HTML Prompts
+          </h2>
+          <button
+            type="button"
+            onClick={() => {
+              if (!isApplyingOptimize) setIsOptimizeOpen(false);
+            }}
+            className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-900/5 hover:text-zinc-700"
+            aria-label="Close modal"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        <div className="space-y-4 p-4 sm:p-6">
+          <p className="text-xs text-zinc-600">
+            Removes duplicated shared rule blocks and legacy marker contradictions from Writing
+            exercises imported via HTML, while preserving 100% of Oxford AQA descriptors,
+            standardisation anchors, and error rules. Published exercises get a clean new active
+            version so earlier versions remain available for rollback.
+          </p>
+
+          {optimizeError && (
+            <div className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50/90 p-3 text-xs text-red-700">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{optimizeError}</span>
+            </div>
+          )}
+
+          {isScanningPrompts && (
+            <div className="flex items-center justify-center gap-2 rounded-xl border border-zinc-200/80 bg-zinc-50/80 py-8 text-sm text-zinc-600">
+              <Loader2 className="h-4 w-4 animate-spin text-[#10243d]" />
+              <span>Scanning active exercises for legacy prompt bloat...</span>
+            </div>
+          )}
+
+          {!isScanningPrompts && optimizeReport && (
+            <>
+              <div className="grid gap-3 sm:grid-cols-3">
+                <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/80 p-3">
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500">
+                    Exercises Matched
+                  </div>
+                  <div className="mt-1 text-lg font-bold text-[#10243d]">
+                    {optimizeReport.optimizedCount}{' '}
+                    <span className="text-xs font-medium text-zinc-500">
+                      / {optimizeReport.scannedCount} scanned
+                    </span>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/80 p-3">
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500">
+                    Est. Prompt Tokens
+                  </div>
+                  <div className="mt-1 text-lg font-bold text-[#10243d]">
+                    {optimizeReport.estTokensBefore.toLocaleString()} →{' '}
+                    {optimizeReport.estTokensAfter.toLocaleString()}
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-[#b79043]/40 bg-[#b79043]/10 p-3">
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-[#8c6c2d]">
+                    Prompt Size Reduction
+                  </div>
+                  <div className="mt-1 text-lg font-bold text-[#10243d]">
+                    -{optimizeReport.savedPct}%{' '}
+                    <span className="text-xs font-medium text-zinc-600">
+                      ({optimizeReport.savedChars.toLocaleString()} chars saved)
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {!optimizeReport.dryRun && (
+                <div className="flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50/90 p-3 text-xs text-emerald-800">
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>
+                    Optimization applied and published cleanly. Previous prompt versions remain intact
+                    in Exercise Builder version history for instant rollback.
+                  </span>
+                </div>
+              )}
+
+              <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
+                {optimizeReport.results.map((item) => {
+                  const pct =
+                    item.charsBefore > 0
+                      ? Math.round(((item.charsBefore - item.charsAfter) / item.charsBefore) * 100)
+                      : 0;
+                  return (
+                    <div
+                      key={item.code}
+                      className="rounded-xl border border-zinc-200/80 bg-white/90 p-3 text-xs"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <span className="font-semibold text-zinc-900">{item.title}</span>
+                          <span className="ml-2 font-mono text-[11px] text-zinc-500">
+                            /{item.code}
+                          </span>
+                        </div>
+                        {item.changed ? (
+                          <span className="rounded-full bg-[#10243d] px-2 py-0.5 text-[11px] font-semibold text-white">
+                            ~{item.estTokensBefore.toLocaleString()} →{' '}
+                            {item.estTokensAfter.toLocaleString()} tok (-{pct}%)
+                          </span>
+                        ) : (
+                          <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[11px] font-medium text-zinc-600">
+                            Already clean
+                          </span>
+                        )}
+                      </div>
+                      {item.changed && (
+                        <div className="mt-2 flex flex-wrap gap-1.5">
+                          {item.prompts
+                            .filter((p) => p.changed)
+                            .map((p) => (
+                              <span
+                                key={p.key}
+                                className="rounded-md border border-zinc-200 bg-zinc-50 px-2 py-0.5 text-[11px] text-zinc-700"
+                              >
+                                {p.key}: {p.estTokensBefore.toLocaleString()} →{' '}
+                                {p.estTokensAfter.toLocaleString()} tok
+                              </span>
+                            ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          )}
+
+          <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setIsOptimizeOpen(false)}
+              disabled={isApplyingOptimize}
+              className="glass-btn-secondary !py-2"
+            >
+              Close
+            </button>
+            {optimizeReport && optimizeReport.dryRun && optimizeReport.optimizedCount > 0 && (
+              <button
+                type="button"
+                onClick={() => void handleApplyOptimize()}
+                disabled={isApplyingOptimize || isScanningPrompts}
+                className="glass-btn-primary !py-2"
+              >
+                {isApplyingOptimize ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>Applying &amp; Publishing...</span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="h-4 w-4" />
+                    <span>Apply &amp; Publish All ({optimizeReport.optimizedCount})</span>
+                  </>
+                )}
+              </button>
+            )}
+          </div>
+        </div>
       </AnimatedModal>
     </PageEntrance>
   );

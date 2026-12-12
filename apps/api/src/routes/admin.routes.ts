@@ -77,6 +77,7 @@ import {
   transcribeAudioAsset
 } from '../services/audio-asset.service.js';
 import { importLegacyHtmlIntoExercise } from '../services/legacy-html-importer.service.js';
+import { optimizeLegacyExercisesAdmin } from '../services/writing-prompt-optimizer.service.js';
 
 const router = Router();
 
@@ -141,6 +142,14 @@ const PublishExerciseBodySchema = z
   })
   .optional();
 
+const OptimizeLegacyPromptsBodySchema = z
+  .object({
+    dryRun: z.boolean().optional(),
+    code: z.string().min(1).max(64).optional(),
+    publish: z.boolean().optional()
+  })
+  .optional();
+
 router.get('/auth/check', (_req: Request, res: Response): void => {
   const mode = typeof res.locals.adminAuthMode === 'string' ? res.locals.adminAuthMode : 'key';
   const authUser = res.locals.authUser as User | undefined;
@@ -176,6 +185,20 @@ router.post('/exercises', async (req: Request, res: Response, next: NextFunction
 router.put('/exercises/reorder', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const data = await reorderExercisesAdmin(req.body);
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/exercises/optimize-legacy-prompts', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const parsedBody = OptimizeLegacyPromptsBodySchema.parse(req.body);
+    const data = await optimizeLegacyExercisesAdmin({
+      dryRun: parsedBody?.dryRun ?? false,
+      code: parsedBody?.code,
+      publish: parsedBody?.publish ?? true
+    });
     res.json({ success: true, data });
   } catch (err) {
     next(err);

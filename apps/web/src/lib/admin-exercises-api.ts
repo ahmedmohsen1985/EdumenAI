@@ -411,3 +411,72 @@ export async function importLegacyHtmlExerciseAdmin(
   setCached(ADMIN_EXERCISES_CACHE_KEYS.exercise(result.exercise.code), result.exercise);
   return result;
 }
+
+export interface LegacyPromptOptimizationItem {
+  key: string;
+  label: string;
+  changed: boolean;
+  charsBefore: number;
+  charsAfter: number;
+  estTokensBefore: number;
+  estTokensAfter: number;
+}
+
+export interface LegacyExerciseOptimizationItem {
+  code: string;
+  title: string;
+  skill: string;
+  versionId: string;
+  versionNumber: number;
+  publishedVersionNumber: number | null;
+  changed: boolean;
+  charsBefore: number;
+  charsAfter: number;
+  estTokensBefore: number;
+  estTokensAfter: number;
+  prompts: LegacyPromptOptimizationItem[];
+}
+
+export interface LegacyPromptOptimizationReport {
+  dryRun: boolean;
+  scannedCount: number;
+  optimizedCount: number;
+  skippedCount: number;
+  totalCharsBefore: number;
+  totalCharsAfter: number;
+  savedChars: number;
+  savedPct: number;
+  estTokensBefore: number;
+  estTokensAfter: number;
+  results: LegacyExerciseOptimizationItem[];
+}
+
+export async function optimizeLegacyPromptsAdmin(options?: {
+  dryRun?: boolean;
+  code?: string;
+  publish?: boolean;
+}): Promise<LegacyPromptOptimizationReport> {
+  const res = await adminFetch<{ success: true; data: LegacyPromptOptimizationReport }>(
+    '/api/admin/exercises/optimize-legacy-prompts',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        dryRun: options?.dryRun ?? false,
+        ...(options?.code ? { code: options.code } : {}),
+        publish: options?.publish ?? true
+      })
+    }
+  );
+
+  if (!options?.dryRun) {
+    invalidateCache(ADMIN_EXERCISES_CACHE_KEYS.exercises);
+    if (options?.code) {
+      invalidateCache(ADMIN_EXERCISES_CACHE_KEYS.exercise(options.code));
+    } else {
+      invalidateCache('admin:exercise:');
+    }
+    invalidateCache('pub:');
+  }
+
+  return res.data;
+}

@@ -146,9 +146,77 @@ const REPORT_INCLUDE = {
   }
 } as const;
 
-type ReportWithRelations = Prisma.EvaluationReportGetPayload<{
+// Slim projection for list views: omits heavy `formData` and `promptVersion` blobs (templateSchema/prompts).
+const REPORT_LIST_INCLUDE = {
+  submission: {
+    select: {
+      id: true,
+      exerciseId: true,
+      promptVersionId: true,
+      studentId: true,
+      instructorId: true,
+      studentName: true,
+      studentClass: true,
+      studentSchool: true,
+      taskPrompt: true,
+      rawText: true,
+      finalText: true,
+      transcriptionMeta: true,
+      isPreview: true,
+      integrityLog: true,
+      status: true,
+      createdAt: true,
+      updatedAt: true,
+      exercise: true,
+      promptVersion: {
+        select: {
+          version: true
+        }
+      },
+      instructor: {
+        select: {
+          id: true,
+          name: true
+        }
+      },
+      student: {
+        select: {
+          id: true,
+          role: true,
+          telegramId: true,
+          parentTelegramId: true,
+          parentPhone: true
+        }
+      },
+      interactiveState: true,
+      paperAsset: {
+        select: {
+          id: true
+        }
+      }
+    }
+  }
+} as const;
+
+type FullReportWithRelations = Prisma.EvaluationReportGetPayload<{
   include: typeof REPORT_INCLUDE;
 }>;
+
+type ListReportWithRelations = Prisma.EvaluationReportGetPayload<{
+  include: typeof REPORT_LIST_INCLUDE;
+}>;
+
+type ReportWithRelations = FullReportWithRelations | ListReportWithRelations;
+
+function readTemplateSchema(record: ReportWithRelations): unknown {
+  const pv = record.submission.promptVersion;
+  return 'templateSchema' in pv ? pv.templateSchema : null;
+}
+
+function readFormData(record: ReportWithRelations): Prisma.JsonValue | null {
+  const sub = record.submission;
+  return 'formData' in sub ? (sub.formData ?? null) : null;
+}
 
 function extractTelegramSettingsFromTemplate(rawTemplate: unknown): {
   enableTelegramSend: boolean;
@@ -245,7 +313,7 @@ function buildInteractivePersistedReport(
 
   let sections: ComprehensionSectionProps[] = [];
   if (includeSections) {
-    const rawTemplate = record.submission.promptVersion.templateSchema;
+    const rawTemplate = readTemplateSchema(record);
     const parsedTemplate = TemplateSchema.safeParse(rawTemplate);
     const templateForExtract: TemplateConfig | null = parsedTemplate.success
       ? parsedTemplate.data
@@ -304,11 +372,10 @@ function mapReportToPersisted(
       ? (submission.transcriptionMeta as Record<string, unknown>)
       : null;
 
+  const rawFormData = readFormData(record);
   const formData =
-    submission.formData &&
-    typeof submission.formData === 'object' &&
-    !Array.isArray(submission.formData)
-      ? (submission.formData as Record<string, unknown>)
+    rawFormData && typeof rawFormData === 'object' && !Array.isArray(rawFormData)
+      ? (rawFormData as Record<string, unknown>)
       : null;
 
   let integrityLog: IntegrityLog | null = null;
@@ -345,11 +412,12 @@ function mapReportToPersisted(
   const rawAttachments = formData?._mediaAttachments;
   if (Array.isArray(rawAttachments) && rawAttachments.length > 0) {
     const presetLookup = new Map<string, string>();
+    const rawTemplateSchema = readTemplateSchema(record);
     const templateSchema =
-      submission.promptVersion.templateSchema &&
-      typeof submission.promptVersion.templateSchema === 'object' &&
-      !Array.isArray(submission.promptVersion.templateSchema)
-        ? (submission.promptVersion.templateSchema as {
+      rawTemplateSchema &&
+      typeof rawTemplateSchema === 'object' &&
+      !Array.isArray(rawTemplateSchema)
+        ? (rawTemplateSchema as {
             blocks?: Array<{ id?: unknown; type?: unknown; props?: unknown }>;
           })
         : null;
@@ -536,6 +604,16 @@ export async function createEvaluatedSubmission(
   };
 }
 
+function isActiveAdminViewer(viewer: User | null | undefined): boolean {
+  return Boolean(viewer && viewer.role === 'ADMIN' && viewer.accountStatus === 'ACTIVE');
+}
+
+function assertViewerAccountActive(viewer: User | null | undefined): void {
+  if (viewer && viewer.accountStatus !== 'ACTIVE') {
+    throw new HttpError(403, 'Your account is not active.', 'ACCOUNT_NOT_ACTIVE');
+  }
+}
+
 export async function recordReportCreditCharge(
   reportId: string,
   creditsCharged: number,
@@ -558,6 +636,9 @@ export async function listReports(params: ListReportsParams = {}): Promise<ListR
   if (!viewerUser && !isAdminOverride) {
     throw new HttpError(401, 'Authentication required to view evaluation reports.', 'AUTH_REQUIRED');
   }
+  if (!isAdminOverride) {
+    assertViewerAccountActive(viewerUser);
+  }
 
   const limit = Math.min(Math.max(params.limit ?? 20, 1), 100);
   const offset = Math.max(params.offset ?? 0, 0);
@@ -567,7 +648,7 @@ export async function listReports(params: ListReportsParams = {}): Promise<ListR
     andConditions.push({ exercise: { code: params.exerciseCode } });
   }
 
-  if (isAdminOverride || viewerUser?.role === 'ADMIN') {
+  if (isAdminOverride || isActiveAdminViewer(viewerUser)) {
     if (!params.includePreview) {
       andConditions.push({ isPreview: false });
     }
@@ -618,7 +699,7 @@ export async function listReports(params: ListReportsParams = {}): Promise<ListR
   const includeIntegrity = Boolean(
     isAdminOverride || viewerUser?.role === 'ADMIN' || viewerUser?.role === 'INSTRUCTOR'
   );
-  const includeInternalAiMeta = Boolean(isAdminOverride || viewerUser?.role === 'ADMIN');
+  const includeInternalAiMeta = Boolean(isAdminOverride || isActiveAdminViewer(viewerUser));
 
   const where: Prisma.EvaluationReportWhereInput = {
     submission: andConditions.length > 0 ? { AND: andConditions } : {},
@@ -628,7 +709,7 @@ export async function listReports(params: ListReportsParams = {}): Promise<ListR
   const [rows, total, integrityCfg] = await Promise.all([
     prisma.evaluationReport.findMany({
       where,
-      include: REPORT_INCLUDE,
+      include: REPORT_LIST_INCLUDE,
       orderBy: { createdAt: 'desc' },
       take: limit,
       skip: offset
@@ -670,6 +751,10 @@ export async function getReportAccessContext(
     throw new HttpError(401, 'Authentication required to view this evaluation report.', 'AUTH_REQUIRED');
   }
 
+  if (!isAdminOverride && viewerUser) {
+    assertViewerAccountActive(viewerUser);
+  }
+
   if (!isAdminOverride && viewerUser && viewerUser.role !== 'ADMIN') {
     if (viewerUser.role === 'INSTRUCTOR') {
       const ownsSubmission =
@@ -690,7 +775,7 @@ export async function getReportAccessContext(
   const includeIntegrity = Boolean(
     isAdminOverride || viewerUser?.role === 'ADMIN' || viewerUser?.role === 'INSTRUCTOR'
   );
-  const includeInternalAiMeta = Boolean(isAdminOverride || viewerUser?.role === 'ADMIN');
+  const includeInternalAiMeta = Boolean(isAdminOverride || isActiveAdminViewer(viewerUser));
   const integrityCfg = includeIntegrity ? await getIntegrityConfig().catch(() => null) : null;
   const includeAiScreeningInPdf = integrityCfg?.includeInInstructorPdf ?? true;
 
@@ -771,6 +856,10 @@ export async function deleteReportById(
 
   if (!record) {
     throw new HttpError(404, `Evaluation report "${id}" not found.`, 'REPORT_NOT_FOUND');
+  }
+
+  if (!isAdminOverride) {
+    assertViewerAccountActive(viewerUser);
   }
 
   if (!isAdminOverride && viewerUser?.role !== 'ADMIN') {

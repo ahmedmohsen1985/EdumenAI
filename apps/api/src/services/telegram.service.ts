@@ -21,6 +21,39 @@ import { HttpError } from './exercise.service.js';
 const MAX_MESSAGE_LENGTH = 4000;
 const QUOTA_ALERT_COOLDOWN_MS = 15 * 60 * 1000;
 const quotaAlertCooldowns = new Map<string, number>();
+const TELEGRAM_RESOLVE_CACHE_TTL_MS = 60_000;
+
+const quotaAlertCooldownSweepTimer = setInterval(() => {
+  const cutoff = Date.now() - QUOTA_ALERT_COOLDOWN_MS;
+  for (const [key, ts] of quotaAlertCooldowns.entries()) {
+    if (ts <= cutoff) {
+      quotaAlertCooldowns.delete(key);
+    }
+  }
+}, 5 * 60 * 1000);
+quotaAlertCooldownSweepTimer.unref();
+
+/** Strips `/bot<TOKEN>/` URL segments so bot tokens never reach logs. */
+function scrubBotTokenFromText(text: string): string {
+  return text.replace(/\/bot[^/\s'"]+\//g, '/bot[REDACTED]/');
+}
+
+function toSafeLoggedError(err: unknown): { name: string; message: string; code?: string } {
+  if (err instanceof Error) {
+    const cause = (err as Error & { cause?: unknown }).cause;
+    const causeMsg =
+      cause instanceof Error ? cause.message : typeof cause === 'string' ? cause : '';
+    const code = (err as Error & { code?: unknown }).code;
+    return {
+      name: err.name,
+      message: scrubBotTokenFromText(
+        causeMsg ? `${err.message} (cause: ${causeMsg})` : err.message
+      ),
+      ...(typeof code === 'string' ? { code } : {})
+    };
+  }
+  return { name: 'Error', message: scrubBotTokenFromText(String(err)) };
+}
 
 export interface TelegramStudentInfo {
   name?: string;
@@ -85,26 +118,33 @@ function escapeTelegramHtml(str: string | null | undefined): string {
 }
 
 async function resolveBotToken(): Promise<string> {
+  const cached = appCache.get<string>('telegram:bot-token');
+  if (cached !== undefined) {
+    return cached;
+  }
+
   const envToken = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
 
   try {
     const dbConfig = await prisma.telegramConfig.findUnique({
       where: { key: 'default' }
     });
+    let resolved = envToken;
     if (dbConfig) {
       if (!dbConfig.isEnabled) {
-        return '';
-      }
-      if (dbConfig.botToken.trim()) {
+        resolved = '';
+      } else if (dbConfig.botToken.trim()) {
         const decrypted = decryptSecret(dbConfig.botToken).trim();
-        if (decrypted) return decrypted;
+        if (decrypted) resolved = decrypted;
       }
     }
+    appCache.set('telegram:bot-token', resolved, TELEGRAM_RESOLVE_CACHE_TTL_MS);
+    return resolved;
   } catch (err) {
+    // Never cache failures: fall back to .env for this call only
     logger.warn({ err }, 'Failed reading TelegramConfig from DB; falling back to .env');
+    return envToken;
   }
-
-  return envToken;
 }
 
 async function resolveTargetChatIds(
@@ -112,7 +152,25 @@ async function resolveTargetChatIds(
   options?: { ownerId?: string | null }
 ): Promise<string[]> {
   const ownerId = options?.ownerId?.trim() || null;
+  const cacheKey = `telegram:chatids:${ownerId ?? 'platform'}:${
+    Array.isArray(targetIds) ? [...targetIds].sort().join(',') : ''
+  }`;
+  const cached = appCache.get<string[]>(cacheKey);
+  if (cached !== undefined) {
+    return cached;
+  }
 
+  const { ids, failed } = await resolveTargetChatIdsUncached(targetIds, ownerId);
+  if (!failed) {
+    appCache.set(cacheKey, ids, TELEGRAM_RESOLVE_CACHE_TTL_MS);
+  }
+  return ids;
+}
+
+async function resolveTargetChatIdsUncached(
+  targetIds: string[] | undefined,
+  ownerId: string | null
+): Promise<{ ids: string[]; failed: boolean }> {
   if (ownerId) {
     try {
       if (Array.isArray(targetIds) && targetIds.length > 0) {
@@ -121,7 +179,7 @@ async function resolveTargetChatIds(
           orderBy: { createdAt: 'asc' }
         });
         const ids = targets.map((t) => t.chatId.trim()).filter(Boolean);
-        if (ids.length > 0) return [...new Set(ids)];
+        if (ids.length > 0) return { ids: [...new Set(ids)], failed: false };
       }
 
       const defaultTargets = await prisma.telegramTarget.findMany({
@@ -129,17 +187,17 @@ async function resolveTargetChatIds(
         orderBy: { createdAt: 'asc' }
       });
       const defaultIds = defaultTargets.map((t) => t.chatId.trim()).filter(Boolean);
-      if (defaultIds.length > 0) return [...new Set(defaultIds)];
+      if (defaultIds.length > 0) return { ids: [...new Set(defaultIds)], failed: false };
 
       const activeTargets = await prisma.telegramTarget.findMany({
         where: { ownerId, isActive: true },
         orderBy: { createdAt: 'asc' }
       });
       const activeIds = activeTargets.map((t) => t.chatId.trim()).filter(Boolean);
-      return [...new Set(activeIds)];
+      return { ids: [...new Set(activeIds)], failed: false };
     } catch (err) {
       logger.warn({ err, ownerId }, 'Failed reading instructor TelegramTarget from DB');
-      return [];
+      return { ids: [], failed: true };
     }
   }
 
@@ -152,7 +210,7 @@ async function resolveTargetChatIds(
         orderBy: { createdAt: 'asc' }
       });
       const ids = targets.map((t) => t.chatId.trim()).filter(Boolean);
-      if (ids.length > 0) return [...new Set(ids)];
+      if (ids.length > 0) return { ids: [...new Set(ids)], failed: false };
     }
 
     const defaultTargets = await prisma.telegramTarget.findMany({
@@ -160,12 +218,13 @@ async function resolveTargetChatIds(
       orderBy: { createdAt: 'asc' }
     });
     const defaultIds = defaultTargets.map((t) => t.chatId.trim()).filter(Boolean);
-    if (defaultIds.length > 0) return [...new Set(defaultIds)];
+    if (defaultIds.length > 0) return { ids: [...new Set(defaultIds)], failed: false };
   } catch (err) {
     logger.warn({ err }, 'Failed reading TelegramTarget from DB; falling back to .env');
+    return { ids: envGroup ? [envGroup] : [], failed: true };
   }
 
-  return envGroup ? [envGroup] : [];
+  return { ids: envGroup ? [envGroup] : [], failed: false };
 }
 
 function toTargetView(row: {
@@ -411,7 +470,7 @@ export async function sendTelegramMessage(
 
     return data;
   } catch (err) {
-    logger.error({ err, chatId: cleanChatId }, '[Telegram] Send message error');
+    logger.error({ err: toSafeLoggedError(err), chatId: cleanChatId }, '[Telegram] Send message error');
     return null;
   }
 }
@@ -472,7 +531,7 @@ export async function sendTelegramDocument(
 
     return data;
   } catch (err) {
-    logger.error({ err, chatId: cleanChatId }, '[Telegram] Send document error');
+    logger.error({ err: toSafeLoggedError(err), chatId: cleanChatId }, '[Telegram] Send document error');
     return null;
   }
 }
@@ -491,7 +550,7 @@ export async function sendTelegramTestMessage(
   }
 
   const text =
-    customMessage?.trim() ||
+    (customMessage?.trim() ? escapeTelegramHtml(customMessage.trim()) : '') ||
     '✅ <b>EdumenAI Telegram Test</b>\nYour Telegram bot and target chat are configured correctly.';
   const result = await sendTelegramMessage(chatId, text);
 

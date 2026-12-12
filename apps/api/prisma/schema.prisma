@@ -359,6 +359,7 @@ model Submission {
 
   @@index([exerciseId, createdAt])
   @@index([studentId])
+  @@index([studentId, isPreview, createdAt(sort: Desc)])
   @@index([instructorId, createdAt])
   @@index([isPreview, createdAt])
 }
@@ -478,6 +479,7 @@ model EvaluationReport {
   aiDetectedAt                 DateTime?
   createdAt            DateTime           @default(now())
 
+  @@index([createdAt(sort: Desc)])
   @@index([aiDetectionFlagged, createdAt])
 }
 

@@ -6,7 +6,7 @@ import {
 } from '@edumenai/shared';
 import { prisma } from '../lib/prisma.js';
 import { generateMarkedPaperPdfBuffer } from './paper-pdf-annotator.service.js';
-import { getPaperAssetForReport, getReportAccessContext } from './submission.service.js';
+import { getReportAccessContext } from './submission.service.js';
 import {
   dispatchGuardianAndInstructorTelegramReports,
   dispatchStudentTelegramReport,
@@ -137,10 +137,7 @@ export async function dispatchReportToTelegramById(params: {
   targetIdsOverride?: string[];
   respectTemplateDisable?: boolean;
 }): Promise<DispatchReportToTelegramResult> {
-  const [privilegedCtx, privilegedAsset] = await Promise.all([
-    getReportAccessContext(params.reportId, null, true),
-    getPaperAssetForReport(params.reportId, null, true)
-  ]);
+  const privilegedCtx = await getReportAccessContext(params.reportId, null, true);
 
   if (params.respectTemplateDisable && !privilegedCtx.templateEnableTelegramSend) {
     return {
@@ -152,7 +149,14 @@ export async function dispatchReportToTelegramById(params: {
   }
 
   const baseReport = privilegedCtx.report;
-  const sourcePdfBytes = privilegedAsset?.sourcePdf ?? null;
+  // Load the source PDF directly (avoids a redundant heavy getReportAccessContext call)
+  const paperAsset = baseReport.hasMarkedPdf
+    ? await prisma.paperSubmissionAsset.findUnique({
+        where: { submissionId: baseReport.submissionId },
+        select: { sourcePdf: true }
+      })
+    : null;
+  const sourcePdfBytes = paperAsset ? Buffer.from(paperAsset.sourcePdf) : null;
   const studentTelegram =
     params.studentTelegramOverride?.trim() || privilegedCtx.studentTelegramId?.trim() || undefined;
   const parentTelegramId = privilegedCtx.parentTelegramId?.trim() || undefined;
@@ -228,24 +232,23 @@ export async function dispatchReportToTelegramById(params: {
 
     const settledReport = await waitForAiScreeningSettlement(params.reportId, baseReport);
 
-    const [parentPdf, instructorPdf] = await Promise.all([
-      hasParentRecipient
-        ? buildPdfForAudience({
-            report: settledReport,
-            sourcePdfBytes,
-            audience: 'parent',
-            includeIntegrity: true
-          })
-        : Promise.resolve(null),
-      hasInstructorTargets
-        ? buildPdfForAudience({
-            report: settledReport,
-            sourcePdfBytes,
-            audience: 'instructor',
-            includeIntegrity: true
-          })
-        : Promise.resolve(null)
-    ]);
+    // Generate sequentially to cap peak memory (PDF generation is CPU/RAM heavy)
+    const parentPdf = hasParentRecipient
+      ? await buildPdfForAudience({
+          report: settledReport,
+          sourcePdfBytes,
+          audience: 'parent',
+          includeIntegrity: true
+        })
+      : null;
+    const instructorPdf = hasInstructorTargets
+      ? await buildPdfForAudience({
+          report: settledReport,
+          sourcePdfBytes,
+          audience: 'instructor',
+          includeIntegrity: true
+        })
+      : null;
 
     return dispatchGuardianAndInstructorTelegramReports({
       studentInfo,

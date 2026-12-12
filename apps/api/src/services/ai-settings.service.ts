@@ -23,7 +23,7 @@ export const SUPPORTED_PROVIDERS: readonly AiProviderId[] = [
 ] as const;
 
 export const DEFAULT_PROVIDER_MODELS: Record<AiProviderId, string> = {
-  google: 'gemini-3.5-flash',
+  google: 'gemini-2.5-flash',
   openai: 'gpt-4o',
   anthropic: 'claude-3-7-sonnet-latest',
   openrouter: 'google/gemini-2.5-flash'
@@ -527,7 +527,7 @@ async function resolveActiveDefaultForTask(
   }
 
   for (const cand of orderedCandidates) {
-    if (taskType === 'audio' && cand === 'anthropic') {
+    if (taskType === 'audio' && (cand === 'anthropic' || cand === 'openrouter')) {
       continue;
     }
     const row = rowByProvider.get(cand);
@@ -921,10 +921,10 @@ export async function listAiTaskRoutes(): Promise<AiTaskRouteView[]> {
           fallbackModel: envFallback?.model ?? null,
           fallbackEnabled: Boolean(envFallback),
           fallbackHasApiKey: envFallback ? Boolean(hasKeyByProvider.get(envFallback.provider)) : false,
-          maxTokens: dbRow?.maxTokens ?? null,
-          temperature: dbRow?.temperature ?? null,
+          maxTokens: null,
+          temperature: null,
           reasoningConfig: resolveEnvReasoningConfig(provider, taskType),
-          isActive: true,
+          isActive: dbRow ? dbRow.isActive : true,
           source,
           updatedAt: dbRow ? dbRow.updatedAt.toISOString() : null
         };
@@ -935,10 +935,31 @@ export async function listAiTaskRoutes(): Promise<AiTaskRouteView[]> {
 
 export async function upsertAiTaskRoute(input: UpsertAiTaskRoute): Promise<AiTaskRouteView> {
   const parsed = UpsertAiTaskRouteSchema.parse(input);
+  const existing = await prisma.aITaskRoute.findUnique({
+    where: { taskType: parsed.taskType }
+  });
   const fallbackProvider = parsed.fallbackProvider ?? null;
   const fallbackModel = parsed.fallbackModel?.trim() || null;
   const fallbackEnabled = Boolean(
     parsed.fallbackEnabled && fallbackProvider && fallbackModel
+  );
+
+  const nextFallbackProvider =
+    parsed.fallbackProvider !== undefined
+      ? fallbackProvider
+      : existing?.fallbackProvider
+        ? normalizeProvider(existing.fallbackProvider)
+        : null;
+  const nextFallbackModel =
+    parsed.fallbackModel !== undefined
+      ? fallbackModel
+      : existing?.fallbackModel?.trim() || null;
+  const requestedFallbackEnabled =
+    parsed.fallbackEnabled !== undefined
+      ? Boolean(parsed.fallbackEnabled)
+      : Boolean(existing?.fallbackEnabled);
+  const effectiveFallbackEnabled = Boolean(
+    requestedFallbackEnabled && nextFallbackProvider && nextFallbackModel
   );
 
   const saved = await prisma.aITaskRoute.upsert({
@@ -960,8 +981,10 @@ export async function upsertAiTaskRoute(input: UpsertAiTaskRoute): Promise<AiTas
       model: parsed.model.trim(),
       ...(parsed.fallbackProvider !== undefined ? { fallbackProvider } : {}),
       ...(parsed.fallbackModel !== undefined ? { fallbackModel } : {}),
-      ...(parsed.fallbackEnabled !== undefined
-        ? { fallbackEnabled: Boolean(parsed.fallbackEnabled) }
+      ...(parsed.fallbackEnabled !== undefined ||
+      parsed.fallbackProvider !== undefined ||
+      parsed.fallbackModel !== undefined
+        ? { fallbackEnabled: effectiveFallbackEnabled }
         : {}),
       ...(parsed.maxTokens !== undefined ? { maxTokens: parsed.maxTokens } : {}),
       ...(parsed.temperature !== undefined ? { temperature: parsed.temperature } : {}),

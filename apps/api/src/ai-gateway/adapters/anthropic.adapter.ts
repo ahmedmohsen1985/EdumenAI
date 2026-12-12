@@ -75,15 +75,31 @@ export async function callAnthropicAdapter({
     Array.isArray(files) && files.length > 0 ? files : file ? [file] : [];
 
   let anthropicMessages: Array<{ role: string; content: string | Array<Record<string, unknown>> }>;
-  if (Array.isArray(chatMessages) && chatMessages.length > 0 && resolvedFiles.length === 0) {
-    anthropicMessages = chatMessages.map((turn) => {
-      if (Array.isArray(turn.files) && turn.files.length > 0) {
-        const blocks: Array<Record<string, unknown>> = turn.files.map(fileToAnthropicBlock);
+  if (Array.isArray(chatMessages) && chatMessages.length > 0) {
+    let lastUserIdx = -1;
+    for (let i = chatMessages.length - 1; i >= 0; i -= 1) {
+      if (chatMessages[i]?.role === 'user') {
+        lastUserIdx = i;
+        break;
+      }
+    }
+    anthropicMessages = chatMessages.map((turn, idx) => {
+      const turnFiles = [
+        ...(Array.isArray(turn.files) ? turn.files : []),
+        ...(idx === lastUserIdx ? resolvedFiles : [])
+      ];
+      if (turnFiles.length > 0) {
+        const blocks: Array<Record<string, unknown>> = turnFiles.map(fileToAnthropicBlock);
         blocks.push({ type: 'text', text: turn.content });
         return { role: turn.role, content: blocks };
       }
       return { role: turn.role, content: turn.content };
     });
+    if (lastUserIdx === -1 && resolvedFiles.length > 0) {
+      const contentBlocks: Array<Record<string, unknown>> = resolvedFiles.map(fileToAnthropicBlock);
+      contentBlocks.push({ type: 'text', text: userPrompt });
+      anthropicMessages.push({ role: 'user', content: contentBlocks });
+    }
   } else {
     const contentBlocks: Array<Record<string, unknown>> = resolvedFiles.map(fileToAnthropicBlock);
     contentBlocks.push({ type: 'text', text: userPrompt });

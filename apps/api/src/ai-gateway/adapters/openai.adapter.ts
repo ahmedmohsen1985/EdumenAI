@@ -139,16 +139,31 @@ export async function callOpenAiCompatibleAdapter({
       }
     }
 
-    if (Array.isArray(chatMessages) && chatMessages.length > 0 && resolvedFiles.length === 0) {
-      for (const turn of chatMessages) {
-        if (Array.isArray(turn.files) && turn.files.length > 0) {
+    if (Array.isArray(chatMessages) && chatMessages.length > 0) {
+      let lastUserIdx = -1;
+      for (let i = chatMessages.length - 1; i >= 0; i -= 1) {
+        if (chatMessages[i]?.role === 'user') {
+          lastUserIdx = i;
+          break;
+        }
+      }
+      for (let i = 0; i < chatMessages.length; i += 1) {
+        const turn = chatMessages[i]!;
+        const turnFiles = [
+          ...(Array.isArray(turn.files) ? turn.files : []),
+          ...(i === lastUserIdx ? resolvedFiles : [])
+        ];
+        if (turnFiles.length > 0) {
           msgs.push({
             role: turn.role,
-            content: [...mapFilesToBlocks(turn.files), { type: 'text', text: turn.content }]
+            content: [...mapFilesToBlocks(turnFiles), { type: 'text', text: turn.content }]
           });
         } else {
           msgs.push({ role: turn.role, content: turn.content });
         }
+      }
+      if (lastUserIdx === -1 && resolvedFiles.length > 0) {
+        msgs.push({ role: 'user', content: userContent });
       }
     } else {
       msgs.push({ role: 'user', content: userContent });
@@ -160,7 +175,8 @@ export async function callOpenAiCompatibleAdapter({
 
   const buildPayload = (
     responseFormatMode: 'json_schema' | 'json_object' | 'none',
-    useCacheControl = true
+    useCacheControl = true,
+    includeReasoning = true
   ): Record<string, unknown> => {
     const payload: Record<string, unknown> = {
       model,
@@ -177,7 +193,7 @@ export async function callOpenAiCompatibleAdapter({
       payload.max_tokens = maxOutputTokens;
     }
 
-    if (provider === 'openrouter') {
+    if (provider === 'openrouter' && includeReasoning) {
       const configuredEffort =
         typeof reasoningConfig?.effort === 'string'
           ? reasoningConfig.effort
@@ -189,7 +205,7 @@ export async function callOpenAiCompatibleAdapter({
                   ? process.env.OPENROUTER_VISION_REASONING
                   : process.env.OPENROUTER_EVAL_REASONING) || '';
       const effort = configuredEffort.trim().toLowerCase();
-      if (effort) {
+      if (['minimal', 'low', 'medium', 'high'].includes(effort)) {
         payload.reasoning = { effort };
       }
     }
@@ -211,7 +227,13 @@ export async function callOpenAiCompatibleAdapter({
       }
     }
 
-    if (provider === 'openrouter' && resolvedFiles.some((f) => f.mimeType === 'application/pdf')) {
+    const hasPdfAttachment =
+      resolvedFiles.some((f) => f.mimeType === 'application/pdf') ||
+      (Array.isArray(chatMessages) &&
+        chatMessages.some(
+          (t) => Array.isArray(t.files) && t.files.some((f) => f.mimeType === 'application/pdf')
+        ));
+    if (provider === 'openrouter' && hasPdfAttachment) {
       const configuredPdfEngine =
         typeof extraConfig?.pdfEngine === 'string'
           ? extraConfig.pdfEngine
@@ -270,62 +292,76 @@ export async function callOpenAiCompatibleAdapter({
       finishReason,
       promptTokens,
       completionTokens,
-      totalTokens
+      totalTokens,
+      cacheReadTokens: cachedTokens
     };
   };
 
-  try {
-    const data = await postJsonRequest(
-      url,
-      headers,
-      buildPayload(jsonSchema ? 'json_schema' : 'none', true),
-      timeoutMs
-    );
-    return logAndExtract(data);
-  } catch (err) {
-    // Some OpenRouter third-party models reject strict json_schema or multipart cache_control (400).
-    // Retry cleanly on the exact same model with relaxed headers without altering model quality.
-    const msgLower = String(err instanceof Error ? err.message : '').toLowerCase();
-    const statusCode = err instanceof HttpJsonError ? err.statusCode : undefined;
+  let responseFormatMode: 'json_schema' | 'json_object' | 'none' = jsonSchema
+    ? 'json_schema'
+    : 'none';
+  let useCacheControl = true;
+  let includeReasoning = true;
 
-    const isCacheControlRejected =
-      provider === 'openrouter' &&
-      isOpenRouterCacheControlModel &&
-      statusCode === 400 &&
-      (msgLower.includes('cache_control') || msgLower.includes('content'));
-
-    if (isCacheControlRejected) {
-      const data = await postJsonRequest(
-        url,
-        headers,
-        buildPayload(jsonSchema ? 'json_schema' : 'none', false),
-        timeoutMs
-      );
-      return logAndExtract(data);
-    }
-
-    const isSchemaHeaderRejected =
-      provider === 'openrouter' &&
-      Boolean(jsonSchema) &&
-      statusCode === 400 &&
-      (msgLower.includes('response_format') ||
-        msgLower.includes('json_schema') ||
-        msgLower.includes('structured'));
-
-    if (!isSchemaHeaderRejected) throw err;
-
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const payload = buildPayload(responseFormatMode, useCacheControl, includeReasoning);
     try {
-      const data = await postJsonRequest(url, headers, buildPayload('json_object', true), timeoutMs);
+      const data = await postJsonRequest(url, headers, payload, timeoutMs);
       return logAndExtract(data);
-    } catch (secondErr) {
-      const secondStatus = secondErr instanceof HttpJsonError ? secondErr.statusCode : undefined;
-      if (secondStatus === 400) {
-        const data = await postJsonRequest(url, headers, buildPayload('none', false), timeoutMs);
-        return logAndExtract(data);
+    } catch (err) {
+      // Some OpenRouter third-party models reject strict json_schema, multipart cache_control,
+      // or reasoning parameters (400). Retry cleanly on the same model with relaxed headers.
+      const msgLower = String(err instanceof Error ? err.message : '').toLowerCase();
+      const statusCode = err instanceof HttpJsonError ? err.statusCode : undefined;
+
+      if (provider !== 'openrouter' || statusCode !== 400 || attempt === 3) {
+        throw err;
       }
-      throw secondErr;
+
+      let changed = false;
+
+      if (
+        includeReasoning &&
+        'reasoning' in payload &&
+        (msgLower.includes('reasoning') ||
+          msgLower.includes('thinking') ||
+          msgLower.includes('unsupported parameter'))
+      ) {
+        includeReasoning = false;
+        changed = true;
+      }
+
+      if (
+        useCacheControl &&
+        isOpenRouterCacheControlModel &&
+        (msgLower.includes('cache_control') || msgLower.includes('content'))
+      ) {
+        useCacheControl = false;
+        changed = true;
+      }
+
+      if (
+        jsonSchema &&
+        responseFormatMode === 'json_schema' &&
+        (msgLower.includes('response_format') ||
+          msgLower.includes('json_schema') ||
+          msgLower.includes('structured'))
+      ) {
+        responseFormatMode = 'json_object';
+        changed = true;
+      } else if (jsonSchema && responseFormatMode === 'json_object') {
+        responseFormatMode = 'none';
+        useCacheControl = false;
+        changed = true;
+      }
+
+      if (!changed) {
+        throw err;
+      }
     }
   }
+
+  throw new Error(`OpenRouter request to '${model}' failed after fallback retries.`);
 }
 
 export async function callOpenAiAdapter(params: AiAdapterParams): Promise<AiAdapterResult> {

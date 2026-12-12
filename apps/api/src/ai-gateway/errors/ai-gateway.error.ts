@@ -159,10 +159,37 @@ interface RawErrorShape {
   status?: unknown;
   code?: unknown;
   message?: unknown;
+  cause?: unknown;
   error?: {
     code?: unknown;
     status?: unknown;
     message?: unknown;
+  };
+}
+
+function extractCauseDetails(cause: unknown, depth = 0): {
+  status: number | null;
+  parts: string[];
+} {
+  if (!cause || depth > 2) return { status: null, parts: [] };
+  if (typeof cause === 'string') return { status: null, parts: [cause] };
+  if (typeof cause !== 'object') return { status: null, parts: [String(cause)] };
+
+  const c = cause as RawErrorShape;
+  const status =
+    Number(c.statusCode || c.status || c.error?.status || 0) || null;
+  const parts: string[] = [];
+  if (typeof c.code === 'string' && c.code.trim()) parts.push(c.code.trim());
+  if (typeof c.name === 'string' && c.name.trim() && c.name !== 'Error') parts.push(c.name.trim());
+  if (typeof c.error?.message === 'string' && c.error.message.trim()) {
+    parts.push(c.error.message.trim());
+  } else if (typeof c.message === 'string' && c.message.trim()) {
+    parts.push(c.message.trim());
+  }
+  const nested = extractCauseDetails(c.cause, depth + 1);
+  return {
+    status: status ?? nested.status,
+    parts: [...parts, ...nested.parts]
   };
 }
 
@@ -171,6 +198,7 @@ function extractErrorDetails(
   explicitStatus: number | null = null
 ): { status: number | null; message: string; fullText: string } {
   const shape = (err && typeof err === 'object' ? err : {}) as RawErrorShape;
+  const causeDetails = extractCauseDetails(shape.cause);
   const status =
     Number(
       explicitStatus ||
@@ -179,6 +207,7 @@ function extractErrorDetails(
         shape.code ||
         shape.error?.code ||
         shape.error?.status ||
+        causeDetails.status ||
         0
     ) || null;
 
@@ -189,11 +218,20 @@ function extractErrorDetails(
     serialized = '';
   }
 
-  const message = String(
+  const baseMessage = String(
     shape.error?.message || shape.message || serialized || 'Unknown AI provider error'
   );
+  const causeSuffix = causeDetails.parts.filter(Boolean).join(': ');
+  const message =
+    causeSuffix && !baseMessage.toLowerCase().includes(causeSuffix.toLowerCase())
+      ? `${baseMessage} (${causeSuffix})`
+      : baseMessage;
 
-  return { status, message, fullText: `${message} ${serialized}`.toLowerCase() };
+  return {
+    status,
+    message,
+    fullText: `${message} ${causeSuffix} ${serialized}`.toLowerCase()
+  };
 }
 
 function extractRetryHint(text: string): string | null {
@@ -218,7 +256,15 @@ export function classifyAiProviderError(
   const { status, message, fullText } = extractErrorDetails(err, explicitStatus);
   const errName = err instanceof Error ? err.name : '';
 
-  if (errName === 'AbortError' || errName === 'TimeoutError' || fullText.includes('timed out')) {
+  if (
+    errName === 'AbortError' ||
+    errName === 'TimeoutError' ||
+    fullText.includes('timed out') ||
+    fullText.includes('etimedout') ||
+    fullText.includes('und_err_connect_timeout') ||
+    fullText.includes('und_err_headers_timeout') ||
+    fullText.includes('und_err_body_timeout')
+  ) {
     return new AiServiceError({
       message: `The AI request timed out on ${providerLabel} (${model}). Please try again.`,
       statusCode: 504,

@@ -297,11 +297,9 @@ export function optimizeWritingExaminerPrompt(
     return { content: raw, changed: false };
   }
 
-  // 1. Remove top legacy file pointer header before the first ROLE section.
-  text = text.replace(
-    /^This file holds everything specific to this exercise:[\s\S]*?(?=={10,}\s*\nROLE\s*\n={10,})/i,
-    ''
-  );
+  // 1. (Deferred) legacy file pointer header strip happens only after the shared block is replaced.
+  const legacyHeaderRx =
+    /^This file holds everything specific to this exercise:[\s\S]*?(?=={10,}\s*\nROLE\s*\n={10,})/i;
 
   // 2. Replace the huge duplicated Error Detection / edumenai-core-rules block once.
   const regionStart = findFirstMatchIndex(text, [
@@ -331,6 +329,9 @@ export function optimizeWritingExaminerPrompt(
   }
 
   if (replacedSharedBlock) {
+    // Remove top legacy file pointer header only when the shared block was actually replaced.
+    text = text.replace(legacyHeaderRx, '');
+
     // Strip the redundant COMMONLY MISSED ERRORS bullet list now covered by unified rules.
     text = text.replace(
       /\*\*COMMONLY MISSED ERRORS \([^)]*\):\*\*\s*\n(?:- [^\n]*\n?)+/i,
@@ -369,12 +370,18 @@ export function optimizeWritingExaminerPrompt(
   }
 
   // 3. Refresh older OUTPUT CONTRACT line to include latest <ins> guidance if limits are known.
+  let contractRefreshed = false;
   if (limits && /\nOUTPUT CONTRACT \(EdumenAI\):[^\n]*$/i.test(text)) {
-    text = text.replace(/\nOUTPUT CONTRACT \(EdumenAI\):[^\n]*$/i, `\n${buildWritingOutputContract(limits)}`);
+    const refreshedText = text.replace(
+      /\nOUTPUT CONTRACT \(EdumenAI\):[^\n]*$/i,
+      `\n${buildWritingOutputContract(limits)}`
+    );
+    contractRefreshed = refreshedText !== text;
+    text = refreshedText;
   }
 
   const optimized = normalizePromptWhitespace(text);
-  if (optimized.length >= raw.length) {
+  if (optimized.length >= raw.length && !contractRefreshed) {
     return { content: raw, changed: false };
   }
   return {

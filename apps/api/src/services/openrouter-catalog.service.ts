@@ -13,7 +13,10 @@ import { HttpError } from './exercise.service.js';
 
 const OPENROUTER_MODELS_URL = 'https://openrouter.ai/api/v1/models';
 const OPENROUTER_CATALOG_TTL_MS = 60 * 60 * 1000;
+const OPENROUTER_CATALOG_FALLBACK_TTL_MS = 2 * 60 * 1000;
 const PRICING_OVERRIDES_TTL_MS = 5 * 60 * 1000;
+
+let pendingOpenRouterCatalogFetch: Promise<CatalogModelEntry[]> | null = null;
 
 export interface CatalogModelEntry {
   id: string;
@@ -354,51 +357,70 @@ export async function fetchOpenRouterCatalog(
     appCache.del('openrouter:models');
   }
 
-  return appCache.getOrSet(
-    'openrouter:models',
-    async () => {
-      try {
-        const creds = await resolveProviderCredentials('openrouter').catch(() => null);
-        const headers: Record<string, string> = {
-          Accept: 'application/json'
-        };
-        if (creds?.apiKey) {
-          headers.Authorization = `Bearer ${creds.apiKey}`;
-        }
+  const cached = appCache.get<CatalogModelEntry[]>('openrouter:models');
+  if (cached) return cached;
 
-        const response = await fetch(OPENROUTER_MODELS_URL, {
-          method: 'GET',
-          headers,
-          signal: AbortSignal.timeout(10_000)
-        });
+  if (pendingOpenRouterCatalogFetch) {
+    return pendingOpenRouterCatalogFetch;
+  }
 
-        if (!response.ok) {
-          logger.warn(
-            { status: response.status },
-            'OpenRouter catalog fetch returned non-OK status; using static curated fallback'
-          );
-          return [...STATIC_CURATED_CATALOG];
-        }
-
-        const payload = (await response.json()) as { data?: unknown };
-        const rawList = Array.isArray(payload?.data) ? payload.data : [];
-        const normalized = rawList
-          .map(normalizeCatalogModel)
-          .filter((item): item is CatalogModelEntry => item !== null);
-
-        if (normalized.length === 0) {
-          logger.warn('OpenRouter catalog returned empty list; using static curated fallback');
-          return [...STATIC_CURATED_CATALOG];
-        }
-
-        return normalized;
-      } catch (err) {
-        logger.warn({ err }, 'OpenRouter catalog fetch failed; using static curated fallback');
-        return [...STATIC_CURATED_CATALOG];
+  pendingOpenRouterCatalogFetch = (async () => {
+    try {
+      const creds = await resolveProviderCredentials('openrouter').catch(() => null);
+      const headers: Record<string, string> = {
+        Accept: 'application/json'
+      };
+      if (creds?.apiKey) {
+        headers.Authorization = `Bearer ${creds.apiKey}`;
       }
-    },
-    OPENROUTER_CATALOG_TTL_MS
-  );
+
+      const response = await fetch(OPENROUTER_MODELS_URL, {
+        method: 'GET',
+        headers,
+        signal: AbortSignal.timeout(10_000)
+      });
+
+      if (!response.ok) {
+        logger.warn(
+          { status: response.status },
+          'OpenRouter catalog fetch returned non-OK status; using short-TTL static curated fallback'
+        );
+        const fallback = [...STATIC_CURATED_CATALOG];
+        appCache.set('openrouter:models', fallback, OPENROUTER_CATALOG_FALLBACK_TTL_MS);
+        return fallback;
+      }
+
+      const payload = (await response.json()) as { data?: unknown };
+      const rawList = Array.isArray(payload?.data) ? payload.data : [];
+      const normalized = rawList
+        .map(normalizeCatalogModel)
+        .filter((item): item is CatalogModelEntry => item !== null);
+
+      if (normalized.length === 0) {
+        logger.warn(
+          'OpenRouter catalog returned empty list; using short-TTL static curated fallback'
+        );
+        const fallback = [...STATIC_CURATED_CATALOG];
+        appCache.set('openrouter:models', fallback, OPENROUTER_CATALOG_FALLBACK_TTL_MS);
+        return fallback;
+      }
+
+      appCache.set('openrouter:models', normalized, OPENROUTER_CATALOG_TTL_MS);
+      return normalized;
+    } catch (err) {
+      logger.warn(
+        { err },
+        'OpenRouter catalog fetch failed; using short-TTL static curated fallback'
+      );
+      const fallback = [...STATIC_CURATED_CATALOG];
+      appCache.set('openrouter:models', fallback, OPENROUTER_CATALOG_FALLBACK_TTL_MS);
+      return fallback;
+    } finally {
+      pendingOpenRouterCatalogFetch = null;
+    }
+  })();
+
+  return pendingOpenRouterCatalogFetch;
 }
 
 export async function listModelPricingOverrides(): Promise<ModelPricingOverrideView[]> {

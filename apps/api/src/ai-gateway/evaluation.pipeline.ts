@@ -3,6 +3,7 @@ import {
   createMarkingReportSchema,
   isLegacyEx4MarkingSchema,
   MARKING_JSON_SCHEMA,
+  resolveDefaultMarkingLimits,
   TRANSCRIPTION_JSON_SCHEMA,
   type AiProviderId,
   type MarkingMarksLimits,
@@ -45,13 +46,15 @@ function mergeUsageMetrics(a: AiUsageMetrics, b: AiUsageMetrics): AiUsageMetrics
     promptTokens: sumNullable(a.promptTokens, b.promptTokens),
     completionTokens: sumNullable(a.completionTokens, b.completionTokens),
     totalTokens: sumNullable(a.totalTokens, b.totalTokens),
+    cacheReadTokens: sumNullable(a.cacheReadTokens ?? null, b.cacheReadTokens ?? null),
+    cacheWriteTokens: sumNullable(a.cacheWriteTokens ?? null, b.cacheWriteTokens ?? null),
     latencyMs: sumNullable(a.latencyMs, b.latencyMs)
   };
 }
 
 /**
  * Repairs common minor JSON glitches emitted by LLM providers (unescaped newlines/tabs
- * inside JSON string literals and trailing commas before } or ]).
+ * inside JSON string literals and trailing commas before } or ] outside strings).
  */
 function repairCommonJsonGlitches(input: string): string {
   let out = '';
@@ -95,12 +98,23 @@ function repairCommonJsonGlitches(input: string): string {
     } else {
       if (ch === '"') {
         inString = true;
+        out += ch;
+        continue;
+      }
+      if (ch === ',') {
+        let j = i + 1;
+        while (j < input.length && /\s/.test(input[j]!)) {
+          j += 1;
+        }
+        if (j < input.length && (input[j] === '}' || input[j] === ']')) {
+          continue;
+        }
       }
       out += ch;
     }
   }
 
-  return out.replace(/,\s*([}\]])/g, '$1');
+  return out;
 }
 
 function tryParseJsonObject(candidate: string): Record<string, unknown> | null {
@@ -493,17 +507,13 @@ async function runStructuredHandwritingOcr(
 
   let currentText = parsedInitial.transcription || '';
   let finishReason = firstCall.finishReason;
+  let needsContinuation = isLengthTruncated(finishReason) || parsedInitial.partialJson;
   const maxContinuations = 2;
 
-  for (
-    let attempt = 1;
-    attempt <= maxContinuations &&
-    (isLengthTruncated(finishReason) || (parsedInitial.partialJson && !currentText.trim()));
-    attempt++
-  ) {
+  for (let attempt = 1; attempt <= maxContinuations && needsContinuation; attempt++) {
     logger.warn(
-      { finishReason, chars: currentText.length, attempt, maxContinuations },
-      '[AI Gateway] Transcription truncated; triggering continuation recovery'
+      { finishReason, partialJson: parsedInitial.partialJson, chars: currentText.length, attempt, maxContinuations },
+      '[AI Gateway] Transcription truncated or partial JSON; triggering continuation recovery'
     );
 
     const anchorTail = currentText.trim().slice(-240);
@@ -529,6 +539,7 @@ async function runStructuredHandwritingOcr(
       ? mergeTranscriptionContinuation(currentText, cleanedNext)
       : cleanedNext;
     finishReason = nextCall.finishReason;
+    needsContinuation = isLengthTruncated(finishReason);
 
     if (merged.length <= currentText.length) {
       break;
@@ -659,7 +670,7 @@ function resolveMarksLimits(
     };
   }
 
-  if (explicitTotal !== null && explicitTotal !== 23) {
+  if (explicitTotal !== null && explicitContent === null && explicitLang === null) {
     const aiContentMax = toPosInt(aiMarks?.content_max);
     const aiLangMax = toPosInt(aiMarks?.language_max);
     if (aiContentMax !== null && aiLangMax !== null && aiContentMax + aiLangMax === explicitTotal) {
@@ -669,20 +680,18 @@ function resolveMarksLimits(
         totalMax: explicitTotal
       };
     }
-
-    const half = Math.floor(explicitTotal / 2);
-    return {
-      contentMax: half,
-      languageMax: explicitTotal - half,
-      totalMax: explicitTotal
-    };
   }
 
-  return {
-    contentMax: 8,
-    languageMax: 15,
-    totalMax: 23
-  };
+  return resolveDefaultMarkingLimits(explicit);
+}
+
+function parseExplicitFiniteNumber(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string' && value.trim() !== '') {
+    const n = Number(value);
+    if (Number.isFinite(n)) return n;
+  }
+  return null;
 }
 
 function normalizeMarks(
@@ -691,14 +700,7 @@ function normalizeMarks(
 ): MarkingReport['marks'] {
   const content = Math.max(0, Math.min(limits.contentMax, Math.round(Number(marks.content) || 0)));
   const language = Math.max(0, Math.min(limits.languageMax, Math.round(Number(marks.language) || 0)));
-  const rawTotal = Number(marks.total);
-  const total = Math.max(
-    0,
-    Math.min(
-      limits.totalMax,
-      Number.isFinite(rawTotal) ? Math.round(rawTotal) : content + language
-    )
-  );
+  const total = Math.max(0, Math.min(limits.totalMax, content + language));
 
   return {
     content,
@@ -931,23 +933,60 @@ Return strictly valid JSON with keys: marks, justification, errors, content_feed
   });
 
   let aggregatedUsage = initialResult.usage;
+  const providerLabel =
+    (PROVIDER_DISPLAY_NAMES as Record<string, string>)[initialResult.provider] ||
+    initialResult.provider;
+
+  if (isLengthTruncated(initialResult.finishReason)) {
+    throw new AiServiceError({
+      message: `Evaluation output from ${providerLabel} (${initialResult.model}) was truncated at max output tokens. Please retry.`,
+      statusCode: 502,
+      code: 'EVALUATION_TRUNCATED',
+      provider: initialResult.provider,
+      model: initialResult.model,
+      taskType: 'evaluation'
+    });
+  }
+
   const parsed = extractAndParseJson(initialResult.text, initialResult.provider, initialResult.model);
 
   const aiMarksObj =
     parsed.marks && typeof parsed.marks === 'object' && !Array.isArray(parsed.marks)
       ? (parsed.marks as Record<string, unknown>)
-      : {};
-  const resolvedLimits = resolveMarksLimits(marksLimits, aiMarksObj);
-  const normalizedMarks = normalizeMarks(aiMarksObj, resolvedLimits);
+      : null;
+  const explicitContentMark = aiMarksObj ? parseExplicitFiniteNumber(aiMarksObj.content) : null;
+  const explicitLanguageMark = aiMarksObj ? parseExplicitFiniteNumber(aiMarksObj.language) : null;
+  const resolvedLimits = resolveMarksLimits(marksLimits, aiMarksObj ?? undefined);
 
   const rawJust =
     parsed.justification && typeof parsed.justification === 'object' && !Array.isArray(parsed.justification)
       ? (parsed.justification as Record<string, unknown>)
       : {};
   const justification = {
-    content: typeof rawJust.content === 'string' ? rawJust.content : '',
-    language: typeof rawJust.language === 'string' ? rawJust.language : ''
+    content: typeof rawJust.content === 'string' ? rawJust.content.trim() : '',
+    language: typeof rawJust.language === 'string' ? rawJust.language.trim() : ''
   };
+
+  if (
+    explicitContentMark === null ||
+    explicitLanguageMark === null ||
+    !justification.content ||
+    (resolvedLimits.languageMax > 0 && !justification.language)
+  ) {
+    throw new AiServiceError({
+      message: `Incomplete marking report returned by ${providerLabel} (${initialResult.model}): missing numeric marks or examiner justifications. Please retry.`,
+      statusCode: 502,
+      code: 'INCOMPLETE_AI_EVALUATION',
+      provider: initialResult.provider,
+      model: initialResult.model,
+      taskType: 'evaluation'
+    });
+  }
+
+  const normalizedMarks = normalizeMarks(
+    { ...aiMarksObj, content: explicitContentMark, language: explicitLanguageMark },
+    resolvedLimits
+  );
 
   const errors = Array.isArray(parsed.errors)
     ? parsed.errors.map((item) => {

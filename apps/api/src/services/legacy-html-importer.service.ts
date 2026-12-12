@@ -319,13 +319,15 @@ function extractAudioCuesFromHtml(html: string): {
     return { cues, note: null };
   }
 
-  // Scope search to a bounded window after audio-box to avoid scanning megabytes of base64 unnecessarily
-  const paperIdx = html.indexOf('<div id="paper"', audioBoxStart);
-  const regionEnd = paperIdx > audioBoxStart ? paperIdx : Math.min(html.length, audioBoxStart + 4_500_000);
+  // Locate the cue region directly by `class="jump"` (inline `data:audio/...;base64,` payloads never contain
+  // quote characters, so they cannot produce a false match and may be arbitrarily large).
   const jumpIdx = html.indexOf('class="jump"', audioBoxStart);
-  if (jumpIdx === -1 || jumpIdx > regionEnd) {
+  if (jumpIdx === -1) {
     return { cues, note: null };
   }
+
+  const paperIdx = html.indexOf('<div id="paper"', jumpIdx);
+  const regionEnd = paperIdx > jumpIdx ? paperIdx : Math.min(html.length, jumpIdx + 200_000);
 
   const region = html.slice(jumpIdx, regionEnd);
   const noteMatch = /<div\s+class="note"[^>]*>([\s\S]*?)<\/div>/i.exec(region);
@@ -644,8 +646,10 @@ ${contract}`;
     .replace(/\$\{\s*(?:totalWords|wordCount)\b[^}]*\}/g, 'computed automatically')
     .replace(/\$\{[^}]*\}/g, '');
 
-  // d. Flatten any remaining HTML to plain text.
-  text = text.replace(/<br\s*\/?>/gi, '\n').replace(/<\/?[a-z][^>]*>/gi, '');
+  // d. Flatten any remaining HTML to plain text (preserving <mark>/<ins> example markup).
+  text = text
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/?(?!(?:mark|ins)\b)[a-z][^>]*>/gi, '');
 
   // e. Strip branding.
   text = stripLegacyBrandingMultiline(text);

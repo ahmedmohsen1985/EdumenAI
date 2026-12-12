@@ -75,6 +75,9 @@ export function isFallbackEligibleError(err: AiServiceError): boolean {
     err.code === 'PROVIDER_OVERLOADED' ||
     err.code === 'QUOTA_EXCEEDED' ||
     err.code === 'MISSING_API_KEY' ||
+    err.code === 'EMPTY_AI_RESPONSE' ||
+    err.code === 'MODEL_NOT_FOUND' ||
+    err.code === 'INVALID_API_KEY' ||
     (err.code === 'AI_PROVIDER_ERROR' && err.statusCode >= 500)
   );
 }
@@ -244,6 +247,17 @@ export async function invokeAiModel({
       const text = String(rawOutput.text || '').trim();
       const finishReason = rawOutput.finishReason || 'stop';
 
+      if (!text) {
+        throw new AiServiceError({
+          message: `Received empty response from ${providerLabel} (${model}) (finishReason=${finishReason}).`,
+          statusCode: 502,
+          code: 'EMPTY_AI_RESPONSE',
+          provider,
+          model,
+          taskType
+        });
+      }
+
       logger.info(
         { taskType, operationName, provider, model, finishReason, latencyMs },
         `[AI Gateway] [${taskType.toUpperCase()}] ${operationName} succeeded`
@@ -340,6 +354,17 @@ export async function invokeAiModel({
     const latencyMs = Date.now() - fbStartedAt;
     const text = String(fbRaw.text || '').trim();
     const finishReason = fbRaw.finishReason || 'stop';
+
+    if (!text) {
+      throw new AiServiceError({
+        message: `Received empty response from ${fbLabel} (${fbModel}) (finishReason=${finishReason}).`,
+        statusCode: 502,
+        code: 'EMPTY_AI_RESPONSE',
+        provider: fbProvider,
+        model: fbModel,
+        taskType
+      });
+    }
 
     logger.info(
       {

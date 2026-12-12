@@ -33,6 +33,23 @@ export function convertToGeminiSchema(schema: Record<string, unknown>): Schema {
 
   if (typeof schema.type === 'string' && GEMINI_TYPE_MAP[schema.type]) {
     converted.type = GEMINI_TYPE_MAP[schema.type];
+  } else if (Array.isArray(schema.type)) {
+    const typeList = schema.type.filter((t): t is string => typeof t === 'string');
+    if (typeList.includes('null')) {
+      converted.nullable = true;
+    }
+    const primaryType = typeList.find((t) => t !== 'null' && Boolean(GEMINI_TYPE_MAP[t]));
+    if (primaryType && GEMINI_TYPE_MAP[primaryType]) {
+      converted.type = GEMINI_TYPE_MAP[primaryType];
+    }
+  }
+  if (schema.nullable === true) {
+    converted.nullable = true;
+  }
+  if (Array.isArray(schema.enum) && schema.enum.length > 0) {
+    converted.enum = schema.enum
+      .filter((item): item is string | number | boolean => item !== null && item !== undefined)
+      .map((item) => String(item));
   }
   if (typeof schema.description === 'string') {
     converted.description = schema.description;
@@ -75,29 +92,57 @@ export async function callGoogleAdapter({
   const ai = getGoogleClient(apiKey);
   const resolvedFiles =
     Array.isArray(files) && files.length > 0 ? files : file ? [file] : [];
-  const contents =
-    resolvedFiles.length > 0
-      ? [
+
+  let contents: Array<Record<string, unknown>>;
+  if (Array.isArray(chatMessages) && chatMessages.length > 0) {
+    let lastUserIdx = -1;
+    for (let i = chatMessages.length - 1; i >= 0; i -= 1) {
+      if (chatMessages[i]?.role === 'user') {
+        lastUserIdx = i;
+        break;
+      }
+    }
+    contents = chatMessages.map((turn, idx) => {
+      const parts: Array<Record<string, unknown>> = [];
+      const turnFiles = [
+        ...(Array.isArray(turn.files) ? turn.files : []),
+        ...(idx === lastUserIdx ? resolvedFiles : [])
+      ];
+      for (const f of turnFiles) {
+        parts.push({ inlineData: { data: f.base64, mimeType: f.mimeType } });
+      }
+      parts.push({ text: turn.content });
+      return {
+        role: turn.role === 'assistant' ? 'model' : 'user',
+        parts
+      };
+    });
+    if (lastUserIdx === -1 && resolvedFiles.length > 0) {
+      contents.push({
+        role: 'user',
+        parts: [
           ...resolvedFiles.map((f) => ({
             inlineData: { data: f.base64, mimeType: f.mimeType }
           })),
           { text: userPrompt }
         ]
-      : Array.isArray(chatMessages) && chatMessages.length > 0
-        ? chatMessages.map((turn) => {
-            const parts: Array<Record<string, unknown>> = [];
-            if (Array.isArray(turn.files) && turn.files.length > 0) {
-              for (const f of turn.files) {
-                parts.push({ inlineData: { data: f.base64, mimeType: f.mimeType } });
-              }
-            }
-            parts.push({ text: turn.content });
-            return {
-              role: turn.role === 'assistant' ? 'model' : 'user',
-              parts
-            };
-          })
-        : [{ role: 'user', parts: [{ text: userPrompt }] }];
+      });
+    }
+  } else if (resolvedFiles.length > 0) {
+    contents = [
+      {
+        role: 'user',
+        parts: [
+          ...resolvedFiles.map((f) => ({
+            inlineData: { data: f.base64, mimeType: f.mimeType }
+          })),
+          { text: userPrompt }
+        ]
+      }
+    ];
+  } else {
+    contents = [{ role: 'user', parts: [{ text: userPrompt }] }];
+  }
 
   const reqConfig: GenerateContentConfig = {
     temperature,

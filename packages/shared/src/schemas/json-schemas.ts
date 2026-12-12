@@ -71,12 +71,79 @@ function normalizePositiveInt(value: unknown, fallback: number): number {
   return Number.isFinite(num) && num >= 1 ? Math.floor(num) : fallback;
 }
 
+function normalizeNonNegativeInt(value: unknown): number | null {
+  if (value === undefined || value === null || value === '') return null;
+  const num = Number(value);
+  return Number.isFinite(num) && num >= 0 ? Math.floor(num) : null;
+}
+
+export function deriveDefaultMarkingSplit(totalMax: number): {
+  contentMax: number;
+  languageMax: number;
+} {
+  switch (totalMax) {
+    case 9:
+      return { contentMax: 6, languageMax: 3 };
+    case 12:
+      return { contentMax: 6, languageMax: 6 };
+    case 16:
+      return { contentMax: 8, languageMax: 8 };
+    case 23:
+      return { contentMax: 8, languageMax: 15 };
+    default: {
+      const contentMax = Math.max(1, Math.round(totalMax / 2));
+      const languageMax = Math.max(0, totalMax - contentMax);
+      return { contentMax, languageMax };
+    }
+  }
+}
+
+export function resolveDefaultMarkingLimits(
+  limits: Partial<MarkingMarksLimits> = {}
+): MarkingMarksLimits {
+  const explicitContent = normalizeNonNegativeInt(limits.contentMax);
+  const explicitLanguage = normalizeNonNegativeInt(limits.languageMax);
+  const explicitTotal =
+    limits.totalMax !== undefined && limits.totalMax !== null
+      ? normalizePositiveInt(limits.totalMax, 0) || null
+      : null;
+
+  if (explicitContent !== null && explicitLanguage !== null) {
+    const totalMax = explicitTotal ?? Math.max(1, explicitContent + explicitLanguage);
+    return {
+      contentMax: Math.min(explicitContent, totalMax),
+      languageMax: Math.min(explicitLanguage, totalMax),
+      totalMax
+    };
+  }
+
+  if (explicitTotal !== null) {
+    const split = deriveDefaultMarkingSplit(explicitTotal);
+    const contentMax =
+      explicitContent !== null
+        ? Math.min(explicitContent, explicitTotal)
+        : explicitLanguage !== null
+          ? Math.max(0, explicitTotal - Math.min(explicitLanguage, explicitTotal))
+          : split.contentMax;
+    const languageMax =
+      explicitLanguage !== null
+        ? Math.min(explicitLanguage, explicitTotal)
+        : explicitContent !== null
+          ? Math.max(0, explicitTotal - contentMax)
+          : split.languageMax;
+    return { contentMax, languageMax, totalMax: explicitTotal };
+  }
+
+  const contentMax = explicitContent ?? 8;
+  const languageMax = explicitLanguage ?? 15;
+  const totalMax = Math.max(1, contentMax + languageMax);
+  return { contentMax, languageMax, totalMax };
+}
+
 export function buildMarkingJsonSchema(
   limits: Partial<MarkingMarksLimits> = {}
 ): Record<string, unknown> {
-  const contentMax = normalizePositiveInt(limits.contentMax, 8);
-  const languageMax = normalizePositiveInt(limits.languageMax, 15);
-  const totalMax = normalizePositiveInt(limits.totalMax, contentMax + languageMax);
+  const { contentMax, languageMax, totalMax } = resolveDefaultMarkingLimits(limits);
 
   return {
     type: 'object',

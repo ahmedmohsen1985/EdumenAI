@@ -59,6 +59,89 @@ const CLICHE_PHRASES: readonly string[] = [
 ] as const;
 
 const PROCESSING_STALE_MS = 2 * 60 * 1000;
+const SWEEP_STALE_MS = 5 * 60 * 1000;
+const SWEEP_INTERVAL_MS = 5 * 60 * 1000;
+const MAX_BACKGROUND_SCREENINGS = 2;
+
+/** Report IDs that are queued or running in THIS process (dedupes double triggers). */
+const queuedScreeningReportIds = new Set<string>();
+const backgroundScreeningQueue: string[] = [];
+let activeBackgroundScreenings = 0;
+let sweeperTimer: ReturnType<typeof setInterval> | null = null;
+
+function pumpBackgroundScreeningQueue(): void {
+  while (
+    activeBackgroundScreenings < MAX_BACKGROUND_SCREENINGS &&
+    backgroundScreeningQueue.length > 0
+  ) {
+    const reportId = backgroundScreeningQueue.shift()!;
+    activeBackgroundScreenings += 1;
+    void runAiContentScreeningForReport(reportId)
+      .catch((err: unknown) => {
+        logger.warn({ err, reportId }, 'Background AI content screening execution rejected');
+      })
+      .finally(() => {
+        activeBackgroundScreenings = Math.max(0, activeBackgroundScreenings - 1);
+        queuedScreeningReportIds.delete(reportId);
+        pumpBackgroundScreeningQueue();
+      });
+  }
+}
+
+function enqueueBackgroundScreening(reportId: string): void {
+  if (queuedScreeningReportIds.has(reportId)) return;
+  queuedScreeningReportIds.add(reportId);
+  backgroundScreeningQueue.push(reportId);
+  pumpBackgroundScreeningQueue();
+}
+
+/**
+ * Resets reports stuck in PENDING/PROCESSING for more than 5 minutes (e.g. after a restart/deploy)
+ * to FAILED so instructors can Re-Scan them. Reports still tracked by this process are left alone.
+ */
+export async function sweepStaleAiScreenings(): Promise<number> {
+  const cutoff = new Date(Date.now() - SWEEP_STALE_MS);
+  try {
+    const stale = await prisma.evaluationReport.findMany({
+      where: {
+        OR: [
+          { aiDetectionStatus: 'PROCESSING', aiDetectedAt: { lt: cutoff } },
+          { aiDetectionStatus: 'PROCESSING', aiDetectedAt: null, createdAt: { lt: cutoff } },
+          { aiDetectionStatus: 'PENDING', aiDetectedAt: { lt: cutoff } },
+          { aiDetectionStatus: 'PENDING', aiDetectedAt: null, createdAt: { lt: cutoff } }
+        ]
+      },
+      select: { id: true },
+      take: 200
+    });
+    const staleIds = stale.map((r) => r.id).filter((id) => !queuedScreeningReportIds.has(id));
+    if (staleIds.length === 0) return 0;
+    const res = await prisma.evaluationReport.updateMany({
+      where: {
+        id: { in: staleIds },
+        aiDetectionStatus: { in: ['PENDING', 'PROCESSING'] }
+      },
+      data: { aiDetectionStatus: 'FAILED', aiDetectedAt: new Date() }
+    });
+    if (res.count > 0) {
+      logger.warn({ count: res.count }, '[AiDetector] Reset stale PENDING/PROCESSING screenings to FAILED');
+    }
+    return res.count;
+  } catch (err) {
+    logger.warn({ err }, '[AiDetector] Stale screening sweep failed');
+    return 0;
+  }
+}
+
+/** Starts the periodic stale-screening sweeper (idempotent). Safe to call from server startup. */
+export function startAiDetectorSweeper(): void {
+  if (sweeperTimer) return;
+  void sweepStaleAiScreenings();
+  sweeperTimer = setInterval(() => {
+    void sweepStaleAiScreenings();
+  }, SWEEP_INTERVAL_MS);
+  sweeperTimer.unref?.();
+}
 
 function toIntegrityConfigView(row: PlatformIntegrityConfig | null): PlatformIntegrityConfigView {
   if (!row) {
@@ -334,7 +417,7 @@ export async function runAiContentScreeningForReport(
 
   if (!options?.manual && record.submission.exercise.integrityEnabled === false) {
     const disabledResult: AiDetectionResult = {
-      verdict: 'LIKELY_HUMAN',
+      verdict: 'INSUFFICIENT_TEXT',
       confidence: 'LOW',
       overallProbability: 0,
       stylometricScore: 0,
@@ -438,7 +521,7 @@ export async function runAiContentScreeningForReport(
       }
 
       const insufficientResult: AiDetectionResult = {
-        verdict: 'LIKELY_HUMAN',
+        verdict: 'INSUFFICIENT_TEXT',
         confidence: 'LOW',
         overallProbability: 0,
         stylometricScore: 0,
@@ -477,13 +560,27 @@ export async function runAiContentScreeningForReport(
     }
   }
 
-  await prisma.evaluationReport.update({
-    where: { id: record.id },
+  // Atomic status lock: only one concurrent scan may move this report into PROCESSING (prevents Re-Scan double billing).
+  const lockCutoff = new Date(Date.now() - PROCESSING_STALE_MS);
+  const lock = await prisma.evaluationReport.updateMany({
+    where: {
+      id: record.id,
+      OR: [
+        { aiDetectionStatus: null },
+        { aiDetectionStatus: { not: 'PROCESSING' } },
+        { aiDetectionStatus: 'PROCESSING', aiDetectedAt: null },
+        { aiDetectionStatus: 'PROCESSING', aiDetectedAt: { lt: lockCutoff } }
+      ]
+    },
     data: {
       aiDetectionStatus: 'PROCESSING',
       aiDetectedAt: new Date()
     }
   });
+  if (lock.count === 0) {
+    const current = await prisma.evaluationReport.findUnique({ where: { id: record.id } });
+    return toReportView(current ?? record, config.includeInInstructorPdf);
+  }
 
   const systemPrompt = `You are an ESL-aware academic integrity screening assistant.
 Analyze the student response objectively for statistical signals of AI generation or heavy AI rewriting across three dimensions:
@@ -676,7 +773,7 @@ CRITICAL ESL CALIBRATION RULES:
     logger.warn({ err, reportId: record.id }, 'AI content screening failed');
 
     const failedResult: AiDetectionResult = {
-      verdict: 'LIKELY_HUMAN',
+      verdict: 'INSUFFICIENT_TEXT',
       confidence: 'LOW',
       overallProbability: 0,
       stylometricScore: 0,
@@ -736,9 +833,8 @@ export async function triggerBackgroundAiScreening(reportId: string): Promise<vo
     }
   });
 
-  void runAiContentScreeningForReport(reportId).catch((err: unknown) => {
-    logger.warn({ err, reportId }, 'Background AI content screening execution rejected');
-  });
+  startAiDetectorSweeper();
+  enqueueBackgroundScreening(reportId);
 }
 
 export async function runStatelessAiDetection(params: {
@@ -761,6 +857,44 @@ export async function runStatelessAiDetection(params: {
     select: { creditBalance: true }
   });
   const currentBalance = freshUser?.creditBalance ?? params.billableUser.creditBalance;
+
+  if (
+    billingConfig.enforceCredits &&
+    params.billableUser.role !== 'ADMIN' &&
+    currentBalance <= 0
+  ) {
+    const noCreditsResult: AiDetectionResult = {
+      verdict: 'INSUFFICIENT_TEXT',
+      confidence: 'LOW',
+      overallProbability: 0,
+      stylometricScore: 0,
+      burstinessScore: 0,
+      perplexityScore: 0,
+      localMetrics,
+      summary:
+        'AI content screening was skipped because the credit balance is 0. Top up credits to run this check.',
+      flaggedSections: [],
+      disclaimer: SOW_AI_DETECTION_DISCLAIMER
+    };
+    return {
+      aiDetection: {
+        status: 'SKIPPED',
+        score: null,
+        flagged: false,
+        threshold: config.sensitivityThreshold,
+        includeInInstructorPdf: config.includeInInstructorPdf,
+        provider: null,
+        model: null,
+        tokens: null,
+        latencyMs: null,
+        detectedAt: new Date().toISOString(),
+        result: noCreditsResult
+      },
+      creditsDeducted: 0,
+      balanceAfter: currentBalance,
+      isLowCredit: true
+    };
+  }
 
   if (localMetrics.wordCount < config.minWordCount) {
     const skippedResult: AiDetectionResult = {
@@ -950,7 +1084,7 @@ CRITICAL ESL CALIBRATION RULES:
         latencyMs: null,
         detectedAt: new Date().toISOString(),
         result: {
-          verdict: 'LIKELY_HUMAN',
+          verdict: 'INSUFFICIENT_TEXT',
           confidence: 'LOW',
           overallProbability: 0,
           stylometricScore: 0,

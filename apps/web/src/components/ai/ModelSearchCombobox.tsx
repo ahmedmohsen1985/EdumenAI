@@ -537,8 +537,8 @@ export function ModelSearchCombobox({
                     className={`flex w-full flex-col gap-1 rounded-xl px-2.5 py-2 text-left transition-colors ${
                       isSelected
                         ? isHighlighted
-                          ? 'bg-zinc-900 text-white ring-2 ring-zinc-900/25'
-                          : 'bg-zinc-900 text-white'
+                          ? 'bg-brand-navy text-white ring-2 ring-zinc-900/25'
+                          : 'bg-brand-navy text-white'
                         : isHighlighted
                           ? 'bg-zinc-900/[0.08] text-zinc-950 ring-1 ring-zinc-900/15'
                           : 'text-zinc-900 hover:bg-zinc-900/[0.04]'

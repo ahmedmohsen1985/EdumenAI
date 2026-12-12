@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   closestCorners,
@@ -32,7 +32,9 @@ import {
   ArrowLeft,
   CheckCircle2,
   Eye,
+  EyeOff,
   FileCode2,
+  FileUp,
   GripVertical,
   Layers,
   Loader2,
@@ -47,8 +49,10 @@ import {
   ADMIN_EXERCISES_CACHE_KEYS,
   fetchAdminExercise,
   fetchTelegramTargetsSummary,
+  importLegacyHtmlExerciseAdmin,
   publishAdminExercise,
   saveAdminExerciseDraft,
+  setAdminExerciseVisibility,
   type AdminExerciseDetail,
   type AdminPromptVersionView
 } from '../../../lib/admin-exercises-api';
@@ -57,7 +61,8 @@ import {
   fetchInstructorTelegram,
   INSTRUCTOR_CACHE_KEYS,
   publishInstructorExercise,
-  saveInstructorExerciseDraft
+  saveInstructorExerciseDraft,
+  setInstructorExerciseVisibility
 } from '../../../lib/instructor-api';
 import { getCached, isCacheFresh } from '../../../lib/client-cache';
 import {
@@ -66,7 +71,7 @@ import {
   SPRING_GENTLE
 } from '../../ui/MotionPrimitives';
 import { BlockInspector, inferInputFieldMapFromCanvas } from './BlockInspector';
-import { BlockPalette } from './BlockPalette';
+import { BlockPalette, getPaletteBlockDefinition } from './BlockPalette';
 import { BuilderCanvas, type DropIndicator } from './BuilderCanvas';
 import { GlobalPromptManager } from './GlobalPromptManager';
 import { LivePreviewPane } from './LivePreviewPane';
@@ -82,17 +87,97 @@ function createBlockInstance(
   const uniqueSuffix = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
   const id = `${definition.type}_${uniqueSuffix}`;
 
-  const defaultFieldKey = !['richtext', 'examiner_evaluation', 'action_button'].includes(
-    definition.type
-  )
+  const defaultFieldKey = ![
+    'richtext',
+    'examiner_evaluation',
+    'action_button',
+    'listening_audio_player',
+    'comprehension_section'
+  ].includes(definition.type)
     ? definition.type === 'media_upload'
       ? `media_stimulus_${existingBlocks.filter((b) => b.type === 'media_upload').length + 1}`
       : `${definition.type}_${existingBlocks.length + 1}`
     : undefined;
 
   let bindings = definition.defaultBindings ? { ...definition.defaultBindings } : undefined;
+  let props: Record<string, unknown> = { ...definition.defaultProps };
+  let section =
+    definition.category === 'input'
+      ? 'Student Input'
+      : definition.category === 'ai'
+        ? 'AI Processing'
+        : definition.category === 'action'
+          ? 'Submission'
+          : 'Instructions';
 
-  if (definition.type === 'examiner_evaluation') {
+  if (definition.type === 'listening_audio_player') {
+    section = 'Audio Player';
+  } else if (definition.type === 'comprehension_section') {
+    const existingSectionNums = existingBlocks
+      .filter((b) => b.type === 'comprehension_section')
+      .map((b) => (typeof b.props?.sectionNumber === 'number' ? b.props.sectionNumber : 0));
+    const nextSectionNumber =
+      existingSectionNums.length > 0 ? Math.max(...existingSectionNums) + 1 : 1;
+    const rawTitle = typeof props.title === 'string' ? props.title : 'Text 1';
+    const nextTitle =
+      rawTitle === 'Text 1' && nextSectionNumber > 1 ? `Text ${nextSectionNumber}` : rawTitle;
+    section = nextTitle;
+
+    const rawParts = Array.isArray(props.parts) ? props.parts : [];
+    const clonedParts = rawParts.map((rawPart, pIdx) => {
+      const part = (rawPart && typeof rawPart === 'object' ? rawPart : {}) as Record<
+        string,
+        unknown
+      >;
+      const rawQuestions = Array.isArray(part.questions) ? part.questions : [];
+      const clonedQuestions = rawQuestions.map((rawQ, qIdx) => {
+        const q = (rawQ && typeof rawQ === 'object' ? rawQ : {}) as Record<string, unknown>;
+        const nextQId =
+          nextSectionNumber > 1
+            ? `s${nextSectionNumber}_q${qIdx + 1}_${uniqueSuffix.slice(-4)}`
+            : typeof q.id === 'string' && q.id
+              ? q.id
+              : `s1_q${qIdx + 1}_${uniqueSuffix.slice(-4)}`;
+        return {
+          ...q,
+          id: nextQId,
+          ...(Array.isArray(q.boxes)
+            ? {
+                boxes:
+                  nextSectionNumber > 1
+                    ? q.boxes.map((_: unknown, bIdx: number) =>
+                        bIdx === 0 ? nextQId : `${nextQId}_b${bIdx + 1}`
+                      )
+                    : [...q.boxes]
+              }
+            : {})
+        };
+      });
+
+      return {
+        ...part,
+        id:
+          nextSectionNumber > 1
+            ? `s${nextSectionNumber}_part_${pIdx + 1}`
+            : typeof part.id === 'string' && part.id
+              ? part.id
+              : `part_${pIdx + 1}`,
+        paras: Array.isArray(part.paras)
+          ? part.paras.map((p: unknown) =>
+              p && typeof p === 'object' ? { ...(p as Record<string, unknown>) } : p
+            )
+          : [],
+        questions: clonedQuestions
+      };
+    });
+
+    props = {
+      ...props,
+      sectionNumber: nextSectionNumber,
+      title: nextTitle,
+      parts: clonedParts
+    };
+  } else if (definition.type === 'examiner_evaluation') {
     const evalPromptKeys = promptEntries
       .filter((e) => e.taskType === 'evaluation')
       .map((e) => e.key);
@@ -116,18 +201,11 @@ function createBlockInstance(
     type: definition.type,
     ...(defaultFieldKey ? { fieldKey: defaultFieldKey } : {}),
     label: definition.name,
-    section:
-      definition.category === 'input'
-        ? 'Student Input'
-        : definition.category === 'ai'
-          ? 'AI Processing'
-          : definition.category === 'action'
-            ? 'Submission'
-            : 'Instructions',
+    section,
     order: existingBlocks.length,
     width: definition.defaultWidth,
     required: false,
-    props: { ...definition.defaultProps },
+    props,
     ...(bindings ? { bindings } : {})
   };
 }
@@ -209,6 +287,8 @@ export function ExerciseBuilderWorkspace({
   const [description, setDescription] = useState<string>('');
   const [totalMarks, setTotalMarks] = useState<number>(23);
   const [integrityEnabled, setIntegrityEnabled] = useState<boolean>(true);
+  const [isVisible, setIsVisible] = useState<boolean>(true);
+  const [isTogglingVisibility, setIsTogglingVisibility] = useState<boolean>(false);
   const [templateSchema, setTemplateSchema] = useState<TemplateConfig>({
     schemaVersion: 1,
     settings: {
@@ -225,6 +305,20 @@ export function ExerciseBuilderWorkspace({
   const [activeTab, setActiveTab] = useState<BuilderTab>('canvas');
   const [showMetaDrawer, setShowMetaDrawer] = useState<boolean>(false);
   const [isDirty, setIsDirty] = useState<boolean>(false);
+  const isDirtyRef = useRef<boolean>(false);
+  isDirtyRef.current = isDirty;
+
+  useEffect(() => {
+    if (!isDirty) return undefined;
+    const handleBeforeUnload = (e: BeforeUnloadEvent): void => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+    };
+  }, [isDirty]);
   const [activeDragLabel, setActiveDragLabel] = useState<string | null>(null);
   const [dropIndicator, setDropIndicator] = useState<DropIndicator | null>(null);
   const [isPaletteDragging, setIsPaletteDragging] = useState<boolean>(false);
@@ -238,6 +332,8 @@ export function ExerciseBuilderWorkspace({
   });
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [isPublishing, setIsPublishing] = useState<boolean>(false);
+  const [isImportingHtml, setIsImportingHtml] = useState<boolean>(false);
+  const legacyHtmlInputRef = useRef<HTMLInputElement | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [statusBanner, setStatusBanner] = useState<{
     type: 'success' | 'error';
@@ -266,6 +362,7 @@ export function ExerciseBuilderWorkspace({
       setDescription(detail.description ?? '');
       setTotalMarks(detail.totalMarks);
       setIntegrityEnabled(detail.integrityEnabled ?? true);
+      setIsVisible(detail.isVisible ?? true);
 
       const chosen =
         preferredVersion ??
@@ -284,6 +381,7 @@ export function ExerciseBuilderWorkspace({
             : (chosen.templateSchema.blocks[0]?.id ?? null)
         );
       }
+      isDirtyRef.current = false;
       setIsDirty(false);
     },
     []
@@ -316,6 +414,9 @@ export function ExerciseBuilderWorkspace({
         const detail = isInstructorMode
           ? await fetchInstructorExercise(code, { force })
           : await fetchAdminExercise(code, { force });
+        if (cached && !force && isDirtyRef.current) {
+          return;
+        }
         hydrateFromDetail(detail);
       } catch (err: unknown) {
         if (!cached) {
@@ -417,6 +518,81 @@ export function ExerciseBuilderWorkspace({
     await saveDraftInternal();
   };
 
+  const handleToggleVisibility = async (): Promise<void> => {
+    if (isTogglingVisibility) return;
+    const nextVisible = !isVisible;
+    setIsTogglingVisibility(true);
+    setStatusBanner(null);
+    try {
+      const updated = isInstructorMode
+        ? await setInstructorExerciseVisibility(code, nextVisible)
+        : await setAdminExerciseVisibility(code, nextVisible);
+      setIsVisible(updated.isVisible ?? nextVisible);
+      setExercise((prev) =>
+        prev ? { ...prev, isVisible: updated.isVisible ?? nextVisible } : updated
+      );
+      setStatusBanner({
+        type: 'success',
+        message: (updated.isVisible ?? nextVisible)
+          ? 'Exercise is now visible on the platform.'
+          : 'Exercise hidden from the platform.'
+      });
+    } catch (err: unknown) {
+      setStatusBanner({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Failed to update exercise visibility.'
+      });
+    } finally {
+      setIsTogglingVisibility(false);
+    }
+  };
+
+  const handleImportLegacyHtml = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ): Promise<void> => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || isInstructorMode) return;
+
+    if (
+      isDirty &&
+      !window.confirm(
+        'You have unsaved changes. Importing a legacy HTML file will replace the current draft blocks and prompts. Continue?'
+      )
+    ) {
+      return;
+    }
+
+    setIsImportingHtml(true);
+    setStatusBanner(null);
+    try {
+      const imported = await importLegacyHtmlExerciseAdmin(code, file);
+      hydrateFromDetail(imported.exercise, imported.draftVersion);
+      setActiveTab('canvas');
+      const blockCount =
+        imported.draftVersion?.templateSchema.blocks.length ??
+        imported.exercise.versions.find((v) => v.status === 'DRAFT')?.templateSchema.blocks
+          .length ??
+        0;
+      const stats = imported.stats;
+      const statsLabel =
+        stats && typeof stats.skill === 'string' && typeof stats.totalMarks === 'number'
+          ? `${stats.skill} · ${stats.totalMarks} marks · `
+          : '';
+      setStatusBanner({
+        type: 'success',
+        message: `Imported "${file.name}" into Draft (${statsLabel}${blockCount} blocks loaded).`
+      });
+    } catch (err: unknown) {
+      setStatusBanner({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Failed to import legacy HTML file.'
+      });
+    } finally {
+      setIsImportingHtml(false);
+    }
+  };
+
   const handleOpenPreview = async (): Promise<void> => {
     if (isDirty) {
       const saved = await saveDraftInternal();
@@ -494,13 +670,61 @@ export function ExerciseBuilderWorkspace({
     if (idx === -1) return;
     const orig = sorted[idx]!;
     const suffix = Math.random().toString(36).slice(2, 6);
+
+    const deepClone = <T,>(val: T): T => {
+      if (typeof structuredClone === 'function') {
+        return structuredClone(val);
+      }
+      return JSON.parse(JSON.stringify(val)) as T;
+    };
+
+    const clonedProps = deepClone(orig.props ?? {}) as Record<string, unknown>;
+    if (orig.type === 'comprehension_section' && Array.isArray(clonedProps.parts)) {
+      clonedProps.parts = clonedProps.parts.map((part, pIdx) => {
+        if (!part || typeof part !== 'object') return part;
+        const partObj = part as Record<string, unknown>;
+        const nextPart: Record<string, unknown> = {
+          ...partObj,
+          id: `${typeof partObj.id === 'string' && partObj.id ? partObj.id : `part_${pIdx + 1}`}_${suffix}`
+        };
+        if (Array.isArray(partObj.questions)) {
+          nextPart.questions = partObj.questions.map((q, qIdx) => {
+            if (!q || typeof q !== 'object') return q;
+            const qObj = q as Record<string, unknown>;
+            const nextQ: Record<string, unknown> = {
+              ...qObj,
+              id: `${typeof qObj.id === 'string' && qObj.id ? qObj.id : `q_${pIdx + 1}_${qIdx + 1}`}_${suffix}`
+            };
+            if (Array.isArray(qObj.boxes)) {
+              nextQ.boxes = qObj.boxes.map((boxId, bIdx) =>
+                typeof boxId === 'string' && boxId
+                  ? `${boxId}_${suffix}`
+                  : `box_${pIdx + 1}_${qIdx + 1}_${bIdx + 1}_${suffix}`
+              );
+            }
+            return nextQ;
+          });
+        }
+        return nextPart;
+      });
+    } else if (orig.type === 'listening_audio_player' && Array.isArray(clonedProps.cues)) {
+      clonedProps.cues = clonedProps.cues.map((cue, cIdx) => {
+        if (!cue || typeof cue !== 'object') return cue;
+        const cueObj = cue as Record<string, unknown>;
+        return {
+          ...cueObj,
+          id: `${typeof cueObj.id === 'string' && cueObj.id ? cueObj.id : `cue_${cIdx + 1}`}_${suffix}`
+        };
+      });
+    }
+
     const copy: TemplateBlock = {
       ...orig,
       id: `${orig.type}_${suffix}`,
       label: orig.label ? `${orig.label} (Copy)` : undefined,
       ...(orig.fieldKey ? { fieldKey: `${orig.fieldKey}_copy_${suffix}` } : {}),
-      props: { ...orig.props },
-      ...(orig.bindings ? { bindings: { ...orig.bindings } } : {})
+      props: clonedProps,
+      ...(orig.bindings ? { bindings: deepClone(orig.bindings) } : {})
     };
     sorted.splice(idx + 1, 0, copy);
     setTemplateSchema((prev) => ({
@@ -587,7 +811,7 @@ export function ExerciseBuilderWorkspace({
       | undefined;
 
     if (data?.source === 'palette' && data.blockType) {
-      const def = getBlock(data.blockType);
+      const def = getBlock(data.blockType) ?? getPaletteBlockDefinition(data.blockType);
       setActiveDragLabel(def?.name ?? data.blockType);
       setIsPaletteDragging(true);
     } else if (data?.source === 'canvas' && data.blockId) {
@@ -625,7 +849,8 @@ export function ExerciseBuilderWorkspace({
       | undefined;
 
     if (activeData?.source === 'palette' && activeData.blockType) {
-      const def = getBlock(activeData.blockType);
+      const def =
+        getBlock(activeData.blockType) ?? getPaletteBlockDefinition(activeData.blockType);
       if (!def) return;
       const sorted = [...templateSchema.blocks].sort((a, b) => a.order - b.order);
       if (finalIndicator && finalIndicator.targetId !== 'canvas-end') {
@@ -729,11 +954,11 @@ export function ExerciseBuilderWorkspace({
               Exercises
             </Link>
 
-            <h1 className="max-w-xs truncate text-base font-extrabold tracking-tight text-zinc-950 sm:max-w-md sm:text-lg">
+            <h1 className="min-w-0 max-w-full truncate text-base font-extrabold tracking-tight text-zinc-950 sm:max-w-md sm:text-lg">
               {title || exercise.title}
             </h1>
 
-            <span className="shrink-0 whitespace-nowrap rounded-full bg-zinc-900 px-2.5 py-0.5 text-[11px] font-bold uppercase text-white">
+            <span className="shrink-0 whitespace-nowrap rounded-full bg-brand-navy px-2.5 py-0.5 text-[11px] font-bold uppercase text-white">
               {skill}
             </span>
 
@@ -746,6 +971,13 @@ export function ExerciseBuilderWorkspace({
             >
               {activeVersion.status === 'DRAFT' ? 'Draft' : 'Published'} v{activeVersion.version}
             </span>
+
+            {!isVisible && (
+              <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-zinc-300 bg-zinc-100/90 px-2.5 py-0.5 text-xs font-semibold text-zinc-700">
+                <EyeOff className="h-3 w-3" />
+                Hidden
+              </span>
+            )}
 
             <span
               className="hidden max-w-[160px] truncate rounded-full border border-zinc-200/80 bg-white/60 px-2.5 py-0.5 font-mono text-[11px] text-zinc-500 xl:inline-block"
@@ -763,7 +995,7 @@ export function ExerciseBuilderWorkspace({
           </div>
 
           {/* Right cluster */}
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
             <button
               type="button"
               role="switch"
@@ -807,6 +1039,38 @@ export function ExerciseBuilderWorkspace({
 
             <button
               type="button"
+              role="switch"
+              aria-checked={isVisible}
+              aria-label={
+                isVisible
+                  ? 'Exercise is visible on the platform (click to hide)'
+                  : 'Exercise is hidden from the platform (click to show)'
+              }
+              title={
+                isVisible
+                  ? 'Visible on platform (click to hide from students)'
+                  : 'Hidden from platform (click to make visible to students)'
+              }
+              disabled={isTogglingVisibility}
+              onClick={() => void handleToggleVisibility()}
+              className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-all duration-200 focus:outline-none focus-visible:ring-4 focus-visible:ring-zinc-900/15 disabled:opacity-60 ${
+                isVisible
+                  ? 'border-emerald-200/90 bg-emerald-50/90 text-emerald-700 shadow-sm hover:bg-emerald-100/85'
+                  : 'border-zinc-300 bg-zinc-200/80 text-zinc-800 hover:bg-zinc-200'
+              }`}
+            >
+              {isTogglingVisibility ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : isVisible ? (
+                <Eye className="h-3.5 w-3.5" />
+              ) : (
+                <EyeOff className="h-3.5 w-3.5" />
+              )}
+              <span>{isVisible ? 'Visible' : 'Hidden'}</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setShowMetaDrawer((prev) => !prev)}
               className={`glass-btn-secondary !inline-flex !items-center !gap-1.5 !px-3 !py-2 !text-xs ${
                 showMetaDrawer ? '!border-zinc-900/30 !bg-white ring-1 ring-zinc-900/10' : ''
@@ -816,10 +1080,36 @@ export function ExerciseBuilderWorkspace({
               <span>Settings</span>
             </button>
 
+            {!isInstructorMode && (
+              <>
+                <input
+                  ref={legacyHtmlInputRef}
+                  type="file"
+                  accept=".html,.htm,text/html"
+                  onChange={(e) => void handleImportLegacyHtml(e)}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => legacyHtmlInputRef.current?.click()}
+                  disabled={isSaving || isPublishing || isImportingHtml}
+                  className="glass-btn-secondary !inline-flex !items-center !gap-1.5 !px-3 !py-2 !text-xs disabled:opacity-60"
+                  title="Import a legacy Reading, Listening, or Writing (Exercise 1-4) HTML worksheet into this draft"
+                >
+                  {isImportingHtml ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <FileUp className="h-3.5 w-3.5" />
+                  )}
+                  <span>{isImportingHtml ? 'Importing...' : 'Import Legacy HTML'}</span>
+                </button>
+              </>
+            )}
+
             <button
               type="button"
               onClick={() => void handleSaveDraft()}
-              disabled={isSaving || isPublishing}
+              disabled={isSaving || isPublishing || isImportingHtml}
               className="glass-btn-secondary !inline-flex !items-center !gap-1.5 !px-3.5 !py-2 !text-xs disabled:opacity-60"
             >
               {isSaving ? (
@@ -852,7 +1142,7 @@ export function ExerciseBuilderWorkspace({
             integrityEnabled
               ? isInstructorMode
                 ? 'border-amber-200/80 bg-amber-50/75 text-amber-950'
-                : 'border-indigo-200/80 bg-indigo-50/65 text-indigo-950'
+                : 'border-brand-navy/20 bg-brand-navy/[0.04] text-brand-navy'
               : 'border-zinc-200/75 bg-zinc-50/70 text-zinc-600'
           }`}
         >
@@ -873,6 +1163,16 @@ export function ExerciseBuilderWorkspace({
             </span>
           </span>
         </div>
+
+        {!isVisible && (
+          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-zinc-300/80 bg-zinc-100/85 px-3 py-2 text-[11px] text-zinc-800">
+            <EyeOff className="h-3.5 w-3.5 shrink-0 text-zinc-600" />
+            <span>
+              Hidden from platform: students cannot see or access this exercise until visibility is
+              turned back on. Live Preview remains available here.
+            </span>
+          </div>
+        )}
 
         {/* Collapsible Metadata & Badges Drawer */}
         <AnimatePresence initial={false}>
@@ -992,7 +1292,7 @@ export function ExerciseBuilderWorkspace({
           <div
             role="tablist"
             aria-label="Builder workspace views"
-            className="inline-flex flex-wrap gap-1.5 rounded-2xl border border-zinc-200/70 bg-white/55 p-1 backdrop-blur-sm"
+            className="flex max-w-full flex-wrap gap-1.5 rounded-2xl border border-zinc-200/70 bg-white/55 p-1 backdrop-blur-sm sm:inline-flex"
           >
             <SlidingTabButton
               layoutId="builder-tab-pill"
@@ -1061,11 +1361,11 @@ export function ExerciseBuilderWorkspace({
           onDragEnd={handleDragEnd}
         >
           <div className="grid items-start gap-5 lg:grid-cols-12">
-            <div className="lg:col-span-3">
+            <div className="min-w-0 lg:col-span-3">
               <BlockPalette onAddBlock={(def) => handleAddBlock(def)} />
             </div>
 
-            <div className="lg:col-span-5">
+            <div className="min-w-0 lg:col-span-5">
               <BuilderCanvas
                 blocks={templateSchema.blocks}
                 promptEntries={promptEntries}
@@ -1079,12 +1379,13 @@ export function ExerciseBuilderWorkspace({
               />
             </div>
 
-            <div className="lg:col-span-4">
+            <div className="min-w-0 lg:col-span-4">
               <BlockInspector
                 block={selectedBlock}
                 allBlocks={templateSchema.blocks}
                 promptEntries={promptEntries}
                 telegramTargets={telegramTargets}
+                mode={mode}
                 onChangeBlock={handleUpdateBlock}
               />
             </div>

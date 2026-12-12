@@ -8,6 +8,7 @@ import { Loader2, LogIn } from 'lucide-react';
 import { useAuth } from '../../components/auth/AuthProvider';
 import { getPostLoginPath, sanitizeNextPath } from '../../components/auth/auth-utils';
 import { TwoFactorChallengeCard } from '../../components/auth/TwoFactorChallengeCard';
+import { BrandLogo } from '../../components/BrandLogo';
 import { PageEntrance } from '../../components/ui/MotionPrimitives';
 import { validateStrictEmail } from '../../lib/validation';
 
@@ -86,7 +87,10 @@ function LoginForm(): React.ReactElement {
         ) : (
           <>
             <div className="mb-6">
-              <h1 className="text-2xl font-bold tracking-tight text-zinc-900">Welcome back</h1>
+              <div className="mb-5 flex justify-center">
+                <BrandLogo size="lg" />
+              </div>
+              <h1 className="text-2xl font-bold tracking-tight text-brand-navy">Welcome back</h1>
               <p className="mt-1 text-sm text-zinc-600">Sign in to continue your practice.</p>
             </div>
 
@@ -127,7 +131,7 @@ function LoginForm(): React.ReactElement {
                   </label>
                   <Link
                     href="/forgot-password"
-                    className="text-xs font-semibold text-zinc-700 underline-offset-4 hover:text-zinc-900 hover:underline"
+                    className="text-xs font-semibold text-brand-navy underline-offset-4 hover:text-brand-goldHover hover:underline"
                   >
                     Forgot password?
                   </Link>
@@ -163,7 +167,7 @@ function LoginForm(): React.ReactElement {
               New to EdumenAI?{' '}
               <Link
                 href={registerHref}
-                className="font-semibold text-zinc-900 underline-offset-4 hover:underline"
+                className="font-semibold text-brand-navy underline-offset-4 hover:text-brand-goldHover hover:underline"
               >
                 Create account
               </Link>

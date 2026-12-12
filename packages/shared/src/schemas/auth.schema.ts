@@ -29,7 +29,10 @@ export const NotificationTypeSchema = z.enum([
   'ENROLLMENT_REJECTED',
   'INSTRUCTOR_PENDING_APPROVAL',
   'INSTRUCTOR_APPROVED',
-  'SYSTEM'
+  'SYSTEM',
+  'CO_TEACHER_CONDUCT_ALERT',
+  'CO_TEACHER_WELLBEING_ALERT',
+  'CO_TEACHER_REPORT'
 ]);
 export type NotificationType = z.infer<typeof NotificationTypeSchema>;
 

@@ -14,6 +14,7 @@ import { useAuth } from '../../components/auth/AuthProvider';
 import { getPostLoginPath, sanitizeNextPath } from '../../components/auth/auth-utils';
 import { PasswordStrengthMeter } from '../../components/auth/PasswordStrengthMeter';
 import { TwoFactorChallengeCard } from '../../components/auth/TwoFactorChallengeCard';
+import { BrandLogo } from '../../components/BrandLogo';
 import { PageEntrance, SlidingTabButton } from '../../components/ui/MotionPrimitives';
 import { fetchPublicInstructors } from '../../lib/api';
 import {
@@ -288,7 +289,10 @@ function RegisterForm(): React.ReactElement {
         ) : (
           <>
             <div className="mb-6">
-              <h1 className="text-2xl font-bold tracking-tight text-zinc-900">
+              <div className="mb-5 flex justify-center">
+                <BrandLogo size="lg" />
+              </div>
+              <h1 className="text-2xl font-bold tracking-tight text-brand-navy">
                 Create your account
               </h1>
               <p className="mt-1 text-sm text-zinc-600">
@@ -561,7 +565,7 @@ function RegisterForm(): React.ReactElement {
                                 htmlFor={inputId}
                                 className={`flex cursor-pointer items-center gap-3 rounded-xl border px-3 py-2 text-xs transition-colors ${
                                   checked
-                                    ? 'border-zinc-900/20 bg-white/95 ring-1 ring-zinc-900/10'
+                                    ? 'border-brand-navy/25 bg-white/95 ring-1 ring-brand-gold/30'
                                     : 'border-white/70 bg-white/50 hover:bg-white/80'
                                 }`}
                               >
@@ -574,7 +578,7 @@ function RegisterForm(): React.ReactElement {
                                     submitting ||
                                     (!checked && selectedIds.length >= MAX_INSTRUCTORS)
                                   }
-                                  className="h-4 w-4 rounded border-zinc-300 text-zinc-900 focus:ring-zinc-900/20"
+                                  className="h-4 w-4 rounded border-zinc-300 text-brand-navy focus:ring-brand-gold/30"
                                 />
                                 <span className="min-w-0 flex-1">
                                   <span className="block truncate font-semibold text-zinc-900">
@@ -666,7 +670,7 @@ function RegisterForm(): React.ReactElement {
               Already have an account?{' '}
               <Link
                 href={loginHref}
-                className="font-semibold text-zinc-900 underline-offset-4 hover:underline"
+                className="font-semibold text-brand-navy underline-offset-4 hover:text-brand-goldHover hover:underline"
               >
                 Sign in
               </Link>

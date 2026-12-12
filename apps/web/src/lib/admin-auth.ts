@@ -44,7 +44,7 @@ export function getAdminAuthHeaders(overrideKey?: string): Record<string, string
 
 export async function adminFetch<T>(
   path: string,
-  options: RequestInit & { adminKey?: string } = {}
+  options: RequestInit & { adminKey?: string; timeoutMs?: number } = {}
 ): Promise<T> {
   const { adminKey, headers, ...rest } = options;
   const authHeaders = getAdminAuthHeaders(adminKey);

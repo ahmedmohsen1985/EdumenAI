@@ -60,6 +60,14 @@ function TextareaBlockRuntime({
         onChange={(e) => ctx.setValue(fieldKey, e.target.value)}
         placeholder={props.placeholder ?? ''}
         disabled={ctx.isSubmitting}
+        spellCheck={false}
+        autoComplete="off"
+        autoCorrect="off"
+        autoCapitalize="off"
+        data-gramm="false"
+        data-gramm_editor="false"
+        data-enable-grammarly="false"
+        data-lt-active="false"
         aria-invalid={Boolean(error)}
         className={`glass-input leading-relaxed hover:bg-white/90 ${
           error ? 'border-rose-300 focus:border-rose-400 focus:ring-rose-500/15' : ''

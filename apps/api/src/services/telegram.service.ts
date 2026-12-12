@@ -21,6 +21,39 @@ import { HttpError } from './exercise.service.js';
 const MAX_MESSAGE_LENGTH = 4000;
 const QUOTA_ALERT_COOLDOWN_MS = 15 * 60 * 1000;
 const quotaAlertCooldowns = new Map<string, number>();
+const TELEGRAM_RESOLVE_CACHE_TTL_MS = 60_000;
+
+const quotaAlertCooldownSweepTimer = setInterval(() => {
+  const cutoff = Date.now() - QUOTA_ALERT_COOLDOWN_MS;
+  for (const [key, ts] of quotaAlertCooldowns.entries()) {
+    if (ts <= cutoff) {
+      quotaAlertCooldowns.delete(key);
+    }
+  }
+}, 5 * 60 * 1000);
+quotaAlertCooldownSweepTimer.unref();
+
+/** Strips `/bot<TOKEN>/` URL segments so bot tokens never reach logs. */
+function scrubBotTokenFromText(text: string): string {
+  return text.replace(/\/bot[^/\s'"]+\//g, '/bot[REDACTED]/');
+}
+
+function toSafeLoggedError(err: unknown): { name: string; message: string; code?: string } {
+  if (err instanceof Error) {
+    const cause = (err as Error & { cause?: unknown }).cause;
+    const causeMsg =
+      cause instanceof Error ? cause.message : typeof cause === 'string' ? cause : '';
+    const code = (err as Error & { code?: unknown }).code;
+    return {
+      name: err.name,
+      message: scrubBotTokenFromText(
+        causeMsg ? `${err.message} (cause: ${causeMsg})` : err.message
+      ),
+      ...(typeof code === 'string' ? { code } : {})
+    };
+  }
+  return { name: 'Error', message: scrubBotTokenFromText(String(err)) };
+}
 
 export interface TelegramStudentInfo {
   name?: string;
@@ -30,6 +63,44 @@ export interface TelegramStudentInfo {
   telegram?: string;
   telegramId?: string;
   parentTelegramId?: string;
+}
+
+export interface TelegramAssessmentMeta {
+  skill?: string | null;
+  isInteractive?: boolean;
+  isFullPaper?: boolean;
+  sectionSummary?: string | null;
+}
+
+function isWritingRubric(
+  evaluation: Partial<MarkingReport>,
+  meta?: TelegramAssessmentMeta
+): boolean {
+  if (meta?.skill) {
+    return meta.skill.toUpperCase() === 'WRITING';
+  }
+  return (evaluation.marks?.language_max ?? 0) > 1;
+}
+
+function formatSkillTag(meta?: TelegramAssessmentMeta): string | null {
+  const raw = meta?.skill?.trim().toUpperCase();
+  if (!raw) return null;
+  const label =
+    raw === 'LISTENING'
+      ? 'Listening'
+      : raw === 'READING'
+        ? 'Reading'
+        : raw === 'SPEAKING'
+          ? 'Speaking'
+          : raw === 'WRITING'
+            ? 'Writing'
+            : raw;
+  return meta?.isFullPaper ? `Full Paper · ${label}` : label;
+}
+
+function formatPercentageLabel(total: number, totalMax: number): string {
+  if (totalMax <= 0) return '0%';
+  return `${Math.round((total / totalMax) * 100)}%`;
 }
 
 export interface TelegramApiResult {
@@ -47,26 +118,33 @@ function escapeTelegramHtml(str: string | null | undefined): string {
 }
 
 async function resolveBotToken(): Promise<string> {
+  const cached = appCache.get<string>('telegram:bot-token');
+  if (cached !== undefined) {
+    return cached;
+  }
+
   const envToken = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
 
   try {
     const dbConfig = await prisma.telegramConfig.findUnique({
       where: { key: 'default' }
     });
+    let resolved = envToken;
     if (dbConfig) {
       if (!dbConfig.isEnabled) {
-        return '';
-      }
-      if (dbConfig.botToken.trim()) {
+        resolved = '';
+      } else if (dbConfig.botToken.trim()) {
         const decrypted = decryptSecret(dbConfig.botToken).trim();
-        if (decrypted) return decrypted;
+        if (decrypted) resolved = decrypted;
       }
     }
+    appCache.set('telegram:bot-token', resolved, TELEGRAM_RESOLVE_CACHE_TTL_MS);
+    return resolved;
   } catch (err) {
+    // Never cache failures: fall back to .env for this call only
     logger.warn({ err }, 'Failed reading TelegramConfig from DB; falling back to .env');
+    return envToken;
   }
-
-  return envToken;
 }
 
 async function resolveTargetChatIds(
@@ -74,7 +152,25 @@ async function resolveTargetChatIds(
   options?: { ownerId?: string | null }
 ): Promise<string[]> {
   const ownerId = options?.ownerId?.trim() || null;
+  const cacheKey = `telegram:chatids:${ownerId ?? 'platform'}:${
+    Array.isArray(targetIds) ? [...targetIds].sort().join(',') : ''
+  }`;
+  const cached = appCache.get<string[]>(cacheKey);
+  if (cached !== undefined) {
+    return cached;
+  }
 
+  const { ids, failed } = await resolveTargetChatIdsUncached(targetIds, ownerId);
+  if (!failed) {
+    appCache.set(cacheKey, ids, TELEGRAM_RESOLVE_CACHE_TTL_MS);
+  }
+  return ids;
+}
+
+async function resolveTargetChatIdsUncached(
+  targetIds: string[] | undefined,
+  ownerId: string | null
+): Promise<{ ids: string[]; failed: boolean }> {
   if (ownerId) {
     try {
       if (Array.isArray(targetIds) && targetIds.length > 0) {
@@ -83,7 +179,7 @@ async function resolveTargetChatIds(
           orderBy: { createdAt: 'asc' }
         });
         const ids = targets.map((t) => t.chatId.trim()).filter(Boolean);
-        if (ids.length > 0) return [...new Set(ids)];
+        if (ids.length > 0) return { ids: [...new Set(ids)], failed: false };
       }
 
       const defaultTargets = await prisma.telegramTarget.findMany({
@@ -91,17 +187,17 @@ async function resolveTargetChatIds(
         orderBy: { createdAt: 'asc' }
       });
       const defaultIds = defaultTargets.map((t) => t.chatId.trim()).filter(Boolean);
-      if (defaultIds.length > 0) return [...new Set(defaultIds)];
+      if (defaultIds.length > 0) return { ids: [...new Set(defaultIds)], failed: false };
 
       const activeTargets = await prisma.telegramTarget.findMany({
         where: { ownerId, isActive: true },
         orderBy: { createdAt: 'asc' }
       });
       const activeIds = activeTargets.map((t) => t.chatId.trim()).filter(Boolean);
-      return [...new Set(activeIds)];
+      return { ids: [...new Set(activeIds)], failed: false };
     } catch (err) {
       logger.warn({ err, ownerId }, 'Failed reading instructor TelegramTarget from DB');
-      return [];
+      return { ids: [], failed: true };
     }
   }
 
@@ -114,7 +210,7 @@ async function resolveTargetChatIds(
         orderBy: { createdAt: 'asc' }
       });
       const ids = targets.map((t) => t.chatId.trim()).filter(Boolean);
-      if (ids.length > 0) return [...new Set(ids)];
+      if (ids.length > 0) return { ids: [...new Set(ids)], failed: false };
     }
 
     const defaultTargets = await prisma.telegramTarget.findMany({
@@ -122,12 +218,13 @@ async function resolveTargetChatIds(
       orderBy: { createdAt: 'asc' }
     });
     const defaultIds = defaultTargets.map((t) => t.chatId.trim()).filter(Boolean);
-    if (defaultIds.length > 0) return [...new Set(defaultIds)];
+    if (defaultIds.length > 0) return { ids: [...new Set(defaultIds)], failed: false };
   } catch (err) {
     logger.warn({ err }, 'Failed reading TelegramTarget from DB; falling back to .env');
+    return { ids: envGroup ? [envGroup] : [], failed: true };
   }
 
-  return envGroup ? [envGroup] : [];
+  return { ids: envGroup ? [envGroup] : [], failed: false };
 }
 
 function toTargetView(row: {
@@ -373,7 +470,7 @@ export async function sendTelegramMessage(
 
     return data;
   } catch (err) {
-    logger.error({ err, chatId: cleanChatId }, '[Telegram] Send message error');
+    logger.error({ err: toSafeLoggedError(err), chatId: cleanChatId }, '[Telegram] Send message error');
     return null;
   }
 }
@@ -434,7 +531,7 @@ export async function sendTelegramDocument(
 
     return data;
   } catch (err) {
-    logger.error({ err, chatId: cleanChatId }, '[Telegram] Send document error');
+    logger.error({ err: toSafeLoggedError(err), chatId: cleanChatId }, '[Telegram] Send document error');
     return null;
   }
 }
@@ -453,7 +550,7 @@ export async function sendTelegramTestMessage(
   }
 
   const text =
-    customMessage?.trim() ||
+    (customMessage?.trim() ? escapeTelegramHtml(customMessage.trim()) : '') ||
     '✅ <b>EdumenAI Telegram Test</b>\nYour Telegram bot and target chat are configured correctly.';
   const result = await sendTelegramMessage(chatId, text);
 
@@ -548,32 +645,57 @@ export function formatStudentTelegramNotification(params: {
   exerciseTitle: string;
   evaluation: Partial<MarkingReport>;
   hasPdf: boolean;
+  assessmentMeta?: TelegramAssessmentMeta;
 }): string {
   const firstName = params.studentName ? params.studentName.trim().split(/\s+/)[0] : 'Student';
   const errorCount = Array.isArray(params.evaluation.errors) ? params.evaluation.errors.length : 0;
   const marks = params.evaluation.marks;
   const safeTitle = escapeTelegramHtml(params.exerciseTitle || 'Assessment');
+  const isWriting = isWritingRubric(params.evaluation, params.assessmentMeta);
+  const skillTag = formatSkillTag(params.assessmentMeta);
+  const total = marks?.total ?? 0;
+  const totalMax = marks?.total_max ?? (isWriting ? 23 : 40);
+  const pct = formatPercentageLabel(total, totalMax);
+  const isSpeaking = params.assessmentMeta?.skill?.toUpperCase() === 'SPEAKING';
 
   const lines = [
     `🎓 <b>EdumenAI — Student Assessment Copy</b>`,
     `👤 <b>Recipient Role:</b> Student (${escapeTelegramHtml(firstName)})`,
-    `📘 <b>Exercise:</b> ${safeTitle}`,
-    ``,
-    `📊 <b>Your Scores:</b>`,
-    `• Total: <b>${marks?.total ?? 0} / ${marks?.total_max ?? 23}</b>`,
-    `• Content &amp; Communication: <b>${marks?.content ?? 0} / ${marks?.content_max ?? 8}</b>`,
-    `• Language: <b>${marks?.language ?? 0} / ${marks?.language_max ?? 15}</b>`,
-    `🔍 <b>Errors Identified:</b> ${errorCount} item(s)`
+    `📘 <b>Exercise:</b> ${safeTitle}${skillTag ? ` (${escapeTelegramHtml(skillTag)})` : ''}`,
+    ``
   ];
+
+  if (isWriting) {
+    lines.push(
+      `📊 <b>Your Scores:</b>`,
+      `• Total: <b>${total} / ${totalMax}</b>`,
+      `• Content &amp; Communication: <b>${marks?.content ?? 0} / ${marks?.content_max ?? 8}</b>`,
+      `• Language: <b>${marks?.language ?? 0} / ${marks?.language_max ?? 15}</b>`,
+      `🔍 <b>Errors Identified:</b> ${errorCount} item(s)`
+    );
+  } else {
+    lines.push(
+      `📊 <b>${isSpeaking ? 'Score' : 'Exam Mark'}:</b> <b>${total} / ${totalMax} (${pct})</b>`
+    );
+    if (params.assessmentMeta?.sectionSummary) {
+      lines.push(
+        `📋 <b>Breakdown:</b> ${escapeTelegramHtml(params.assessmentMeta.sectionSummary)}`
+      );
+    }
+  }
 
   if (params.hasPdf) {
     lines.push(
       ``,
-      `📎 Attached: Your personal marked PDF report with inline corrections and the model response.`
+      isWriting
+        ? `📎 Attached: Your personal marked PDF report with inline corrections and the model response.`
+        : `📎 Attached: Your personal marked PDF report with question-by-question breakdown and official mark scheme.`
     );
   } else {
     const contentVerdict = clampPlainText(params.evaluation.justification?.content, 180);
-    const languageVerdict = clampPlainText(params.evaluation.justification?.language, 180);
+    const languageVerdict = isWriting
+      ? clampPlainText(params.evaluation.justification?.language, 180)
+      : '';
     if (contentVerdict || languageVerdict) {
       lines.push(``, `💡 <b>Examiner Feedback:</b>`);
       if (contentVerdict) lines.push(escapeTelegramHtml(contentVerdict));
@@ -594,6 +716,7 @@ export function formatParentTelegramNotification(params: {
   evaluation: Partial<MarkingReport>;
   integritySummary?: string | null;
   hasPdf: boolean;
+  assessmentMeta?: TelegramAssessmentMeta;
 }): string {
   const displayName = (params.studentName || 'Student').trim();
   const groupLabel =
@@ -601,19 +724,39 @@ export function formatParentTelegramNotification(params: {
   const errorCount = Array.isArray(params.evaluation.errors) ? params.evaluation.errors.length : 0;
   const marks = params.evaluation.marks;
   const safeTitle = escapeTelegramHtml(params.exerciseTitle || 'Assessment');
+  const isWriting = isWritingRubric(params.evaluation, params.assessmentMeta);
+  const skillTag = formatSkillTag(params.assessmentMeta);
+  const total = marks?.total ?? 0;
+  const totalMax = marks?.total_max ?? (isWriting ? 23 : 40);
+  const pct = formatPercentageLabel(total, totalMax);
+  const isSpeaking = params.assessmentMeta?.skill?.toUpperCase() === 'SPEAKING';
 
   const lines = [
     `👨‍👩‍👧 <b>EdumenAI — Parent / Guardian Copy</b>`,
     `👤 <b>Recipient Role:</b> Parent / Guardian (Student: ${escapeTelegramHtml(displayName)})`,
     `🏫 <b>Group / School:</b> ${escapeTelegramHtml(groupLabel)}`,
-    `📘 <b>Exercise:</b> ${safeTitle}`,
-    ``,
-    `📊 <b>Student Scores:</b>`,
-    `• Total: <b>${marks?.total ?? 0} / ${marks?.total_max ?? 23}</b>`,
-    `• Content &amp; Communication: <b>${marks?.content ?? 0} / ${marks?.content_max ?? 8}</b>`,
-    `• Language: <b>${marks?.language ?? 0} / ${marks?.language_max ?? 15}</b>`,
-    `🔍 <b>Errors Identified:</b> ${errorCount} item(s)`
+    `📘 <b>Exercise:</b> ${safeTitle}${skillTag ? ` (${escapeTelegramHtml(skillTag)})` : ''}`,
+    ``
   ];
+
+  if (isWriting) {
+    lines.push(
+      `📊 <b>Student Scores:</b>`,
+      `• Total: <b>${total} / ${totalMax}</b>`,
+      `• Content &amp; Communication: <b>${marks?.content ?? 0} / ${marks?.content_max ?? 8}</b>`,
+      `• Language: <b>${marks?.language ?? 0} / ${marks?.language_max ?? 15}</b>`,
+      `🔍 <b>Errors Identified:</b> ${errorCount} item(s)`
+    );
+  } else {
+    lines.push(
+      `📊 <b>Student ${isSpeaking ? 'Score' : 'Exam Mark'}:</b> <b>${total} / ${totalMax} (${pct})</b>`
+    );
+    if (params.assessmentMeta?.sectionSummary) {
+      lines.push(
+        `📋 <b>Breakdown:</b> ${escapeTelegramHtml(params.assessmentMeta.sectionSummary)}`
+      );
+    }
+  }
 
   if (params.integritySummary) {
     lines.push(params.integritySummary);
@@ -622,11 +765,15 @@ export function formatParentTelegramNotification(params: {
   if (params.hasPdf) {
     lines.push(
       ``,
-      `📎 <i>Attached: Parent PDF Report (includes full feedback and the Academic Integrity audit section).</i>`
+      isWriting
+        ? `📎 <i>Attached: Parent PDF Report (includes full feedback and the Academic Integrity audit section).</i>`
+        : `📎 <i>Attached: Parent PDF Report (includes full score breakdown and the Exam Integrity audit).</i>`
     );
   } else {
     const contentVerdict = clampPlainText(params.evaluation.justification?.content, 160);
-    const languageVerdict = clampPlainText(params.evaluation.justification?.language, 160);
+    const languageVerdict = isWriting
+      ? clampPlainText(params.evaluation.justification?.language, 160)
+      : '';
     if (contentVerdict || languageVerdict) {
       lines.push(``, `💡 <b>Examiner Summary:</b>`);
       if (contentVerdict) lines.push(escapeTelegramHtml(contentVerdict));
@@ -645,6 +792,7 @@ export function formatInstructorTelegramNotification(params: {
   integritySummary?: string | null;
   submissionSnippet?: string;
   hasPdf: boolean;
+  assessmentMeta?: TelegramAssessmentMeta;
 }): string {
   const { studentInfo } = params;
   const classLabel = studentInfo.className || studentInfo.class || 'General';
@@ -652,15 +800,35 @@ export function formatInstructorTelegramNotification(params: {
   const errorCount = Array.isArray(params.evaluation.errors) ? params.evaluation.errors.length : 0;
   const marks = params.evaluation.marks;
   const safeTitle = escapeTelegramHtml(params.exerciseTitle || 'Assessment');
+  const isWriting = isWritingRubric(params.evaluation, params.assessmentMeta);
+  const skillTag = formatSkillTag(params.assessmentMeta);
+  const total = marks?.total ?? 0;
+  const totalMax = marks?.total_max ?? (isWriting ? 23 : 40);
+  const pct = formatPercentageLabel(total, totalMax);
+  const isSpeaking = params.assessmentMeta?.skill?.toUpperCase() === 'SPEAKING';
 
   const lines = [
     `🧑‍🏫 <b>EdumenAI — Instructor Audit Copy</b>`,
     `👤 <b>Recipient Role:</b> Instructor`,
     `🎓 <b>Student:</b> ${escapeTelegramHtml(studentInfo.name || 'Unknown')} (${escapeTelegramHtml(classLabel)} · ${escapeTelegramHtml(schoolLabel)})`,
-    `📘 <b>Exercise:</b> ${safeTitle}`,
-    `📊 <b>Marks:</b> <b>${marks?.total ?? 0} / ${marks?.total_max ?? 23}</b> (Content: ${marks?.content ?? 0}/${marks?.content_max ?? 8}, Language: ${marks?.language ?? 0}/${marks?.language_max ?? 15})`,
-    `🔍 <b>Errors Flagged:</b> ${errorCount} item(s)`
+    `📘 <b>Exercise:</b> ${safeTitle}${skillTag ? ` (${escapeTelegramHtml(skillTag)})` : ''}`
   ];
+
+  if (isWriting) {
+    lines.push(
+      `📊 <b>Marks:</b> <b>${total} / ${totalMax}</b> (Content: ${marks?.content ?? 0}/${marks?.content_max ?? 8}, Language: ${marks?.language ?? 0}/${marks?.language_max ?? 15})`,
+      `🔍 <b>Errors Flagged:</b> ${errorCount} item(s)`
+    );
+  } else {
+    lines.push(
+      `📊 <b>${isSpeaking ? 'Score' : 'Exam Mark'}:</b> <b>${total} / ${totalMax} (${pct})</b>`
+    );
+    if (params.assessmentMeta?.sectionSummary) {
+      lines.push(
+        `📋 <b>Breakdown:</b> ${escapeTelegramHtml(params.assessmentMeta.sectionSummary)}`
+      );
+    }
+  }
 
   if (params.integritySummary) {
     lines.push(params.integritySummary);
@@ -669,7 +837,9 @@ export function formatInstructorTelegramNotification(params: {
   if (params.hasPdf) {
     lines.push(
       ``,
-      `📎 <i>Attached: Instructor Audit PDF Report (includes full grading breakdown and the Academic Integrity audit).</i>`
+      isWriting
+        ? `📎 <i>Attached: Instructor Audit PDF Report (includes full grading breakdown and the Academic Integrity audit).</i>`
+        : `📎 <i>Attached: Instructor Audit PDF Report (includes full question breakdown and the Exam Integrity audit).</i>`
     );
   } else if (params.submissionSnippet?.trim()) {
     lines.push(
@@ -793,6 +963,7 @@ export async function dispatchStudentTelegramReport(params: {
   pdfBuffer?: Buffer;
   fileName?: string;
   exerciseTitle?: string;
+  assessmentMeta?: TelegramAssessmentMeta;
 }): Promise<TelegramApiResult | null> {
   const rawStudentTelegram = params.studentInfo.telegramId || params.studentInfo.telegram;
   const cleanedStudentTelegram = rawStudentTelegram ? String(rawStudentTelegram).trim() : '';
@@ -804,7 +975,8 @@ export async function dispatchStudentTelegramReport(params: {
     studentName: params.studentInfo.name || 'Student',
     exerciseTitle: params.exerciseTitle || 'Assessment',
     evaluation: params.evaluation,
-    hasPdf: Boolean(params.pdfBuffer)
+    hasPdf: Boolean(params.pdfBuffer),
+    assessmentMeta: params.assessmentMeta
   });
 
   return params.pdfBuffer
@@ -828,6 +1000,8 @@ export async function dispatchGuardianAndInstructorTelegramReports(params: {
   targetIds?: string[];
   exerciseTitle?: string;
   ownerId?: string | null;
+  allowSameParentAndStudentId?: boolean;
+  assessmentMeta?: TelegramAssessmentMeta;
 }): Promise<{
   targets: Array<{ chatId: string; ok: boolean; error?: string }>;
   parent: TelegramApiResult | null;
@@ -846,7 +1020,8 @@ export async function dispatchGuardianAndInstructorTelegramReports(params: {
       exerciseTitle,
       evaluation: params.evaluation,
       integritySummary: instructorIntegritySummary,
-      hasPdf: Boolean(params.instructorPdfBuffer)
+      hasPdf: Boolean(params.instructorPdfBuffer),
+      assessmentMeta: params.assessmentMeta
     });
 
     for (const chatId of resolvedTargets) {
@@ -880,7 +1055,7 @@ export async function dispatchGuardianAndInstructorTelegramReports(params: {
   if (
     cleanedParentTelegram &&
     /^-?\d+$/.test(cleanedParentTelegram) &&
-    cleanedParentTelegram !== cleanedStudentTelegram
+    (params.allowSameParentAndStudentId || cleanedParentTelegram !== cleanedStudentTelegram)
   ) {
     const parentIntegritySummary = params.integrityReport
       ? buildIntegrityTelegramSummary(params.integrityReport, 'parent')
@@ -892,7 +1067,8 @@ export async function dispatchGuardianAndInstructorTelegramReports(params: {
       exerciseTitle,
       evaluation: params.evaluation,
       integritySummary: parentIntegritySummary,
-      hasPdf: Boolean(params.parentPdfBuffer)
+      hasPdf: Boolean(params.parentPdfBuffer),
+      assessmentMeta: params.assessmentMeta
     });
 
     parent = params.parentPdfBuffer
@@ -922,7 +1098,9 @@ export async function dispatchFullReportWithPdf({
   integrityReport,
   targetIds,
   exerciseTitle = 'Assessment',
-  ownerId
+  ownerId,
+  allowSameParentAndStudentId,
+  assessmentMeta
 }: {
   studentInfo: TelegramStudentInfo;
   evaluation: Partial<MarkingReport>;
@@ -940,6 +1118,8 @@ export async function dispatchFullReportWithPdf({
   targetIds?: string[];
   exerciseTitle?: string;
   ownerId?: string | null;
+  allowSameParentAndStudentId?: boolean;
+  assessmentMeta?: TelegramAssessmentMeta;
 }): Promise<{
   targets: Array<{ chatId: string; ok: boolean; error?: string }>;
   student: TelegramApiResult | null;
@@ -951,7 +1131,8 @@ export async function dispatchFullReportWithPdf({
       evaluation,
       pdfBuffer: studentPdfBuffer ?? pdfBuffer,
       fileName: studentFileName ?? fileName,
-      exerciseTitle
+      exerciseTitle,
+      assessmentMeta
     }),
     dispatchGuardianAndInstructorTelegramReports({
       studentInfo,
@@ -963,7 +1144,9 @@ export async function dispatchFullReportWithPdf({
       integrityReport,
       targetIds,
       exerciseTitle,
-      ownerId
+      ownerId,
+      allowSameParentAndStudentId,
+      assessmentMeta
     })
   ]);
 

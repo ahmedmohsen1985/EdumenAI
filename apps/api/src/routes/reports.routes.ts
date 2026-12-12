@@ -1,14 +1,5 @@
-import path from 'node:path';
-import { Router, type NextFunction, type Request, type RequestHandler, type Response } from 'express';
+import { Router, type NextFunction, type Request, type Response } from 'express';
 import type { User } from '@prisma/client';
-import multer from 'multer';
-import {
-  generateReportPdfBytes,
-  type MarkingReport,
-  type PdfAudienceRole,
-  type PersistedReport
-} from '@edumenai/shared';
-import { prisma } from '../lib/prisma.js';
 import {
   deleteReportById,
   getPaperAssetForReport,
@@ -17,40 +8,29 @@ import {
 } from '../services/submission.service.js';
 import { generateMarkedPaperPdfBuffer } from '../services/paper-pdf-annotator.service.js';
 import { runAiContentScreeningForReport } from '../services/ai-detector.service.js';
-import {
-  dispatchGuardianAndInstructorTelegramReports,
-  dispatchStudentTelegramReport,
-  hasTeacherTelegramTargets,
-  type TelegramStudentInfo
-} from '../services/telegram.service.js';
+import { dispatchReportToTelegramById } from '../services/report-telegram-dispatch.service.js';
 import { isExplicitAdminAuthorized } from '../middleware/admin-auth.middleware.js';
 
 const router = Router();
 
-function isAllowedPdf(file: Express.Multer.File | undefined): boolean {
-  if (!file) return false;
-  if (file.mimetype === 'application/pdf') return true;
-  return path.extname(file.originalname).toLowerCase() === '.pdf';
+function isActiveAdminUser(user: User | undefined): boolean {
+  return Boolean(user && user.role === 'ADMIN' && user.accountStatus === 'ACTIVE');
 }
 
-const upload = multer({
-  storage: multer.memoryStorage(),
-  limits: {
-    fileSize: 15 * 1024 * 1024 // 15 MB
-  },
-  fileFilter: (_req, file, cb) => {
-    if (isAllowedPdf(file)) {
-      cb(null, true);
-      return;
-    }
-    const err = new Error('Only PDF documents are allowed.') as Error & { statusCode?: number };
-    err.statusCode = 400;
-    cb(err);
-  }
-});
+function isActiveStaffUser(user: User | undefined): boolean {
+  return Boolean(
+    user &&
+      user.accountStatus === 'ACTIVE' &&
+      (user.role === 'ADMIN' || user.role === 'INSTRUCTOR')
+  );
+}
 
-function singleFileUpload(fieldName: string): RequestHandler {
-  return upload.single(fieldName) as unknown as RequestHandler;
+function sanitizeAsciiFileName(raw: string | null | undefined, fallback: string): string {
+  const cleaned = String(raw ?? '')
+    .replace(/[^A-Za-z0-9._-]+/g, '_')
+    .replace(/^[._]+/, '')
+    .slice(0, 120);
+  return cleaned || fallback;
 }
 
 function parseTargetIds(raw: unknown): string[] | undefined {
@@ -160,7 +140,7 @@ router.post('/:id/ai-detect', async (req: Request, res: Response, next: NextFunc
 
     const isAllowedStaff =
       authorizedAdmin ||
-      authUser?.role === 'ADMIN' ||
+      isActiveAdminUser(authUser) ||
       (authUser?.role === 'INSTRUCTOR' && authUser.accountStatus === 'ACTIVE');
 
     if (!isAllowedStaff) {
@@ -180,7 +160,7 @@ router.post('/:id/ai-detect', async (req: Request, res: Response, next: NextFunc
       isAdminOverride: authorizedAdmin
     });
 
-    const isAdminCaller = Boolean(authorizedAdmin || authUser?.role === 'ADMIN');
+    const isAdminCaller = Boolean(authorizedAdmin || isActiveAdminUser(authUser));
     const data = isAdminCaller
       ? rawData
       : {
@@ -200,58 +180,6 @@ router.post('/:id/ai-detect', async (req: Request, res: Response, next: NextFunc
   }
 });
 
-const AI_SETTLEMENT_POLL_MS = 750;
-const AI_SETTLEMENT_MAX_WAIT_MS = 15_000;
-
-async function waitForAiScreeningSettlement(
-  reportId: string,
-  initialReport: PersistedReport
-): Promise<PersistedReport> {
-  const status = initialReport.aiDetection?.status;
-  if (status !== 'PENDING' && status !== 'PROCESSING') {
-    return initialReport;
-  }
-
-  const deadline = Date.now() + AI_SETTLEMENT_MAX_WAIT_MS;
-  while (Date.now() < deadline) {
-    await new Promise<void>((resolve) => setTimeout(resolve, AI_SETTLEMENT_POLL_MS));
-    const current = await prisma.evaluationReport.findUnique({
-      where: { id: reportId },
-      select: { aiDetectionStatus: true }
-    });
-    const nextStatus = current?.aiDetectionStatus;
-    if (!nextStatus || (nextStatus !== 'PENDING' && nextStatus !== 'PROCESSING')) {
-      break;
-    }
-  }
-
-  const refreshed = await getReportAccessContext(reportId, null, true);
-  return refreshed.report;
-}
-
-async function buildPdfForAudience(params: {
-  report: PersistedReport;
-  sourcePdfBytes: Buffer | null;
-  audience: PdfAudienceRole;
-  includeIntegrity: boolean;
-}): Promise<{ buffer: Buffer; fileName: string }> {
-  const { report, sourcePdfBytes, audience, includeIntegrity } = params;
-  if (report.paperGradingResult && sourcePdfBytes) {
-    return generateMarkedPaperPdfBuffer({
-      report,
-      grading: report.paperGradingResult,
-      sourcePdfBytes,
-      includeIntegrity,
-      audience
-    });
-  }
-  const res = generateReportPdfBytes(report, { includeIntegrity, audience });
-  return {
-    buffer: Buffer.from(res.bytes),
-    fileName: res.fileName
-  };
-}
-
 router.get('/:id/marked-pdf', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const reportId = String(req.params.id || '');
@@ -268,9 +196,7 @@ router.get('/:id/marked-pdf', async (req: Request, res: Response, next: NextFunc
       return;
     }
 
-    const isStaff = Boolean(
-      authorizedAdmin || authUser?.role === 'ADMIN' || authUser?.role === 'INSTRUCTOR'
-    );
+    const isStaff = Boolean(authorizedAdmin || isActiveStaffUser(authUser));
     const pdf = await generateMarkedPaperPdfBuffer({
       report: asset.report,
       grading: asset.report.paperGradingResult,
@@ -280,8 +206,9 @@ router.get('/:id/marked-pdf', async (req: Request, res: Response, next: NextFunc
     });
 
     const disposition = req.query.inline === '1' ? 'inline' : 'attachment';
+    const safeFileName = sanitizeAsciiFileName(pdf.fileName, 'marked-paper.pdf');
     res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `${disposition}; filename="${pdf.fileName}"`);
+    res.setHeader('Content-Disposition', `${disposition}; filename="${safeFileName}"`);
     res.send(pdf.buffer);
   } catch (err) {
     next(err);
@@ -290,7 +217,6 @@ router.get('/:id/marked-pdf', async (req: Request, res: Response, next: NextFunc
 
 router.post(
   '/:id/send-telegram',
-  singleFileUpload('pdf'),
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const reportId = String(req.params.id || '');
@@ -299,14 +225,6 @@ router.post(
 
       // Authorize caller access without ever leaking privileged Integrity fields to response
       const ctx = await getReportAccessContext(reportId, authUser ?? null, authorizedAdmin);
-
-      // Load full report (+ raw source PDF if paper grader report) server-side
-      const [privilegedCtx, privilegedAsset] = await Promise.all([
-        getReportAccessContext(reportId, null, true),
-        getPaperAssetForReport(reportId, null, true)
-      ]);
-      const baseReport = privilegedCtx.report;
-      const sourcePdfBytes = privilegedAsset?.sourcePdf ?? null;
       const body = (req.body ?? {}) as Record<string, unknown>;
 
       const studentTelegram = authorizedAdmin
@@ -317,121 +235,24 @@ router.post(
             : ctx.studentTelegramId || undefined
         : ctx.studentTelegramId || undefined;
 
-      const parentTelegramId = ctx.parentTelegramId || undefined;
       const ownerId = ctx.submissionInstructorId ?? ctx.exerciseOwnerId ?? null;
       const canSelectTargets =
         authorizedAdmin || (authUser?.role === 'INSTRUCTOR' && authUser.id === ownerId);
       const targetIds = canSelectTargets ? parseTargetIds(body.targetIds) : undefined;
-      const exerciseTitle = baseReport.exerciseTitle || baseReport.exerciseCode.toUpperCase();
 
-      const studentInfo: TelegramStudentInfo = {
-        name: baseReport.studentName,
-        ...(baseReport.studentClass ? { className: baseReport.studentClass } : {}),
-        ...(baseReport.studentSchool ? { school: baseReport.studentSchool } : {}),
-        ...(studentTelegram ? { telegram: studentTelegram } : {}),
-        ...(parentTelegramId ? { parentTelegramId } : {})
-      };
-
-      const evaluation: MarkingReport = {
-        marks: baseReport.marks,
-        justification: baseReport.justification,
-        errors: baseReport.errors,
-        content_feedback: baseReport.contentFeedback,
-        corrected_version: baseReport.correctedVersion
-      };
-
-      // 1. Send clean Student PDF immediately (never includes Integrity data)
-      const studentDispatchPromise = (async () => {
-        const cleanedStudent = studentTelegram?.trim();
-        if (!cleanedStudent || !/^-?\d+$/.test(cleanedStudent)) {
-          return null;
-        }
-        const stuPdf = await buildPdfForAudience({
-          report: baseReport,
-          sourcePdfBytes,
-          audience: 'student',
-          includeIntegrity: false
-        });
-        return dispatchStudentTelegramReport({
-          studentInfo,
-          evaluation,
-          pdfBuffer: stuPdf.buffer,
-          fileName: stuPdf.fileName,
-          exerciseTitle
-        });
-      })();
-
-      // 2. For Parent & Instructor: wait briefly for AI screening settlement, then build & send Integrity PDFs
-      const cleanedParent = parentTelegramId?.trim() || '';
-      const hasParentRecipient = Boolean(
-        cleanedParent &&
-          /^-?\d+$/.test(cleanedParent) &&
-          cleanedParent !== (studentTelegram?.trim() || '')
-      );
-      const hasInstructorTargets = await hasTeacherTelegramTargets(targetIds, { ownerId });
-
-      const staffAndGuardianPromise = (async () => {
-        if (!hasParentRecipient && !hasInstructorTargets) {
-          return {
-            targets: [] as Array<{ chatId: string; ok: boolean; error?: string }>,
-            parent: null
-          };
-        }
-
-        const settledReport = await waitForAiScreeningSettlement(reportId, baseReport);
-
-        const [parentPdf, instructorPdf] = await Promise.all([
-          hasParentRecipient
-            ? buildPdfForAudience({
-                report: settledReport,
-                sourcePdfBytes,
-                audience: 'parent',
-                includeIntegrity: true
-              })
-            : Promise.resolve(null),
-          hasInstructorTargets
-            ? buildPdfForAudience({
-                report: settledReport,
-                sourcePdfBytes,
-                audience: 'instructor',
-                includeIntegrity: true
-              })
-            : Promise.resolve(null)
-        ]);
-
-        return dispatchGuardianAndInstructorTelegramReports({
-          studentInfo,
-          evaluation,
-          ...(parentPdf
-            ? {
-                parentPdfBuffer: parentPdf.buffer,
-                parentFileName: parentPdf.fileName
-              }
-            : {}),
-          ...(instructorPdf
-            ? {
-                instructorPdfBuffer: instructorPdf.buffer,
-                instructorFileName: instructorPdf.fileName
-              }
-            : {}),
-          integrityReport: settledReport,
-          targetIds,
-          exerciseTitle,
-          ownerId
-        });
-      })();
-
-      const [studentResult, staffAndGuardianResult] = await Promise.all([
-        studentDispatchPromise,
-        staffAndGuardianPromise
-      ]);
+      const dispatched = await dispatchReportToTelegramById({
+        reportId,
+        studentTelegramOverride: studentTelegram,
+        targetIdsOverride: targetIds,
+        respectTemplateDisable: false
+      });
 
       res.json({
         success: true,
         data: {
-          targets: staffAndGuardianResult.targets,
-          student: studentResult,
-          parent: staffAndGuardianResult.parent
+          targets: dispatched.targets,
+          student: dispatched.student,
+          parent: dispatched.parent
         }
       });
     } catch (err) {

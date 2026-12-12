@@ -4,9 +4,18 @@ import React from 'react';
 import { useParams } from 'next/navigation';
 import { ExerciseRunner } from '../../../components/ExerciseRunner';
 
+function safeDecodeParam(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
 export default function DynamicExercisePage(): React.ReactElement {
   const params = useParams<{ code: string }>();
-  const code = typeof params.code === 'string' ? params.code : '';
+  const code = safeDecodeParam(params.code);
 
   if (!code) {
     return (
@@ -16,5 +25,5 @@ export default function DynamicExercisePage(): React.ReactElement {
     );
   }
 
-  return <ExerciseRunner code={code} />;
+  return <ExerciseRunner key={code} code={code} />;
 }

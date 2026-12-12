@@ -15,6 +15,7 @@ const EnvSchema = z.object({
   adminAccessKey: z.string().default(''),
   appEncryptionKey: z.string().default(''),
   corsOrigin: z.string().default('*'),
+  trustProxyHops: z.coerce.number().int().min(0).max(10).default(1),
   cacheTtlSeconds: z.coerce.number().int().nonnegative().default(86400),
   appBaseUrl: z.string().default('http://localhost:3000'),
   mailProvider: z.enum(['console', 'resend', 'smtp']).default('console'),
@@ -35,6 +36,11 @@ const EnvSchema = z.object({
 
 export type AppEnv = z.infer<typeof EnvSchema>;
 
+const rawTrustProxyHops =
+  process.env.TRUST_PROXY_HOPS !== undefined && process.env.TRUST_PROXY_HOPS.trim() !== ''
+    ? process.env.TRUST_PROXY_HOPS.trim()
+    : 1;
+
 export const env: AppEnv = EnvSchema.parse({
   port: process.env.PORT || process.env.API_PORT || 4000,
   nodeEnv: process.env.NODE_ENV || 'development',
@@ -43,6 +49,7 @@ export const env: AppEnv = EnvSchema.parse({
   adminAccessKey: process.env.ADMIN_ACCESS_KEY || '',
   appEncryptionKey: process.env.APP_ENCRYPTION_KEY || '',
   corsOrigin: process.env.CORS_ORIGIN || '*',
+  trustProxyHops: rawTrustProxyHops,
   cacheTtlSeconds: process.env.CACHE_TTL_SECONDS || 86400,
   appBaseUrl: process.env.APP_BASE_URL || 'http://localhost:3000',
   mailProvider: process.env.MAIL_PROVIDER || 'console',
@@ -60,3 +67,66 @@ export const env: AppEnv = EnvSchema.parse({
   adminBootstrapPassword: process.env.ADMIN_BOOTSTRAP_PASSWORD || '',
   adminBootstrapName: process.env.ADMIN_BOOTSTRAP_NAME || 'Platform Admin'
 });
+
+export function resolveExplicitCorsOrigins(): {
+  origins: string[];
+  derivedFromAppBaseUrl: boolean;
+} {
+  const configured = env.corsOrigin
+    .split(',')
+    .map((o) => o.trim())
+    .filter((o) => o.length > 0 && o !== '*');
+
+  if (configured.length > 0) {
+    return { origins: configured, derivedFromAppBaseUrl: false };
+  }
+
+  const baseUrl = env.appBaseUrl.trim();
+  if (baseUrl) {
+    try {
+      const parsed = new URL(baseUrl);
+      if (
+        (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
+        parsed.origin &&
+        parsed.origin !== 'null'
+      ) {
+        return { origins: [parsed.origin], derivedFromAppBaseUrl: true };
+      }
+    } catch {
+      // Invalid APP_BASE_URL
+    }
+  }
+
+  return { origins: [], derivedFromAppBaseUrl: false };
+}
+
+export function assertProductionEnv(): void {
+  if (env.nodeEnv !== 'production') {
+    return;
+  }
+
+  if (!env.databaseUrl.trim()) {
+    throw new Error('FATAL: DATABASE_URL must be configured in production.');
+  }
+
+  if (env.appEncryptionKey.trim().length < 32) {
+    throw new Error(
+      'FATAL: APP_ENCRYPTION_KEY must be set and at least 32 characters long in production.'
+    );
+  }
+
+  const { origins } = resolveExplicitCorsOrigins();
+  if (origins.length === 0) {
+    throw new Error(
+      'FATAL: CORS_ORIGIN must be an explicit non-wildcard origin (or APP_BASE_URL must be a valid http/https origin) in production.'
+    );
+  }
+
+  if (env.mailProvider === 'console') {
+    console.error(
+      '[CRITICAL] MAIL_PROVIDER is set to "console" in production. Verification OTP and password reset emails will NOT be delivered to users. Configure MAIL_PROVIDER=resend or smtp.'
+    );
+  }
+}
+
+assertProductionEnv();

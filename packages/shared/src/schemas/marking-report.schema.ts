@@ -12,7 +12,7 @@ export const MarksSchema = z
     content: z.number().int().min(0).describe('Content & Communication mark'),
     content_max: z.number().int().positive().describe('Maximum Content & Communication mark'),
     language: z.number().int().min(0).describe('Language mark'),
-    language_max: z.number().int().positive().describe('Maximum Language mark'),
+    language_max: z.number().int().nonnegative().describe('Maximum Language mark'),
     total: z.number().int().min(0).describe('Total mark'),
     total_max: z.number().int().positive().describe('Maximum total mark')
   })

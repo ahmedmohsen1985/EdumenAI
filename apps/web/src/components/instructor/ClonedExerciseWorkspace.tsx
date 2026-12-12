@@ -13,6 +13,7 @@ import {
   Award,
   CheckCircle2,
   Eye,
+  EyeOff,
   FileCode2,
   Loader2,
   Lock,
@@ -32,7 +33,8 @@ import type {
 import {
   fetchInstructorTelegram,
   publishInstructorExercise,
-  saveClonedExerciseConfig
+  saveClonedExerciseConfig,
+  setInstructorExerciseVisibility
 } from '../../lib/instructor-api';
 import { LivePreviewPane } from '../admin/builder/LivePreviewPane';
 import { PageEntrance, SlidingTabButton } from '../ui/MotionPrimitives';
@@ -53,6 +55,10 @@ function formatTaskBadge(taskType: ClonedPromptSlotView['taskType']): string {
       return 'Audio';
     case 'ai_detection':
       return 'Integrity';
+    case 'chat':
+      return 'Chat Assistant';
+    case 'co_teacher':
+      return 'Co-Teacher';
   }
 }
 
@@ -92,6 +98,8 @@ export function ClonedExerciseWorkspace({
   const [integrityEnabled, setIntegrityEnabled] = useState<boolean>(
     initialDetail.integrityEnabled ?? true
   );
+  const [isVisible, setIsVisible] = useState<boolean>(initialDetail.isVisible ?? true);
+  const [isTogglingVisibility, setIsTogglingVisibility] = useState<boolean>(false);
   const [selectedTelegramIds, setSelectedTelegramIds] = useState<string[]>(
     initialDetail.cloneTelegramTargetIds ?? []
   );
@@ -118,6 +126,7 @@ export function ClonedExerciseWorkspace({
       setContentMax(detail.cloneMarksSplit?.contentMax);
       setLanguageMax(detail.cloneMarksSplit?.languageMax);
       setIntegrityEnabled(detail.integrityEnabled ?? true);
+      setIsVisible(detail.isVisible ?? true);
       setSelectedTelegramIds(detail.cloneTelegramTargetIds ?? []);
       setSlots(
         (detail.clonePromptSlots ?? []).map((slot) => ({
@@ -282,6 +291,33 @@ export function ClonedExerciseWorkspace({
     setActiveTab(nextTab);
   };
 
+  const handleToggleVisibility = async (): Promise<void> => {
+    if (isTogglingVisibility) return;
+    const nextVisible = !isVisible;
+    setIsTogglingVisibility(true);
+    setBanner(null);
+    try {
+      const updated = await setInstructorExerciseVisibility(code, nextVisible);
+      setIsVisible(updated.isVisible ?? nextVisible);
+      setExercise((prev) =>
+        prev ? { ...prev, isVisible: updated.isVisible ?? nextVisible } : updated
+      );
+      setBanner({
+        type: 'success',
+        message: (updated.isVisible ?? nextVisible)
+          ? 'Exercise is now visible on the platform.'
+          : 'Exercise hidden from the platform.'
+      });
+    } catch (err: unknown) {
+      setBanner({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Failed to update exercise visibility.'
+      });
+    } finally {
+      setIsTogglingVisibility(false);
+    }
+  };
+
   const overriddenCount = useMemo(
     () => slots.filter((slot) => slot.customContent.trim().length > 0).length,
     [slots]
@@ -320,18 +356,18 @@ export function ClonedExerciseWorkspace({
                 Exercises
               </Link>
 
-              <h1 className="truncate text-lg font-extrabold tracking-tight text-zinc-950 sm:text-xl">
+              <h1 className="min-w-0 max-w-full truncate text-lg font-extrabold tracking-tight text-zinc-950 sm:text-xl">
                 {title || exercise.title}
               </h1>
 
-              <span className="shrink-0 whitespace-nowrap rounded-full bg-zinc-900 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">
+              <span className="shrink-0 whitespace-nowrap rounded-full bg-brand-navy px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">
                 {exercise.skill}
               </span>
 
               {exercise.sourceExercise && (
-                <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-indigo-200 bg-indigo-50/90 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-800">
-                  <Lock className="h-3 w-3" />
-                  Cloned from {exercise.sourceExercise.title}
+                <span className="inline-flex max-w-full items-center gap-1 rounded-full border border-brand-navy/20 bg-brand-navy/[0.06] px-2.5 py-0.5 text-[11px] font-semibold text-brand-navy">
+                  <Lock className="h-3 w-3 shrink-0" />
+                  <span className="truncate">Cloned from {exercise.sourceExercise.title}</span>
                 </span>
               )}
 
@@ -342,6 +378,13 @@ export function ClonedExerciseWorkspace({
               ) : (
                 <span className="shrink-0 whitespace-nowrap rounded-full border border-amber-200 bg-amber-50/90 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800">
                   DRAFT
+                </span>
+              )}
+
+              {!isVisible && (
+                <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-zinc-300 bg-zinc-100/90 px-2.5 py-0.5 text-[11px] font-semibold text-zinc-700">
+                  <EyeOff className="h-3 w-3" />
+                  HIDDEN
                 </span>
               )}
 
@@ -384,6 +427,33 @@ export function ClonedExerciseWorkspace({
 
               <button
                 type="button"
+                role="switch"
+                aria-checked={isVisible}
+                disabled={isTogglingVisibility}
+                title={
+                  isVisible
+                    ? 'Visible on platform (click to hide from students)'
+                    : 'Hidden from platform (click to make visible to students)'
+                }
+                onClick={() => void handleToggleVisibility()}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors disabled:opacity-60 ${
+                  isVisible
+                    ? 'border-emerald-200/90 bg-emerald-50/90 text-emerald-800 hover:bg-emerald-100/85'
+                    : 'border-zinc-300 bg-zinc-200/80 text-zinc-800 hover:bg-zinc-200'
+                }`}
+              >
+                {isTogglingVisibility ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : isVisible ? (
+                  <Eye className="h-3.5 w-3.5 text-emerald-600" />
+                ) : (
+                  <EyeOff className="h-3.5 w-3.5 text-zinc-600" />
+                )}
+                <span>{isVisible ? 'Visible' : 'Hidden'}</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => void handleSaveDraft(false)}
                 disabled={isSaving || isPublishing}
                 className="glass-btn-secondary !inline-flex !items-center !gap-1.5 !px-3.5 !py-2 !text-xs disabled:opacity-60"
@@ -414,7 +484,7 @@ export function ClonedExerciseWorkspace({
 
           {/* Sub-navigation Tabs */}
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-200/70 pt-3">
-            <div className="inline-flex rounded-xl border border-zinc-200/80 bg-white/60 p-1">
+            <div className="flex max-w-full flex-wrap rounded-xl border border-zinc-200/80 bg-white/60 p-1 sm:inline-flex">
               <SlidingTabButton
                 layoutId="cloned-studio-tab"
                 isActive={activeTab === 'config'}
@@ -480,7 +550,7 @@ export function ClonedExerciseWorkspace({
       ) : (
         <div className="grid gap-5 lg:grid-cols-12">
           {/* Left Column: Details, Marks & Telegram Routing */}
-          <div className="space-y-5 lg:col-span-5">
+          <div className="min-w-0 space-y-5 lg:col-span-5">
             {/* Details & Marks */}
             <section className="glass-panel space-y-4 rounded-2xl p-5">
               <div className="flex items-center gap-2 border-b border-zinc-200/70 pb-3">
@@ -537,7 +607,7 @@ export function ClonedExerciseWorkspace({
               </div>
 
               {hasSplitMarks ? (
-                <div className="grid grid-cols-3 gap-2.5">
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                   <div className="space-y-1">
                     <label
                       htmlFor="clone-content-max"
@@ -660,7 +730,7 @@ export function ClonedExerciseWorkspace({
 
             {/* Telegram Routing */}
             <section className="glass-panel space-y-3 rounded-2xl p-5">
-              <div className="flex items-center justify-between gap-2 border-b border-zinc-200/70 pb-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200/70 pb-3">
                 <div className="flex items-center gap-2">
                   <MessageSquare className="h-4 w-4 text-zinc-700" />
                   <div>
@@ -733,7 +803,7 @@ export function ClonedExerciseWorkspace({
           </div>
 
           {/* Right Column: IP-Protected Prompt Overrides */}
-          <div className="space-y-4 lg:col-span-7">
+          <div className="min-w-0 space-y-4 lg:col-span-7">
             <section className="glass-panel space-y-4 rounded-2xl p-5">
               <div className="border-b border-zinc-200/70 pb-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -771,7 +841,7 @@ export function ClonedExerciseWorkspace({
                         key={slot.key}
                         className={`rounded-2xl border p-4 transition-colors ${
                           hasCustom
-                            ? 'border-indigo-200/90 bg-indigo-50/35'
+                            ? 'border-brand-gold/40 bg-brand-gold/10'
                             : 'border-white/80 bg-white/60'
                         }`}
                       >
@@ -793,7 +863,7 @@ export function ClonedExerciseWorkspace({
 
                           <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                             {hasCustom ? (
-                              <span className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-800">
+                              <span className="inline-flex items-center gap-1 rounded-full border border-brand-gold/50 bg-brand-gold/15 px-2.5 py-0.5 text-[11px] font-semibold text-brand-navy">
                                 Custom Override Active
                               </span>
                             ) : (
@@ -845,7 +915,7 @@ export function ClonedExerciseWorkspace({
                               placeholder={`Write your own instructions for "${slot.label}". Leave blank or click Reset to keep using the protected Platform Default...`}
                               className="glass-input w-full resize-y bg-white/90 !px-3 !py-2 font-mono !text-xs leading-relaxed"
                             />
-                            <div className="flex items-center justify-between text-[11px] text-zinc-500">
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-500">
                               <span>
                                 Output JSON schema is system-managed and automatically preserved.
                               </span>

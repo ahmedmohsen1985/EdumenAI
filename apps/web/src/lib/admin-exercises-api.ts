@@ -9,7 +9,8 @@ import type {
   TemplateConfig,
   VersionStatus
 } from '@edumenai/shared';
-import { adminFetch } from './admin-auth';
+import { adminFetch, getAdminAuthHeaders } from './admin-auth';
+import { apiFetch } from './api';
 import { fetchWithCache, invalidateCache, setCached } from './client-cache';
 
 export const ADMIN_EXERCISES_CACHE_KEYS = {
@@ -36,6 +37,8 @@ export interface AdminExerciseSummary {
   description: string | null;
   totalMarks: number;
   integrityEnabled?: boolean;
+  isVisible?: boolean;
+  sortOrder?: number;
   versionCount: number;
   activeVersion: {
     id: string;
@@ -74,6 +77,8 @@ export interface AdminExerciseDetail {
   description: string | null;
   totalMarks: number;
   integrityEnabled?: boolean;
+  isVisible?: boolean;
+  sortOrder?: number;
   createdAt: string;
   updatedAt: string;
   versions: AdminPromptVersionView[];
@@ -91,6 +96,7 @@ export interface CreateExerciseAdminInput {
   title: string;
   description?: string | null;
   totalMarks?: number;
+  isVisible?: boolean;
 }
 
 export interface SaveExerciseDraftAdminInput {
@@ -99,6 +105,7 @@ export interface SaveExerciseDraftAdminInput {
   skill?: ExerciseSkill;
   totalMarks?: number;
   integrityEnabled?: boolean;
+  isVisible?: boolean;
   templateSchema?: TemplateConfig;
   promptEntries?: PromptEntry[];
   markingSchema?: Record<string, unknown>;
@@ -109,6 +116,26 @@ export interface AdminPlatformStats {
   aiRoutes: AiTaskRouteView[];
   telegramConfig: TelegramConfigView;
   telegramTargets: TelegramTargetView[];
+}
+
+export interface UploadedAudioAsset {
+  assetId: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+}
+
+export interface TranscribedAudioResult {
+  assetId?: string;
+  transcript: string;
+  provider?: string;
+  model?: string;
+}
+
+export interface LegacyHtmlImportResult {
+  exercise: AdminExerciseDetail;
+  draftVersion?: AdminPromptVersionView;
+  stats?: Record<string, unknown>;
 }
 
 export async function fetchAdminExercises(options?: {
@@ -214,6 +241,25 @@ export async function deleteAdminExercise(
   return res.data;
 }
 
+export async function setAdminExerciseVisibility(
+  code: string,
+  isVisible: boolean
+): Promise<AdminExerciseDetail> {
+  const res = await adminFetch<{ success: true; data: AdminExerciseDetail }>(
+    `/api/admin/exercises/${encodeURIComponent(code)}/visibility`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ isVisible })
+    }
+  );
+  invalidateCache('admin:exercises');
+  invalidateCache('admin:exercise:');
+  invalidateCache('admin:stats');
+  invalidateCache('pub:');
+  setCached(ADMIN_EXERCISES_CACHE_KEYS.exercise(res.data.code), res.data);
+  return res.data;
+}
+
 export async function duplicateAdminExercise(
   code: string,
   input: { code: string; title: string }
@@ -230,6 +276,23 @@ export async function duplicateAdminExercise(
   invalidateCache('admin:stats');
   invalidateCache('pub:');
   setCached(ADMIN_EXERCISES_CACHE_KEYS.exercise(res.data.code), res.data);
+  return res.data;
+}
+
+export async function reorderAdminExercises(
+  orderedIds: string[]
+): Promise<AdminExerciseSummary[]> {
+  const res = await adminFetch<{ success: true; data: AdminExerciseSummary[] }>(
+    '/api/admin/exercises/reorder',
+    {
+      method: 'PUT',
+      body: JSON.stringify({ orderedIds })
+    }
+  );
+  invalidateCache('admin:exercises');
+  invalidateCache('admin:exercise:');
+  invalidateCache('pub:');
+  setCached(ADMIN_EXERCISES_CACHE_KEYS.exercises, res.data);
   return res.data;
 }
 
@@ -275,4 +338,146 @@ export async function fetchAdminPlatformStats(options?: {
     },
     { ttlMs: 30_000, force: options?.force }
   );
+}
+
+export async function uploadExerciseAudioAdmin(file: File): Promise<UploadedAudioAsset> {
+  const formData = new FormData();
+  formData.append('audio', file);
+  const res = await apiFetch<{ success: true; data: UploadedAudioAsset }>(
+    '/api/admin/audio/upload',
+    {
+      method: 'POST',
+      body: formData,
+      headers: getAdminAuthHeaders(),
+      timeoutMs: 60_000
+    }
+  );
+  return res.data;
+}
+
+export async function transcribeExerciseAudioAdmin(
+  assetId: string
+): Promise<TranscribedAudioResult> {
+  const res = await apiFetch<{ success: true; data: TranscribedAudioResult }>(
+    `/api/admin/audio/${encodeURIComponent(assetId)}/transcribe`,
+    {
+      method: 'POST',
+      headers: getAdminAuthHeaders(),
+      timeoutMs: 240_000
+    }
+  );
+  return res.data;
+}
+
+export async function importLegacyHtmlExerciseAdmin(
+  code: string,
+  fileOrHtml: File | string
+): Promise<LegacyHtmlImportResult> {
+  const isFile = typeof File !== 'undefined' && fileOrHtml instanceof File;
+  let body: BodyInit;
+  if (isFile) {
+    const formData = new FormData();
+    formData.append('file', fileOrHtml);
+    body = formData;
+  } else {
+    body = JSON.stringify({ html: fileOrHtml });
+  }
+
+  const res = await apiFetch<{
+    success: true;
+    data:
+      | AdminExerciseDetail
+      | {
+          exercise: AdminExerciseDetail;
+          draftVersion?: AdminPromptVersionView;
+          stats?: Record<string, unknown>;
+        };
+  }>(`/api/admin/exercises/${encodeURIComponent(code)}/import-legacy-html`, {
+    method: 'POST',
+    body,
+    headers: getAdminAuthHeaders(),
+    timeoutMs: 180_000
+  });
+
+  const result: LegacyHtmlImportResult =
+    res.data && typeof res.data === 'object' && 'exercise' in res.data
+      ? res.data
+      : { exercise: res.data as AdminExerciseDetail };
+
+  invalidateCache('admin:exercises');
+  invalidateCache('admin:exercise:');
+  invalidateCache('admin:stats');
+  invalidateCache('pub:');
+  setCached(ADMIN_EXERCISES_CACHE_KEYS.exercise(result.exercise.code), result.exercise);
+  return result;
+}
+
+export interface LegacyPromptOptimizationItem {
+  key: string;
+  label: string;
+  changed: boolean;
+  charsBefore: number;
+  charsAfter: number;
+  estTokensBefore: number;
+  estTokensAfter: number;
+}
+
+export interface LegacyExerciseOptimizationItem {
+  code: string;
+  title: string;
+  skill: string;
+  versionId: string;
+  versionNumber: number;
+  publishedVersionNumber: number | null;
+  changed: boolean;
+  charsBefore: number;
+  charsAfter: number;
+  estTokensBefore: number;
+  estTokensAfter: number;
+  prompts: LegacyPromptOptimizationItem[];
+}
+
+export interface LegacyPromptOptimizationReport {
+  dryRun: boolean;
+  scannedCount: number;
+  optimizedCount: number;
+  skippedCount: number;
+  totalCharsBefore: number;
+  totalCharsAfter: number;
+  savedChars: number;
+  savedPct: number;
+  estTokensBefore: number;
+  estTokensAfter: number;
+  results: LegacyExerciseOptimizationItem[];
+}
+
+export async function optimizeLegacyPromptsAdmin(options?: {
+  dryRun?: boolean;
+  code?: string;
+  publish?: boolean;
+}): Promise<LegacyPromptOptimizationReport> {
+  const res = await adminFetch<{ success: true; data: LegacyPromptOptimizationReport }>(
+    '/api/admin/exercises/optimize-legacy-prompts',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        dryRun: options?.dryRun ?? false,
+        ...(options?.code ? { code: options.code } : {}),
+        publish: options?.publish ?? true
+      }),
+      timeoutMs: 120_000
+    }
+  );
+
+  if (!options?.dryRun) {
+    invalidateCache(ADMIN_EXERCISES_CACHE_KEYS.exercises);
+    if (options?.code) {
+      invalidateCache(ADMIN_EXERCISES_CACHE_KEYS.exercise(options.code));
+    } else {
+      invalidateCache('admin:exercise:');
+    }
+    invalidateCache('pub:');
+  }
+
+  return res.data;
 }

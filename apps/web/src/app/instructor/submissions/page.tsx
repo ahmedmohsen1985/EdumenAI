@@ -253,16 +253,46 @@ function InstructorSubmissionsContent(): React.ReactElement {
                       <td className="px-5 py-4">
                         <span className="glass-pill uppercase">
                           {item.paperGradingResult
-                            ? `Full Paper · ${item.paperGradingResult.skill === 'WRITING' ? 'Writing' : 'Reading'}`
-                            : item.exerciseCode}
+                            ? `Full Paper · ${
+                                item.paperGradingResult.skill === 'WRITING'
+                                  ? 'Writing'
+                                  : item.paperGradingResult.skill === 'LISTENING'
+                                    ? 'Listening'
+                                    : 'Reading'
+                              }`
+                            : item.interactiveReport ||
+                                item.exerciseSkill === 'LISTENING' ||
+                                item.exerciseSkill === 'READING'
+                              ? `${
+                                  (item.interactiveReport?.skill ?? item.exerciseSkill) === 'LISTENING'
+                                    ? 'Listening'
+                                    : 'Reading'
+                                } · ${item.exerciseCode}`
+                              : item.exerciseCode}
                         </span>
                       </td>
                       <td className="whitespace-nowrap px-5 py-4 font-extrabold tabular-nums text-zinc-950">
                         {item.marks.total} / {item.marks.total_max}
                       </td>
                       <td className="whitespace-nowrap px-5 py-4 text-xs tabular-nums text-zinc-600">
-                        C: {item.marks.content}/{item.marks.content_max} · L: {item.marks.language}/
-                        {item.marks.language_max}
+                        {item.interactiveReport ||
+                        item.exerciseSkill === 'LISTENING' ||
+                        item.exerciseSkill === 'READING' ||
+                        item.paperGradingResult?.skill === 'READING' ||
+                        item.paperGradingResult?.skill === 'LISTENING' ? (
+                          <span>
+                            Exam Mark ·{' '}
+                            {item.marks.total_max > 0
+                              ? Math.round((item.marks.total / item.marks.total_max) * 100)
+                              : 0}
+                            %
+                          </span>
+                        ) : (
+                          <span>
+                            C: {item.marks.content}/{item.marks.content_max} · L:{' '}
+                            {item.marks.language}/{item.marks.language_max}
+                          </span>
+                        )}
                       </td>
                       <td className="whitespace-nowrap px-5 py-4">
                         <IntegrityAuditBadge
@@ -328,7 +358,7 @@ function InstructorSubmissionsContent(): React.ReactElement {
           </div>
 
           {total > PAGE_SIZE && (
-            <div className="flex items-center justify-between border-t border-zinc-900/[0.06] bg-white/40 px-5 py-3 text-xs text-zinc-600">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-900/[0.06] bg-white/40 px-5 py-3 text-xs text-zinc-600">
               <span>
                 Showing {offset + 1}–{Math.min(offset + PAGE_SIZE, total)} of {total}
               </span>

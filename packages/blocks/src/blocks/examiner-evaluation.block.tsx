@@ -38,27 +38,27 @@ function ExaminerEvaluationBlockRuntime({
   return (
     <div className="glass-panel space-y-3 p-4 transition-all duration-200 hover:bg-white/85">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-zinc-900 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_4px_10px_-4px_rgba(15,17,21,0.4)]">
+        <div className="flex min-w-0 items-center gap-2">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-zinc-900 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_4px_10px_-4px_rgba(15,17,21,0.4)]">
             <Award className="h-4 w-4" />
           </div>
-          <div>
-            <h4 className="text-sm font-semibold tracking-tight text-zinc-900">
+          <div className="min-w-0">
+            <h4 className="truncate text-sm font-semibold tracking-tight text-zinc-900">
               {block.label || props.reportTitle || 'AI Examiner Evaluation'}
             </h4>
-            <p className="text-xs text-zinc-600">
+            <p className="truncate text-xs text-zinc-600">
               {props.reportTitle || ctx.exerciseTitle}
             </p>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold">
-          {contentMax !== undefined && (
+          {!ctx.isComprehension && contentMax !== undefined && (
             <span className="glass-pill">
               Content /{contentMax}
             </span>
           )}
-          {languageMax !== undefined && (
+          {!ctx.isComprehension && languageMax !== undefined && (
             <span className="glass-pill">
               Language /{languageMax}
             </span>

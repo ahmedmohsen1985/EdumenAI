@@ -291,7 +291,7 @@ function MediaUploadBlockRuntime({
   return (
     <div className="space-y-3">
       {block.label && (
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <label htmlFor={inputId} className="block text-sm font-medium text-zinc-900">
             {block.label}
             {block.required && <span className="ml-1 text-rose-600">*</span>}
@@ -346,7 +346,7 @@ function MediaUploadBlockRuntime({
             <img
               src={presetImageDataUrl}
               alt={presetFileName}
-              className="mx-auto max-h-96 w-auto object-contain"
+              className="mx-auto max-h-96 max-w-full w-auto object-contain"
             />
           </div>
           <p className="mt-2 text-[11px] text-zinc-500">{presetFileName}</p>
@@ -360,7 +360,7 @@ function MediaUploadBlockRuntime({
               <CheckCircle2 className="h-3.5 w-3.5" />
               Attached for AI Examiner
             </span>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 disabled={ctx.isSubmitting || isProcessing}
@@ -406,7 +406,7 @@ function MediaUploadBlockRuntime({
                   <img
                     src={currentAttachment.dataUrl}
                     alt={currentAttachment.fileName}
-                    className="mx-auto max-h-80 w-auto object-contain"
+                    className="mx-auto max-h-80 max-w-full w-auto object-contain"
                   />
                 </div>
               )}

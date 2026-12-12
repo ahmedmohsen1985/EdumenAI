@@ -12,7 +12,7 @@ export const UniversalPromptSlotSchema = z.object({
 });
 export type UniversalPromptSlot = z.infer<typeof UniversalPromptSlotSchema>;
 
-export const UniversalPaperSkillSchema = z.enum(['WRITING', 'READING']);
+export const UniversalPaperSkillSchema = z.enum(['WRITING', 'READING', 'LISTENING']);
 export type UniversalPaperSkill = z.infer<typeof UniversalPaperSkillSchema>;
 
 export const UniversalPromptExerciseViewSchema = z.object({
@@ -52,6 +52,18 @@ export const UpsertUniversalPromptExerciseSchema = z.object({
   questionRange: z.string().trim().max(64).nullable().optional(),
   attachPdfToEvaluator: z.boolean().default(false),
   prompts: z.array(UniversalPromptSlotSchema).min(1)
+}).superRefine((data, ctx) => {
+  if (
+    typeof data.contentMax === 'number' &&
+    typeof data.languageMax === 'number' &&
+    data.contentMax + data.languageMax > data.totalMarks
+  ) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['totalMarks'],
+      message: 'contentMax + languageMax cannot exceed totalMarks.'
+    });
+  }
 });
 export type UpsertUniversalPromptExercise = z.infer<typeof UpsertUniversalPromptExerciseSchema>;
 
@@ -83,11 +95,17 @@ export const ReadingMarkSchemeViewSchema = z.object({
   examSession: z.string().nullable().optional(),
   totalMarks: z.number().int().positive(),
   isActive: z.boolean(),
+  sortOrder: z.number().int().default(0),
   sections: z.array(ReadingMarkSchemeSectionSchema),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime()
 });
 export type ReadingMarkSchemeView = z.infer<typeof ReadingMarkSchemeViewSchema>;
+
+export const ReorderMarkSchemesSchema = z.object({
+  orderedIds: z.array(z.string().min(1)).min(1).max(500)
+});
+export type ReorderMarkSchemes = z.infer<typeof ReorderMarkSchemesSchema>;
 
 export const UpsertReadingMarkSchemeSchema = z.object({
   title: z.string().trim().min(1).max(200),

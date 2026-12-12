@@ -2,7 +2,6 @@
 
 import React from 'react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
 import {
   AlertTriangle,
   BookOpen,
@@ -11,25 +10,51 @@ import {
   Cpu,
   FileText,
   GraduationCap,
+  KeyRound,
   Layers,
   LayoutDashboard,
   Loader2,
   LogIn,
   ShieldAlert,
+  Sparkles,
   User,
   Users
 } from 'lucide-react';
 import { useAuth } from '../auth/AuthProvider';
-import { PageEntrance, SlidingTabButton } from '../ui/MotionPrimitives';
+import {
+  StudioSidebarShell,
+  type StudioNavGroup
+} from '../layout/StudioSidebarShell';
+import { PageEntrance } from '../ui/MotionPrimitives';
 
-const INSTRUCTOR_NAV_ITEMS = [
-  { href: '/instructor', label: 'Overview', icon: LayoutDashboard, exact: true },
-  { href: '/instructor/submissions', label: 'Submissions', icon: FileText, exact: false },
-  { href: '/instructor/exercises', label: 'My Exercises', icon: Layers, exact: false },
-  { href: '/instructor/mark-schemes', label: 'Mark Schemes', icon: BookOpen, exact: false },
-  { href: '/instructor/students', label: 'My Students', icon: Users, exact: false },
-  { href: '/instructor/ai-models', label: 'AI Models', icon: Cpu, exact: false },
-  { href: '/instructor/telegram', label: 'Telegram Groups', icon: Bot, exact: false }
+const INSTRUCTOR_NAV_GROUPS: readonly StudioNavGroup[] = [
+  {
+    id: 'teaching',
+    label: 'Teaching',
+    items: [
+      { href: '/instructor', label: 'Overview', icon: LayoutDashboard, exact: true },
+      { href: '/instructor/co-teacher', label: 'Co-Teacher', icon: Sparkles },
+      { href: '/instructor/submissions', label: 'Submissions', icon: FileText },
+      { href: '/instructor/students', label: 'My Students', icon: Users }
+    ]
+  },
+  {
+    id: 'content',
+    label: 'Content',
+    items: [
+      { href: '/instructor/exercises', label: 'My Exercises', icon: Layers },
+      { href: '/instructor/mark-schemes', label: 'Mark Schemes', icon: BookOpen }
+    ]
+  },
+  {
+    id: 'ai-integrations',
+    label: 'AI & Integrations',
+    items: [
+      { href: '/instructor/ai-models', label: 'AI Models', icon: Cpu },
+      { href: '/instructor/api-keys', label: 'API Keys', icon: KeyRound },
+      { href: '/instructor/telegram', label: 'Telegram Groups', icon: Bot }
+    ]
+  }
 ] as const;
 
 export function InstructorShell({
@@ -37,7 +62,6 @@ export function InstructorShell({
 }: {
   children: React.ReactNode;
 }): React.ReactElement {
-  const pathname = usePathname() || '/instructor';
   const { user, isLoading } = useAuth();
 
   if (isLoading) {
@@ -62,13 +86,13 @@ export function InstructorShell({
             className="pointer-events-none absolute -right-16 -top-16 h-44 w-44 rounded-full bg-gradient-to-br from-white via-zinc-200/70 to-transparent blur-2xl"
           />
           <div className="relative">
-            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-zinc-900 text-white shadow-glass-lg">
-              <GraduationCap className="h-6 w-6" />
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-brand-navy text-white ring-1 ring-brand-gold/30 shadow-glass-lg">
+              <GraduationCap className="h-6 w-6 text-brand-goldLight" />
             </div>
             <div className="mt-4 flex justify-center">
               <span className="glass-pill">Instructor Studio</span>
             </div>
-            <h1 className="mt-3 text-2xl font-extrabold tracking-tight text-zinc-950">
+            <h1 className="mt-3 text-2xl font-extrabold tracking-tight text-brand-navy">
               Sign In to Instructor Studio
             </h1>
             <p className="mt-2 text-sm leading-relaxed text-zinc-600">
@@ -104,7 +128,7 @@ export function InstructorShell({
             This workspace is reserved for approved instructors and platform administrators. You can
             continue practicing and viewing your reports in the Student Portal.
           </p>
-          <div className="mt-6 flex justify-center gap-3">
+          <div className="mt-6 flex flex-wrap justify-center gap-3">
             <Link href="/exercises" className="glass-btn-primary">
               Go to Exercises
             </Link>
@@ -174,50 +198,42 @@ export function InstructorShell({
   }
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6">
-      {/* Floating Instructor Sub-Navigation */}
-      <div className="glass-panel flex flex-wrap items-center justify-between gap-3 px-3 py-2.5 sm:px-4">
-        <div className="flex items-center gap-2.5">
-          <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-zinc-900 text-white shadow-sm">
-            <GraduationCap className="h-4 w-4" />
-          </span>
-          <div className="leading-tight">
-            <div className="text-sm font-extrabold tracking-tight text-zinc-950">
-              Instructor Studio
-            </div>
-            <div className="text-[11px] font-medium text-zinc-500">
-              {user.school || user.name || 'Educator Workspace'}
-            </div>
+    <StudioSidebarShell
+      storageKey="edumenai_instructor_sidebar_collapsed"
+      brandTitle="Instructor Studio"
+      brandSubtitle={user.school || user.name || 'Educator Workspace'}
+      brandIcon={GraduationCap}
+      groups={INSTRUCTOR_NAV_GROUPS}
+      navAriaLabel="Instructor studio navigation"
+      footer={(collapsed) =>
+        collapsed ? (
+          <div className="flex justify-center">
+            <Link
+              href="/profile"
+              title={user.name || 'My Profile'}
+              aria-label="My Profile"
+              className="glass-btn-secondary !inline-flex !h-9 !w-9 !items-center !justify-center !rounded-xl !p-0"
+            >
+              <User className="h-4 w-4" />
+            </Link>
           </div>
-        </div>
-
-        <nav
-          aria-label="Instructor studio navigation"
-          className="flex flex-wrap items-center gap-1"
-        >
-          {INSTRUCTOR_NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const isActive = item.exact
-              ? pathname === item.href
-              : pathname === item.href || pathname.startsWith(`${item.href}/`);
-
-            return (
-              <SlidingTabButton
-                key={item.href}
-                href={item.href}
-                layoutId="instructor-nav-pill"
-                isActive={isActive}
-                className="!px-3 !py-1.5 !text-xs sm:!text-sm"
-              >
-                <Icon className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-                <span>{item.label}</span>
-              </SlidingTabButton>
-            );
-          })}
-        </nav>
-      </div>
-
+        ) : (
+          <Link
+            href="/profile"
+            className="flex items-center gap-2.5 rounded-xl border border-zinc-200/80 bg-white/80 px-3 py-2 text-xs transition-colors hover:bg-white"
+          >
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-zinc-900/[0.06] text-zinc-700">
+              <User className="h-3.5 w-3.5" />
+            </span>
+            <div className="min-w-0 leading-tight">
+              <div className="truncate font-bold text-zinc-900">{user.name || 'Educator'}</div>
+              <div className="truncate text-[11px] text-zinc-500">Account &amp; Credits</div>
+            </div>
+          </Link>
+        )
+      }
+    >
       {children}
-    </div>
+    </StudioSidebarShell>
   );
 }

@@ -25,10 +25,11 @@
   ListReportsResponse,
   PersistedReport,
   TemplateConfig,
-  TranscriptionMeta
+  TranscriptionMeta,
+  WritingMismatchWarning
 } from '@edumenai/shared';
-import { fetchWithCache, invalidateCache } from './client-cache';
-import { getAdminAuthHeaders } from './admin-auth';
+import { clearAllClientCache, fetchWithCache, invalidateCache } from './client-cache';
+import { clearStoredAdminKey, getAdminAuthHeaders } from './admin-auth';
 
 /**
  * Runtime API client for browser and server-side calls.
@@ -65,14 +66,73 @@ export class ApiError extends Error {
   public readonly status: number;
   public readonly code?: string;
   public readonly isQuotaError?: boolean;
+  public readonly mismatch?: WritingMismatchWarning;
 
-  constructor(message: string, status: number, code?: string, isQuotaError?: boolean) {
+  constructor(
+    message: string,
+    status: number,
+    code?: string,
+    isQuotaError?: boolean,
+    mismatch?: WritingMismatchWarning
+  ) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
     this.isQuotaError = isQuotaError;
+    this.mismatch = mismatch;
   }
+}
+
+export const CREDITS_UPDATED_EVENT = 'edumenai:credits-updated';
+export const SESSION_EXPIRED_EVENT = 'edumenai:session-expired';
+
+const SESSION_EXPIRED_EXCLUDED_PREFIXES = [
+  '/api/auth/login',
+  '/api/auth/register',
+  '/api/auth/2fa',
+  '/api/auth/verify-2fa',
+  '/api/auth/verify-registration',
+  '/api/auth/me',
+  '/api/admin/auth/check'
+] as const;
+
+export function notifySessionExpired(path: string): void {
+  if (typeof window === 'undefined') return;
+  const cleanPath = (path.split('?')[0] || '').trim();
+  const normalizedPath = cleanPath.startsWith('/') ? cleanPath : `/${cleanPath}`;
+  if (SESSION_EXPIRED_EXCLUDED_PREFIXES.some((prefix) => normalizedPath.startsWith(prefix))) {
+    return;
+  }
+  window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT));
+}
+
+const CREDIT_REFRESH_PREFIXES = [
+  '/api/co-teacher/',
+  '/api/exercises/',
+  '/api/assistant/',
+  '/api/paper-grader/',
+  '/api/reports/',
+  '/api/admin/users/',
+  '/api/credits/',
+  '/api/audio/',
+  '/api/comprehension/',
+  '/api/ai-detection/'
+] as const;
+
+export function notifyCreditsUpdated(): void {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(new CustomEvent(CREDITS_UPDATED_EVENT));
+}
+
+function shouldRefreshCreditsForRequest(path: string, method?: string): boolean {
+  const normalizedMethod = (method || 'GET').toUpperCase();
+  if (normalizedMethod === 'GET' || normalizedMethod === 'HEAD' || normalizedMethod === 'OPTIONS') {
+    return false;
+  }
+  const cleanPath = (path.split('?')[0] || '').trim();
+  const normalizedPath = cleanPath.startsWith('/') ? cleanPath : `/${cleanPath}`;
+  return CREDIT_REFRESH_PREFIXES.some((prefix) => normalizedPath.startsWith(prefix));
 }
 
 export async function apiFetch<T>(
@@ -120,7 +180,7 @@ export async function apiFetch<T>(
   } catch (err: unknown) {
     if (timedOut && !(externalSignal?.aborted)) {
       throw new ApiError(
-        'Request timed out. Please verify the API server is running and try again.',
+        'Request timed out. If you submitted work or triggered AI grading, please check your Reports page before retrying to avoid duplicate charges.',
         408,
         'TIMEOUT'
       );
@@ -139,15 +199,27 @@ export async function apiFetch<T>(
     error?: string;
     code?: string;
     isQuotaError?: boolean;
+    mismatch?: WritingMismatchWarning;
   } | null;
 
   if (!res.ok) {
+    if (res.status === 401) {
+      notifySessionExpired(path);
+    }
+    if (res.status === 402) {
+      notifyCreditsUpdated();
+    }
     throw new ApiError(
       data?.error || `API request failed: ${res.status}`,
       res.status,
       data?.code,
-      data?.isQuotaError
+      data?.isQuotaError,
+      data?.mismatch
     );
+  }
+
+  if (shouldRefreshCreditsForRequest(path, fetchOptions.method)) {
+    notifyCreditsUpdated();
   }
 
   return data as T;
@@ -174,6 +246,7 @@ export interface PublishedExerciseSummary {
   };
   owner?: { id: string; name: string | null; school: string | null } | null;
   integrityEnabled?: boolean;
+  sortOrder?: number;
 }
 
 export interface PublishedExerciseDetail extends PublishedExerciseSummary {
@@ -186,6 +259,7 @@ export interface DynamicOcrResponseData {
   mimeType: string;
   promptKey: string;
   transcriptionMeta: TranscriptionMeta | null;
+  writingMismatchWarning?: WritingMismatchWarning | null;
   provider: string;
   model: string;
   usage: {
@@ -277,7 +351,7 @@ export async function runExerciseOcr(
     {
       method: 'POST',
       body: formData,
-      timeoutMs: 130_000,
+      timeoutMs: 240_000,
       ...(trimmedKey ? { headers: { 'x-admin-key': trimmedKey } } : {})
     }
   );
@@ -295,7 +369,7 @@ export async function runExerciseEvaluate(
     {
       method: 'POST',
       body: JSON.stringify(payload),
-      timeoutMs: 130_000,
+      timeoutMs: 260_000,
       ...(trimmedKey ? { headers: { 'x-admin-key': trimmedKey } } : {})
     }
   );
@@ -418,7 +492,7 @@ export interface AdminUsersPayload {
 }
 
 export async function fetchAuthSession(): Promise<AuthSessionPayload> {
-  const res = await apiFetch<unknown>('/api/auth/me');
+  const res = await apiFetch<unknown>('/api/auth/me', { cache: 'no-store' });
   const data = unwrapData<Partial<AuthSessionPayload>>(res);
   return {
     user: data.user ?? null,
@@ -456,9 +530,8 @@ export async function registerAccount(payload: RegisterRequest): Promise<Registe
   });
   const data = unwrapData<RegisterAccountResult>(res);
   if (!('requiresVerification' in data && data.requiresVerification === true)) {
-    invalidatePublishedExerciseCache();
-    invalidateCache('admin:');
-    invalidateCache('inst:');
+    clearStoredAdminKey();
+    clearAllClientCache();
   }
   return data;
 }
@@ -478,9 +551,8 @@ export async function loginAccount(payload: {
   if (data.requiresTwoFactor === true) {
     return { requiresTwoFactor: true, challenge: data.challenge };
   }
-  invalidatePublishedExerciseCache();
-  invalidateCache('admin:');
-  invalidateCache('inst:');
+  clearStoredAdminKey();
+  clearAllClientCache();
   return { requiresTwoFactor: false, user: data.user };
 }
 
@@ -493,9 +565,8 @@ export async function verifyRegistrationOtp(payload: {
     method: 'POST',
     body: JSON.stringify(payload)
   });
-  invalidatePublishedExerciseCache();
-  invalidateCache('admin:');
-  invalidateCache('inst:');
+  clearStoredAdminKey();
+  clearAllClientCache();
   return unwrapData<{ user: AuthUserView }>(res).user;
 }
 
@@ -508,9 +579,8 @@ export async function verifyLogin2fa(payload: {
     method: 'POST',
     body: JSON.stringify(payload)
   });
-  invalidatePublishedExerciseCache();
-  invalidateCache('admin:');
-  invalidateCache('inst:');
+  clearStoredAdminKey();
+  clearAllClientCache();
   return unwrapData<{ user: AuthUserView }>(res).user;
 }
 
@@ -522,10 +592,10 @@ export async function resendAuthOtp(challengeToken: string): Promise<TwoFactorCh
   return unwrapData<{ challenge: TwoFactorChallengeView }>(res).challenge;
 }
 
-export async function beginTotpSetup(): Promise<TotpSetupPayload> {
+export async function beginTotpSetup(currentPassword: string): Promise<TotpSetupPayload> {
   const res = await apiFetch<unknown>('/api/auth/2fa/totp/setup', {
     method: 'POST',
-    body: JSON.stringify({})
+    body: JSON.stringify({ currentPassword })
   });
   return unwrapData<TotpSetupPayload>(res);
 }
@@ -557,9 +627,8 @@ export async function logoutAccount(): Promise<void> {
   try {
     await apiFetch<unknown>('/api/auth/logout', { method: 'POST', body: JSON.stringify({}) });
   } finally {
-    invalidatePublishedExerciseCache();
-    invalidateCache('admin:');
-    invalidateCache('inst:');
+    clearStoredAdminKey();
+    clearAllClientCache();
   }
 }
 
@@ -763,7 +832,7 @@ export async function rerunReportAiDetection(
       method: 'POST',
       headers: adminHeaders(),
       body: JSON.stringify({}),
-      timeoutMs: 90_000
+      timeoutMs: 180_000
     }
   );
   return unwrapData<AiDetectionReportView>(res);

@@ -1,26 +1,26 @@
 import crypto from 'node:crypto';
 import { env } from '../config/env.js';
-import { logger } from './logger.js';
 
 const PREFIX = 'enc:v1:';
 const IV_LENGTH = 12;
 const AUTH_TAG_LENGTH = 16;
 
-let warnedMissingProdKey = false;
-
 function deriveKey(): Buffer {
-  const secretMaterial =
-    env.appEncryptionKey ||
-    env.adminAccessKey ||
-    env.databaseUrl ||
-    'edumenai-local-dev-key';
-
-  if (env.nodeEnv === 'production' && !env.appEncryptionKey && !warnedMissingProdKey) {
-    warnedMissingProdKey = true;
-    logger.warn(
-      'APP_ENCRYPTION_KEY is not set in production; falling back to derived key material. Set APP_ENCRYPTION_KEY explicitly.'
-    );
+  if (env.nodeEnv === 'production') {
+    const prodKey = env.appEncryptionKey.trim();
+    if (prodKey.length < 32) {
+      throw new Error(
+        'FATAL: APP_ENCRYPTION_KEY must be set and at least 32 characters long in production.'
+      );
+    }
+    return crypto.createHash('sha256').update(prodKey, 'utf8').digest();
   }
+
+  const secretMaterial =
+    env.appEncryptionKey.trim() ||
+    env.adminAccessKey.trim() ||
+    env.databaseUrl.trim() ||
+    'edumenai-local-dev-key';
 
   return crypto.createHash('sha256').update(secretMaterial, 'utf8').digest();
 }

@@ -5,6 +5,36 @@ import {
   type PersistedReport,
   type UniversalPaperGradingResult
 } from '@edumenai/shared';
+import { logger } from '../lib/logger.js';
+import { HttpError } from './exercise.service.js';
+
+const MAX_CONCURRENT_PDF_ANNOTATIONS = 2;
+const MAX_QUEUED_PDF_ANNOTATIONS = 20;
+let activePdfAnnotations = 0;
+const pdfAnnotationWaitQueue: Array<() => void> = [];
+
+async function withPdfAnnotationSlot<T>(fn: () => Promise<T>): Promise<T> {
+  if (activePdfAnnotations >= MAX_CONCURRENT_PDF_ANNOTATIONS) {
+    if (pdfAnnotationWaitQueue.length >= MAX_QUEUED_PDF_ANNOTATIONS) {
+      throw new HttpError(
+        503,
+        'PDF renderer is temporarily busy. Please retry your download in a moment.',
+        'PDF_RENDERER_BUSY'
+      );
+    }
+    await new Promise<void>((resolve) => {
+      pdfAnnotationWaitQueue.push(resolve);
+    });
+  }
+  activePdfAnnotations += 1;
+  try {
+    return await fn();
+  } finally {
+    activePdfAnnotations = Math.max(0, activePdfAnnotations - 1);
+    const next = pdfAnnotationWaitQueue.shift();
+    if (next) next();
+  }
+}
 
 const ASCII_MAP: Record<string, string> = {
   '\u2192': '->',
@@ -326,6 +356,12 @@ export interface GenerateMarkedPaperPdfParams {
 export async function generateMarkedPaperPdfBuffer(
   params: GenerateMarkedPaperPdfParams
 ): Promise<{ buffer: Buffer; fileName: string }> {
+  return withPdfAnnotationSlot(() => generateMarkedPaperPdfBufferInternal(params));
+}
+
+async function generateMarkedPaperPdfBufferInternal(
+  params: GenerateMarkedPaperPdfParams
+): Promise<{ buffer: Buffer; fileName: string }> {
   const { report, grading, sourcePdfBytes } = params;
   const audience: PdfAudienceRole =
     params.audience ?? (params.includeIntegrity ? 'instructor' : 'student');
@@ -383,11 +419,18 @@ export async function generateMarkedPaperPdfBuffer(
     color: COLORS.white
   });
 
+  const skillFullLabel =
+    grading.skill === 'WRITING'
+      ? '9280/W Writing'
+      : grading.skill === 'LISTENING'
+        ? '9280/L Listening'
+        : '9280/R Reading';
+
   const audienceSubtitle = shouldIncludeIntegrity
     ? audience === 'parent'
       ? 'Parent / Guardian Copy (Includes Academic Integrity Audit)'
       : 'Instructor Audit Copy (Includes Academic Integrity Audit)'
-    : `Oxford AQA ${grading.skill === 'WRITING' ? '9280/W Writing' : '9280/R Reading'} Assessment`;
+    : `Oxford AQA ${skillFullLabel} Assessment`;
 
   page.drawText(pdfLibSafe(audienceSubtitle), {
     x: M_L,
@@ -412,7 +455,12 @@ export async function generateMarkedPaperPdfBuffer(
     color: COLORS.silverLight
   });
 
-  const skillTag = grading.skill === 'WRITING' ? 'WRITING' : 'READING';
+  const skillTag =
+    grading.skill === 'WRITING'
+      ? 'WRITING'
+      : grading.skill === 'LISTENING'
+        ? 'LISTENING'
+        : 'READING';
   const skillTagW = fontBold.widthOfTextAtSize(skillTag, 7.5) + 14;
   page.drawRectangle({
     x: A4_W - M_R - skillTagW,
@@ -1326,9 +1374,18 @@ export async function generateMarkedPaperPdfBuffer(
 
   for (const pageNum of pagesToRender) {
     const srcPage = srcDoc.getPage(pageNum - 1);
-    const embedded = await outDoc.embedPage(srcPage);
-    const origW = Math.max(300, embedded.width);
-    const origH = Math.max(400, embedded.height);
+    const srcSize = srcPage.getSize();
+    let embedded: Awaited<ReturnType<typeof outDoc.embedPage>> | null = null;
+    try {
+      embedded = await outDoc.embedPage(srcPage);
+    } catch (embedErr) {
+      logger.warn(
+        { pageNum, err: embedErr instanceof Error ? embedErr.message : String(embedErr) },
+        '[PaperPdfAnnotator] Blank or unembeddable PDF page encountered; rendering placeholder'
+      );
+    }
+    const origW = Math.max(300, embedded ? embedded.width : srcSize.width || A4_W);
+    const origH = Math.max(400, embedded ? embedded.height : srcSize.height || A4_H);
 
     const canvasW = LEFT_W + origW + RIGHT_W;
     const canvasH = BOTTOM_PAD + origH + TOP_BAR_H;
@@ -1354,12 +1411,29 @@ export async function generateMarkedPaperPdfBuffer(
     });
 
     // Left Zone (x = 0): Original student exam script page embedded untouched below Top Charcoal Strip
-    annotatedPage.drawPage(embedded, {
-      x: 0,
-      y: BOTTOM_PAD,
-      width: origW,
-      height: origH
-    });
+    if (embedded) {
+      annotatedPage.drawPage(embedded, {
+        x: 0,
+        y: BOTTOM_PAD,
+        width: origW,
+        height: origH
+      });
+    } else {
+      annotatedPage.drawRectangle({
+        x: 0,
+        y: BOTTOM_PAD,
+        width: origW,
+        height: origH,
+        color: COLORS.white
+      });
+      annotatedPage.drawText('(Blank script page)', {
+        x: Math.max(24, origW / 2 - 48),
+        y: BOTTOM_PAD + origH / 2,
+        size: 10,
+        font: fontRegular,
+        color: COLORS.muted
+      });
+    }
 
     // Crisp 1pt #E4E4E7 divider between Original Script and Right Editorial Column
     annotatedPage.drawLine({
@@ -1566,8 +1640,12 @@ export async function generateMarkedPaperPdfBuffer(
             hasPreviousSection = true;
           }
 
-          // 5. Micro-section MISSED (or Reading Mark Scheme comparison)
-          if (grading.skill === 'READING' && q.awardedMarks < q.maxMarks && q.correctAnswer) {
+          // 5. Micro-section MISSED (or Reading/Listening Mark Scheme comparison)
+          if (
+            (grading.skill === 'READING' || grading.skill === 'LISTENING') &&
+            q.awardedMarks < q.maxMarks &&
+            q.correctAnswer
+          ) {
             if (hasPreviousSection) {
               elements.push({
                 kind: 'divider',
@@ -2045,34 +2123,41 @@ export async function generateMarkedPaperPdfBuffer(
       });
 
       let sy = headerBaselineY - 20;
-      const rowH = grading.questions.length > 14 ? 20 : 25;
+      const availableMarksH = Math.max(120, sy - (BOTTOM_PAD + 74));
+      const questionCount = Math.max(1, grading.questions.length);
+      const rowH = Math.max(11, Math.min(25, Math.floor(availableMarksH / questionCount)));
+      const compact = rowH < 17;
+      const qCodeSize = compact ? 7.2 : 8.5;
+      const exTagSize = compact ? 6.4 : 7.4;
+      const scoreSize = compact ? 6.8 : 7.8;
+      const pillH = Math.min(14.5, Math.max(9.5, rowH - 3.5));
 
       for (const q of grading.questions) {
-        if (sy - rowH < BOTTOM_PAD + 74) break;
+        if (sy - rowH < BOTTOM_PAD + 68) break;
         const qPal = scoreBandColor(q.awardedMarks, q.maxMarks);
         const qCode = pdfLibSafe(`Q${q.qNum}`);
         const exTag = pdfLibSafe(q.exerciseCode.toUpperCase());
         const scoreStr = pdfLibSafe(`${q.awardedMarks} / ${q.maxMarks}`);
+        const textBaselineY = sy - rowH / 2 - qCodeSize * 0.32;
 
         annotatedPage.drawText(qCode, {
           x: sideX + 2,
-          y: sy - 11,
-          size: 8.5,
+          y: textBaselineY,
+          size: qCodeSize,
           font: fontBold,
           color: COLORS.ink
         });
         annotatedPage.drawText(exTag, {
-          x: sideX + 34,
-          y: sy - 11,
-          size: 7.4,
+          x: sideX + (compact ? 30 : 34),
+          y: textBaselineY,
+          size: exTagSize,
           font: fontRegular,
           color: COLORS.muted
         });
 
-        const pillW = Math.max(40, fontBold.widthOfTextAtSize(scoreStr, 7.8) + 14);
-        const pillH = 14.5;
+        const pillW = Math.max(compact ? 34 : 40, fontBold.widthOfTextAtSize(scoreStr, scoreSize) + 12);
         const pillX = sideX + sideW - pillW;
-        const pillY = sy - 15.5;
+        const pillY = sy - (rowH + pillH) / 2;
 
         annotatedPage.drawRectangle({
           x: pillX,
@@ -2083,11 +2168,11 @@ export async function generateMarkedPaperPdfBuffer(
           borderColor: qPal.border,
           borderWidth: 0.7
         });
-        const sW = fontBold.widthOfTextAtSize(scoreStr, 7.8);
+        const sW = fontBold.widthOfTextAtSize(scoreStr, scoreSize);
         annotatedPage.drawText(scoreStr, {
           x: pillX + (pillW - sW) / 2,
-          y: pillY + 4,
-          size: 7.8,
+          y: pillY + (pillH - scoreSize) / 2 + 1.1,
+          size: scoreSize,
           font: fontBold,
           color: qPal.ink
         });
@@ -2226,7 +2311,7 @@ export async function generateMarkedPaperPdfBuffer(
       ai.includeInInstructorPdf !== false
   );
   if (showAiAudit && ai) {
-    const auditPage = outDoc.addPage([A4_W, A4_H]);
+    let auditPage = outDoc.addPage([A4_W, A4_H]);
     const AUDIT_HEADER_H = 60;
 
     auditPage.drawRectangle({
@@ -2257,6 +2342,12 @@ export async function generateMarkedPaperPdfBuffer(
     );
 
     let ay = A4_H - AUDIT_HEADER_H - 22;
+    const ensureAuditSpace = (neededH: number): void => {
+      if (ay - neededH < BOTTOM_LIMIT) {
+        auditPage = outDoc.addPage([A4_W, A4_H]);
+        ay = A4_H - 40;
+      }
+    };
     const aiRes = ai.result;
     const prob = ai.score ?? aiRes?.overallProbability ?? 0;
     const threshold = ai.threshold ?? 65;
@@ -2324,6 +2415,7 @@ export async function generateMarkedPaperPdfBuffer(
     ay -= 70;
 
     if (aiRes?.summary) {
+      ensureAuditSpace(28);
       auditPage.drawText('EDUCATOR SUMMARY', {
         x: M_L,
         y: ay,
@@ -2334,6 +2426,7 @@ export async function generateMarkedPaperPdfBuffer(
       ay -= 14;
       const sLines = wrapTextLines(fontRegular, aiRes.summary, 9, CONTENT_W);
       for (const l of sLines) {
+        ensureAuditSpace(14);
         auditPage.drawText(l, {
           x: M_L,
           y: ay,
@@ -2346,6 +2439,7 @@ export async function generateMarkedPaperPdfBuffer(
       ay -= 12;
     }
 
+    ensureAuditSpace(24);
     auditPage.drawLine({
       start: { x: M_L, y: ay + 4 },
       end: { x: M_L + CONTENT_W, y: ay + 4 },
@@ -2361,6 +2455,7 @@ export async function generateMarkedPaperPdfBuffer(
       CONTENT_W
     );
     for (const l of dLines) {
+      ensureAuditSpace(12);
       auditPage.drawText(l, {
         x: M_L,
         y: ay,
@@ -2373,7 +2468,10 @@ export async function generateMarkedPaperPdfBuffer(
   }
 
   const outBytes = await outDoc.save();
-  const safeName = (report.studentName || 'student').replace(/\s+/g, '_');
+  const rawSafeName = (report.studentName || 'student')
+    .replace(/[^A-Za-z0-9_-]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  const safeName = rawSafeName || 'student';
   const suffix = shouldIncludeIntegrity
     ? audience === 'parent'
       ? '_Parent_Integrity'

@@ -13,8 +13,9 @@ dotenv.config({ path: path.join(__dirname, '../../../.env') });
 
 const require = createRequire(import.meta.url);
 const prismaCli = require.resolve('prisma/build/index.js');
+const args = process.argv.slice(2);
 
-const result = spawnSync(process.execPath, [prismaCli, ...process.argv.slice(2)], {
+const result = spawnSync(process.execPath, [prismaCli, ...args], {
   stdio: 'inherit',
   env: process.env
 });

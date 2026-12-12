@@ -1,14 +1,19 @@
-import type {
-  MetricsOperationKey,
-  OperationMetricsRow,
-  RoleFinancialSummary,
-  TokenMetricsAvailableModel,
-  TokenMetricsResponse,
-  UserConsumptionMetricsRow
+import {
+  ResetFinanceCountersSchema,
+  type FinanceResetCounts,
+  type FinanceResetResponse,
+  type MetricsOperationKey,
+  type OperationMetricsRow,
+  type RoleFinancialSummary,
+  type TokenMetricsAvailableModel,
+  type TokenMetricsResponse,
+  type UserConsumptionMetricsRow
 } from '@edumenai/shared';
 import { appCache } from '../lib/cache.js';
-import { prisma } from '../lib/prisma.js';
+import { logger } from '../lib/logger.js';
+import { prisma, TX_OPTIONS } from '../lib/prisma.js';
 import { getBillingConfig } from './credits.service.js';
+import { HttpError } from './exercise.service.js';
 import { resolveModelPricing, type ResolvedModelPricing } from './openrouter-catalog.service.js';
 
 function roundUsd(value: number): number {
@@ -18,6 +23,35 @@ function roundUsd(value: number): number {
 function calcMarginPercent(billedUsd: number, costUsd: number): number {
   if (billedUsd <= 0) return 0;
   return Number((((billedUsd - costUsd) / billedUsd) * 100).toFixed(2));
+}
+
+type DeductionFamily = 'evaluation' | 'ocr' | 'ai_detection' | 'other';
+
+/**
+ * Maps every CreditDeductionOperation onto an analytics family so assistant / co-teacher /
+ * preflight / partner operations are never miscounted as "Examiner Evaluation" runs.
+ */
+function classifyDeductionOperation(operation: string | null | undefined): DeductionFamily {
+  switch (operation) {
+    case 'ocr':
+    case 'co_teacher_ocr':
+    case 'partner_api:ocr':
+      return 'ocr';
+    case 'ai_detection':
+    case 'partner_api:ai_detection':
+      return 'ai_detection';
+    case 'assistant_chat':
+    case 'paper_preflight':
+    case 'mark_scheme_extract':
+    case 'partner_api:paper_preflight':
+    case 'co_teacher_turn':
+    case 'co_teacher_audio':
+    case 'co_teacher_summary':
+      return 'other';
+    default:
+      // 'evaluation', 'partner_api:grade_single', 'partner_api:grade_paper', legacy null
+      return 'evaluation';
+  }
 }
 
 function matchesModelFilter(
@@ -70,14 +104,22 @@ export async function getTokenConsumptionMetrics(
       : null;
 
   return appCache.getOrSet(
-    `metrics:tokens:${periodDays}:${normalizedFilter || 'all'}`,
+    `metrics:tokens:${periodDays}:${
+      normalizedFilter ? encodeURIComponent(normalizedFilter.slice(0, 200)) : 'all'
+    }`,
     async () => {
-      const since = new Date(Date.now() - periodDays * 24 * 60 * 60 * 1000);
+      const billing = await getBillingConfig();
+      const windowSince = new Date(Date.now() - periodDays * 24 * 60 * 60 * 1000);
+      const resetDate = billing.metricsResetAt ? new Date(billing.metricsResetAt) : null;
+      const effectiveSince =
+        resetDate && !Number.isNaN(resetDate.getTime()) && resetDate > windowSince
+          ? resetDate
+          : windowSince;
 
-      const [reports, deductions, billing] = await Promise.all([
+      const [reports, deductions] = await Promise.all([
         prisma.evaluationReport.findMany({
           where: {
-            createdAt: { gte: since },
+            createdAt: { gte: effectiveSince },
             submission: { isPreview: false }
           },
           select: {
@@ -120,7 +162,7 @@ export async function getTokenConsumptionMetrics(
         prisma.creditTransaction.findMany({
           where: {
             type: 'DEDUCTION',
-            createdAt: { gte: since }
+            createdAt: { gte: effectiveSince }
           },
           select: {
             userId: true,
@@ -144,8 +186,7 @@ export async function getTokenConsumptionMetrics(
               }
             }
           }
-        }),
-        getBillingConfig()
+        })
       ]);
 
       const availableMap = new Map<string, TokenMetricsAvailableModel>();
@@ -187,7 +228,7 @@ export async function getTokenConsumptionMetrics(
       for (const tx of deductions) {
         if (tx.provider && tx.model) {
           uniquePairKeys.add(`${tx.provider}::${tx.model}`);
-          if (tx.operation === 'ocr' || tx.operation === 'ai_detection') {
+          if (classifyDeductionOperation(tx.operation) !== 'evaluation') {
             registerAvailableModel(tx.provider, tx.model);
           }
         }
@@ -427,9 +468,10 @@ export async function getTokenConsumptionMetrics(
       const billedIntegritySubmissions = new Set<string>();
       for (const tx of deductions) {
         if (tx.submissionId) {
-          if (tx.operation === 'ai_detection') {
+          const family = classifyDeductionOperation(tx.operation);
+          if (family === 'ai_detection') {
             billedIntegritySubmissions.add(tx.submissionId);
-          } else if (tx.operation !== 'ocr' && !evalTxBySubmission.has(tx.submissionId)) {
+          } else if (family === 'evaluation' && !evalTxBySubmission.has(tx.submissionId)) {
             evalTxBySubmission.set(tx.submissionId, tx);
           }
         }
@@ -573,8 +615,37 @@ export async function getTokenConsumptionMetrics(
         });
 
         const userBucket = tx.user ? getOrCreateUser(tx.user) : null;
+        const family = classifyDeductionOperation(tx.operation);
 
-        if (tx.operation === 'ocr') {
+        if (family === 'other') {
+          // Assistant / Co-Teacher / preflight: tracked in global, daily, model & per-user totals
+          // but never counted as Examiner Evaluation, OCR, or Integrity runs.
+          totalPromptTokens += txPrompt;
+          totalCompletionTokens += txCompletion;
+          totalTokens += txTotal;
+          totalEstimatedCostUsd += txCostUsd;
+
+          dayBucket.promptTokens += txPrompt;
+          dayBucket.completionTokens += txCompletion;
+          dayBucket.totalTokens += txTotal;
+          dayBucket.estimatedCostUsd += txCostUsd;
+
+          if (pm) {
+            pm.promptTokens += txPrompt;
+            pm.completionTokens += txCompletion;
+            pm.totalTokens += txTotal;
+            pm.estimatedCostUsd += txCostUsd;
+          }
+
+          if (userBucket) {
+            userBucket.totalRuns += 1;
+            userBucket.promptTokens += txPrompt;
+            userBucket.completionTokens += txCompletion;
+            userBucket.totalTokens += txTotal;
+            userBucket.totalCreditsDeducted += deducted;
+            userBucket.estimatedCostUsd += txCostUsd;
+          }
+        } else if (family === 'ocr') {
           opBuckets.ocr.runs += 1;
           opBuckets.ocr.promptTokens += txPrompt;
           opBuckets.ocr.completionTokens += txCompletion;
@@ -611,7 +682,7 @@ export async function getTokenConsumptionMetrics(
             userBucket.totalCreditsDeducted += deducted;
             userBucket.estimatedCostUsd += txCostUsd;
           }
-        } else if (tx.operation === 'ai_detection') {
+        } else if (family === 'ai_detection') {
           opBuckets.ai_detection.runs += 1;
           opBuckets.ai_detection.promptTokens += txPrompt;
           opBuckets.ai_detection.completionTokens += txCompletion;
@@ -649,7 +720,7 @@ export async function getTokenConsumptionMetrics(
             userBucket.estimatedCostUsd += txCostUsd;
           }
         } else {
-          // 'evaluation' or legacy null operation
+          // 'evaluation', partner grading, or legacy null operation
           opBuckets.evaluation.creditsDeducted += deducted;
 
           const missingReport = !tx.submissionId || !accountedEvalReportSubmissions.has(tx.submissionId);
@@ -921,6 +992,7 @@ export async function getTokenConsumptionMetrics(
       return {
         periodDays,
         modelFilter: normalizedFilter,
+        metricsResetAt: billing.metricsResetAt ?? null,
         availableModels,
         summary: {
           totalEvaluations: opBuckets.evaluation.runs,
@@ -961,4 +1033,195 @@ export async function getTokenConsumptionMetrics(
       };
     }
   );
+}
+
+async function getOperationalResetCounts(): Promise<FinanceResetCounts> {
+  const [
+    creditTransactions,
+    submissions,
+    evaluationReports,
+    paperAssets,
+    interactiveStates,
+    coTeacherSessions,
+    coTeacherMessages,
+    notifications,
+    usersWithNonZeroBalance
+  ] = await Promise.all([
+    prisma.creditTransaction.count(),
+    prisma.submission.count(),
+    prisma.evaluationReport.count(),
+    prisma.paperSubmissionAsset.count(),
+    prisma.interactiveAttemptState.count(),
+    prisma.coTeacherSession.count(),
+    prisma.coTeacherMessage.count(),
+    prisma.notification.count(),
+    prisma.user.count({ where: { creditBalance: { not: 0 } } })
+  ]);
+
+  return {
+    creditTransactions,
+    submissions,
+    evaluationReports,
+    paperAssets,
+    interactiveStates,
+    coTeacherSessions,
+    coTeacherMessages,
+    notifications,
+    usersWithNonZeroBalance
+  };
+}
+
+function zeroResetCounts(): FinanceResetCounts {
+  return {
+    creditTransactions: 0,
+    submissions: 0,
+    evaluationReports: 0,
+    paperAssets: 0,
+    interactiveStates: 0,
+    coTeacherSessions: 0,
+    coTeacherMessages: 0,
+    notifications: 0,
+    usersWithNonZeroBalance: 0
+  };
+}
+
+export async function resetFinanceCountersAdmin(
+  rawInput: unknown,
+  actorUserId?: string | null
+): Promise<FinanceResetResponse> {
+  const input = ResetFinanceCountersSchema.parse(rawInput ?? {});
+  const [counts, billing] = await Promise.all([getOperationalResetCounts(), getBillingConfig()]);
+
+  if (input.dryRun) {
+    return {
+      dryRun: true,
+      mode: input.mode,
+      metricsResetAt: billing.metricsResetAt ?? null,
+      counts,
+      balancesResetCount: input.resetUserBalances ? counts.usersWithNonZeroBalance : 0
+    };
+  }
+
+  if (input.mode === 'counters_only') {
+    const now = new Date();
+    await prisma.platformBillingConfig.upsert({
+      where: { key: 'default' },
+      create: { key: 'default', metricsResetAt: now },
+      update: { metricsResetAt: now }
+    });
+    appCache.del('billing:config');
+    appCache.delPrefix('metrics:tokens:');
+
+    logger.info(
+      { actorUserId: actorUserId ?? null, metricsResetAt: now.toISOString() },
+      '[Finance] Reset analytics counters baseline (non-destructive)'
+    );
+
+    return {
+      dryRun: false,
+      mode: 'counters_only',
+      metricsResetAt: now.toISOString(),
+      counts: zeroResetCounts(),
+      balancesResetCount: 0
+    };
+  }
+
+  if (input.mode === 'restore_history') {
+    await prisma.platformBillingConfig.upsert({
+      where: { key: 'default' },
+      create: { key: 'default', metricsResetAt: null },
+      update: { metricsResetAt: null }
+    });
+    appCache.del('billing:config');
+    appCache.delPrefix('metrics:tokens:');
+
+    logger.info(
+      { actorUserId: actorUserId ?? null },
+      '[Finance] Restored full historical analytics baseline'
+    );
+
+    return {
+      dryRun: false,
+      mode: 'restore_history',
+      metricsResetAt: null,
+      counts: zeroResetCounts(),
+      balancesResetCount: 0
+    };
+  }
+
+  if (input.confirmText?.trim().toUpperCase() !== 'RESET') {
+    throw new HttpError(
+      400,
+      'Type RESET to confirm purging test operational data.',
+      'CONFIRMATION_REQUIRED'
+    );
+  }
+
+  const now = new Date();
+  let balancesResetCount = 0;
+
+  const deletedCounts = await prisma.$transaction(async (tx) => {
+    const creditTransactions = (await tx.creditTransaction.deleteMany({})).count;
+    const paperAssets = (await tx.paperSubmissionAsset.deleteMany({})).count;
+    const interactiveStates = (await tx.interactiveAttemptState.deleteMany({})).count;
+    const evaluationReports = (await tx.evaluationReport.deleteMany({})).count;
+    const submissions = (await tx.submission.deleteMany({})).count;
+    const coTeacherMessages = (await tx.coTeacherMessage.deleteMany({})).count;
+    const coTeacherSessions = (await tx.coTeacherSession.deleteMany({})).count;
+    const notifications = (await tx.notification.deleteMany({})).count;
+
+    let resetBalances = 0;
+    if (input.resetUserBalances) {
+      const updatedUsers = await tx.user.updateMany({
+        where: { creditBalance: { not: 0 } },
+        data: { creditBalance: 0 }
+      });
+      resetBalances = updatedUsers.count;
+    }
+
+    await tx.platformBillingConfig.upsert({
+      where: { key: 'default' },
+      create: { key: 'default', metricsResetAt: now },
+      update: { metricsResetAt: now }
+    });
+
+    return {
+      resetBalances,
+      counts: {
+        creditTransactions,
+        submissions,
+        evaluationReports,
+        paperAssets,
+        interactiveStates,
+        coTeacherSessions,
+        coTeacherMessages,
+        notifications,
+        usersWithNonZeroBalance: resetBalances
+      } satisfies FinanceResetCounts
+    };
+  }, TX_OPTIONS);
+
+  balancesResetCount = deletedCounts.resetBalances;
+  const actualCounts = deletedCounts.counts;
+
+  appCache.del('billing:config');
+  appCache.delPrefix('metrics:tokens:');
+
+  logger.warn(
+    {
+      actorUserId: actorUserId ?? null,
+      metricsResetAt: now.toISOString(),
+      deleted: actualCounts,
+      balancesResetCount
+    },
+    '[Finance] Purged test operational records and reset analytics counters'
+  );
+
+  return {
+    dryRun: false,
+    mode: 'purge_test_data',
+    metricsResetAt: now.toISOString(),
+    counts: actualCounts,
+    balancesResetCount
+  };
 }

@@ -11,27 +11,40 @@ import {
   type BlockOcrHandler,
   type BlockRuntimeContext
 } from '@edumenai/blocks';
-import type {
-  IntegrityEventType,
-  IntegrityLog,
-  MediaAttachment,
-  TemplateBlock,
-  TemplateConfig,
-  TranscriptionMeta
+import {
+  buildInteractiveReportPdf,
+  ComprehensionSectionPropsSchema,
+  type ComprehensionQuestion,
+  type ComprehensionSectionProps,
+  type IntegrityEventType,
+  type IntegrityLog,
+  type InteractiveAttemptResponse,
+  type MediaAttachment,
+  type TemplateBlock,
+  type TemplateConfig,
+  type TranscriptionMeta,
+  type WritingMismatchWarning
 } from '@edumenai/shared';
 import {
   AlertTriangle,
   ArrowLeft,
+  Award,
   Building2,
   CheckCircle2,
   Coins,
+  Download,
+  ExternalLink,
+  FileCheck2,
   GraduationCap,
   Loader2,
   Lock,
   LogIn,
   MessageSquare,
   Pencil,
+  RefreshCw,
+  Send,
   ShieldCheck,
+  Sparkles,
   UserCheck,
   UserPlus,
   Users
@@ -39,11 +52,19 @@ import {
 import {
   ApiError,
   fetchPublishedExercise,
+  fetchReportById,
+  getApiBaseUrl,
   PUBLIC_CACHE_KEYS,
   runExerciseEvaluate,
   runExerciseOcr,
   type PublishedExerciseDetail
 } from '../lib/api';
+import {
+  fetchInteractiveAttemptState,
+  finishInteractiveAttempt,
+  retryInteractiveInference,
+  submitInteractiveAttempt
+} from '../lib/interactive-api';
 import { resolveSubmissionFields } from '../lib/exercise-submission-resolver';
 import { getCached, isCacheFresh } from '../lib/client-cache';
 import { useAuth } from './auth/AuthProvider';
@@ -132,6 +153,90 @@ function collectMediaAttachments(
   return attachments.slice(0, 4);
 }
 
+function hasMeaningfulText(value: unknown): boolean {
+  return typeof value === 'string' && /[A-Za-z0-9\u00C0-\u024F]/.test(value);
+}
+
+function getInteractiveQuestionBoxIds(q: ComprehensionQuestion): string[] {
+  return q.boxes && q.boxes.length > 0 ? q.boxes : [q.id];
+}
+
+function countInteractiveSpaces(
+  questions: readonly ComprehensionQuestion[],
+  values: BlockFormValues
+): { total: number; done: number; missingNums: string[] } {
+  let total = 0;
+  let done = 0;
+  const missingNums: string[] = [];
+
+  for (const q of questions) {
+    if (q.type === 'mcq') {
+      total += 1;
+      const val = values[q.id];
+      if (typeof val === 'string' && val.trim().length > 0) {
+        done += 1;
+      } else {
+        missingNums.push(q.num);
+      }
+    } else if (q.type === 'pick') {
+      total += 1;
+      const need = q.need ?? 1;
+      const val = values[q.id];
+      if (Array.isArray(val) && val.length === need) {
+        done += 1;
+      } else {
+        missingNums.push(q.num);
+      }
+    } else if (q.type === 'written') {
+      const boxIds = getInteractiveQuestionBoxIds(q);
+      let qMissing = false;
+      for (const boxId of boxIds) {
+        total += 1;
+        if (hasMeaningfulText(values[boxId])) {
+          done += 1;
+        } else {
+          qMissing = true;
+        }
+      }
+      if (qMissing) missingNums.push(q.num);
+    } else {
+      total += 1;
+      if (hasMeaningfulText(values[q.id])) {
+        done += 1;
+      } else {
+        missingNums.push(q.num);
+      }
+    }
+  }
+
+  return { total, done, missingNums };
+}
+
+function collectInteractiveAnswers(
+  questions: readonly ComprehensionQuestion[],
+  values: BlockFormValues
+): Record<string, string | string[]> {
+  const answers: Record<string, string | string[]> = {};
+  for (const q of questions) {
+    if (q.type === 'mcq') {
+      const val = values[q.id];
+      answers[q.id] = typeof val === 'string' ? val.trim() : '';
+    } else if (q.type === 'pick') {
+      const val = values[q.id];
+      answers[q.id] = Array.isArray(val) ? val.map(String).sort() : [];
+    } else if (q.type === 'written') {
+      for (const boxId of getInteractiveQuestionBoxIds(q)) {
+        const val = values[boxId];
+        answers[boxId] = typeof val === 'string' ? val.trim() : '';
+      }
+    } else {
+      const val = values[q.id];
+      answers[q.id] = typeof val === 'string' ? val.trim() : '';
+    }
+  }
+  return answers;
+}
+
 export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElement {
   const router = useRouter();
   const {
@@ -160,6 +265,25 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
   const [selectedInstructorId, setSelectedInstructorId] = useState<string | null>(null);
   const [targetInitialized, setTargetInitialized] = useState<boolean>(false);
   const [integrityToast, setIntegrityToast] = useState<string | null>(null);
+  const [interactiveState, setInteractiveState] = useState<InteractiveAttemptResponse | null>(null);
+  const [retryingQuestionId, setRetryingQuestionId] = useState<string | null>(null);
+  const [isFinishingInteractive, setIsFinishingInteractive] = useState<boolean>(false);
+  const [confirmInteractiveSubmit, setConfirmInteractiveSubmit] = useState<boolean>(false);
+  const [writingMismatch, setWritingMismatch] = useState<WritingMismatchWarning | null>(null);
+  const [confirmWritingMismatch, setConfirmWritingMismatch] = useState<boolean>(false);
+  const [isOcrRunning, setIsOcrRunning] = useState<boolean>(false);
+  const [isResumingInteractive, setIsResumingInteractive] = useState<boolean>(false);
+  const draftRestoredRef = useRef<boolean>(false);
+  const writingDraftRestoredRef = useRef<boolean>(false);
+  const resumedTargetRef = useRef<string | null>(null);
+  const submitInFlightRef = useRef<boolean>(false);
+  const retryInFlightRef = useRef<boolean>(false);
+  const finishInFlightRef = useRef<boolean>(false);
+  const ocrInFlightCountRef = useRef<number>(0);
+  const valuesRef = useRef<BlockFormValues>(values);
+  valuesRef.current = values;
+  const lastSubmitBlockRef = useRef<TemplateBlock | null>(null);
+  const mismatchBannerRef = useRef<HTMLDivElement | null>(null);
 
   const isIntegrityActive = Boolean(user && exercise && exercise.integrityEnabled !== false);
   const integrityRef = useRef<IntegrityLog>({
@@ -275,7 +399,7 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
 
   // Fetch published exercise once authenticated
   useEffect(() => {
-    if (authLoading || !user) return;
+    if (authLoading || !user?.id) return;
 
     const cacheKey = PUBLIC_CACHE_KEYS.publishedExercise(code);
     const cached = getCached<PublishedExerciseDetail>(cacheKey);
@@ -311,7 +435,7 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
     return () => {
       cancelled = true;
     };
-  }, [authLoading, code, user]);
+  }, [authLoading, code, user?.id]);
 
   const filteredTemplateSchema = useMemo<TemplateConfig | null>(() => {
     if (!exercise) return null;
@@ -320,6 +444,236 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
       blocks: exercise.templateSchema.blocks.filter((b) => !isLegacyIdentityBlock(b))
     };
   }, [exercise]);
+
+  const comprehensionSections = useMemo<ComprehensionSectionProps[]>(() => {
+    if (!filteredTemplateSchema) return [];
+    const sections: ComprehensionSectionProps[] = [];
+    const sorted = [...filteredTemplateSchema.blocks].sort((a, b) => a.order - b.order);
+    for (const b of sorted) {
+      if (b.type !== 'comprehension_section') continue;
+      const parsed = ComprehensionSectionPropsSchema.safeParse(b.props ?? {});
+      if (parsed.success) {
+        sections.push(parsed.data);
+      }
+    }
+    return sections;
+  }, [filteredTemplateSchema]);
+
+  const isComprehensionExercise = comprehensionSections.length > 0;
+
+  const comprehensionQuestions = useMemo<ComprehensionQuestion[]>(() => {
+    const questions: ComprehensionQuestion[] = [];
+    for (const sec of comprehensionSections) {
+      for (const part of sec.parts) {
+        for (const q of part.questions) {
+          questions.push(q);
+        }
+      }
+    }
+    return questions;
+  }, [comprehensionSections]);
+
+  const interactiveProgress = useMemo(
+    () => countInteractiveSpaces(comprehensionQuestions, values),
+    [comprehensionQuestions, values]
+  );
+
+  const hasActionButtonBlock = useMemo(
+    () => Boolean(filteredTemplateSchema?.blocks.some((b) => b.type === 'action_button')),
+    [filteredTemplateSchema]
+  );
+
+  const interactivePdfEnabled = useMemo(() => {
+    const evalBlock = filteredTemplateSchema?.blocks.find(
+      (b) => b.type === 'examiner_evaluation'
+    );
+    return evalBlock?.bindings?.enablePdfDownload !== false;
+  }, [filteredTemplateSchema]);
+
+  const draftStorageKey = useMemo(() => {
+    if (!user?.id) return null;
+    return `edumenai_interactive_draft_${code}_${user.id}`;
+  }, [code, user?.id]);
+
+  const writingDraftStorageKey = useMemo(() => {
+    if (!user?.id) return null;
+    return `edumenai_writing_draft_${code}_${user.id}`;
+  }, [code, user?.id]);
+
+  // Hydrate an in-progress interactive attempt when arriving via "Resume Corrections"
+  useEffect(() => {
+    if (!isComprehensionExercise || !user?.id || interactiveState || typeof window === 'undefined') {
+      return;
+    }
+    const params = new URLSearchParams(window.location.search);
+    const resumeSubId = params.get('resumeSubmissionId')?.trim() || null;
+    const resumeRepId = params.get('resumeReportId')?.trim() || null;
+    const resumeTarget = resumeSubId ? `sub:${resumeSubId}` : resumeRepId ? `rep:${resumeRepId}` : null;
+    if (!resumeTarget || resumedTargetRef.current === resumeTarget) return;
+
+    resumedTargetRef.current = resumeTarget;
+    let cancelled = false;
+    setIsResumingInteractive(true);
+    setSubmitError(null);
+
+    const loadResumedAttempt = async (): Promise<void> => {
+      let targetSubmissionId = resumeSubId;
+      if (!targetSubmissionId && resumeRepId) {
+        const rep = await fetchReportById(resumeRepId);
+        targetSubmissionId = rep.submissionId;
+      }
+      if (!targetSubmissionId) return;
+      const resumed = await fetchInteractiveAttemptState(code, targetSubmissionId);
+      if (!cancelled) {
+        setInteractiveState(resumed);
+      }
+    };
+
+    void loadResumedAttempt()
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        const message =
+          err instanceof Error
+            ? err.message
+            : 'Could not resume your previous attempt. Please check your Reports page.';
+        setSubmitError({ message });
+      })
+      .finally(() => {
+        if (!cancelled) setIsResumingInteractive(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [code, interactiveState, isComprehensionExercise, user?.id]);
+
+  // Restore comprehension draft from localStorage once per exercise/user session
+  useEffect(() => {
+    if (!isComprehensionExercise || !draftStorageKey || interactiveState || draftRestoredRef.current) {
+      return;
+    }
+    draftRestoredRef.current = true;
+    try {
+      const raw = window.localStorage.getItem(draftStorageKey);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as unknown;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
+      const restored: BlockFormValues = {};
+      for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+        if (typeof v === 'string') {
+          restored[k] = v;
+        } else if (Array.isArray(v)) {
+          restored[k] = v.map(String);
+        }
+      }
+      if (Object.keys(restored).length > 0) {
+        setValues((prev) => ({ ...restored, ...prev }));
+      }
+    } catch {
+      // Ignore corrupt or unavailable localStorage drafts
+    }
+  }, [draftStorageKey, interactiveState, isComprehensionExercise]);
+
+  // Save comprehension draft to localStorage while answering
+  useEffect(() => {
+    if (!isComprehensionExercise || !draftStorageKey || interactiveState || !draftRestoredRef.current) {
+      return;
+    }
+    try {
+      const answers = collectInteractiveAnswers(comprehensionQuestions, values);
+      window.localStorage.setItem(draftStorageKey, JSON.stringify(answers));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [comprehensionQuestions, draftStorageKey, interactiveState, isComprehensionExercise, values]);
+
+  // Restore writing draft from localStorage once per exercise/user session
+  useEffect(() => {
+    if (
+      isComprehensionExercise ||
+      !exercise ||
+      !writingDraftStorageKey ||
+      writingDraftRestoredRef.current
+    ) {
+      return;
+    }
+    writingDraftRestoredRef.current = true;
+    try {
+      const raw = window.localStorage.getItem(writingDraftStorageKey);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as unknown;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
+      const restored: BlockFormValues = {};
+      for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+        if (typeof v === 'string' && v.length > 0 && !v.startsWith('data:')) {
+          restored[k] = v;
+        }
+      }
+      if (Object.keys(restored).length > 0) {
+        setValues((prev) => ({ ...restored, ...prev }));
+      }
+    } catch {
+      // Ignore corrupt or unavailable localStorage drafts
+    }
+  }, [exercise, isComprehensionExercise, writingDraftStorageKey]);
+
+  // Save writing draft text fields to localStorage while composing
+  useEffect(() => {
+    if (
+      isComprehensionExercise ||
+      !exercise ||
+      !writingDraftStorageKey ||
+      !writingDraftRestoredRef.current
+    ) {
+      return;
+    }
+    try {
+      const draftEntries: Record<string, string> = {};
+      for (const [k, v] of Object.entries(values)) {
+        if (typeof v === 'string' && v.trim().length > 0 && !v.startsWith('data:')) {
+          draftEntries[k] = v;
+        }
+      }
+      if (Object.keys(draftEntries).length > 0) {
+        window.localStorage.setItem(writingDraftStorageKey, JSON.stringify(draftEntries));
+      } else {
+        window.localStorage.removeItem(writingDraftStorageKey);
+      }
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [exercise, isComprehensionExercise, values, writingDraftStorageKey]);
+
+  const hasUnsavedWritingDraft = useMemo(() => {
+    if (isComprehensionExercise) return false;
+    return Object.values(values).some(
+      (v) => typeof v === 'string' && v.trim().length > 0 && !v.startsWith('data:')
+    );
+  }, [isComprehensionExercise, values]);
+
+  // Prevent accidental page close while answers, essays, or retries are in progress
+  useEffect(() => {
+    const hasUnsavedWork = isComprehensionExercise
+      ? (!interactiveState && interactiveProgress.done > 0) ||
+        interactiveState?.stage === 'correcting'
+      : !isSubmitting && hasUnsavedWritingDraft;
+    if (!hasUnsavedWork) return undefined;
+
+    const handleBeforeUnload = (e: BeforeUnloadEvent): void => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+    };
+  }, [
+    hasUnsavedWritingDraft,
+    interactiveProgress.done,
+    interactiveState,
+    isComprehensionExercise,
+    isSubmitting
+  ]);
 
   const resolvedInstructorId: string | null = useMemo(() => {
     if (exercise?.owner?.id) return exercise.owner.id;
@@ -334,7 +688,13 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
   }, [approvedInstructors, exercise?.owner?.id, selectedInstructorId]);
 
   const setValue = useCallback((fieldKey: string, value: unknown) => {
+    const prevVal = valuesRef.current[fieldKey];
+    valuesRef.current = { ...valuesRef.current, [fieldKey]: value };
     setValues((prev) => ({ ...prev, [fieldKey]: value }));
+    if (prevVal !== value && typeof value === 'string') {
+      setWritingMismatch(null);
+      setConfirmWritingMismatch(false);
+    }
     if (typeof value === 'string' && value === '') {
       setRawOcrTexts((prev) => {
         if (!(fieldKey in prev)) return prev;
@@ -357,27 +717,87 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
 
   const onRunOcr: BlockOcrHandler = useCallback(
     async ({ file, promptKey, fieldKey }) => {
+      ocrInFlightCountRef.current += 1;
+      setIsOcrRunning(true);
       setSubmitError(null);
-      const res = await runExerciseOcr(code, { file, promptKey });
-      setValue(fieldKey, res.text);
-      setRawOcrTexts((prev) => ({ ...prev, [fieldKey]: res.text }));
-      if (res.transcriptionMeta) {
-        setFieldMeta(fieldKey, res.transcriptionMeta);
+      try {
+        const res = await runExerciseOcr(code, { file, promptKey });
+        setValue(fieldKey, res.text);
+        setRawOcrTexts((prev) => ({ ...prev, [fieldKey]: res.text }));
+        if (res.transcriptionMeta) {
+          setFieldMeta(fieldKey, res.transcriptionMeta);
+        }
+        if (res.writingMismatchWarning) {
+          setWritingMismatch(res.writingMismatchWarning);
+          setConfirmWritingMismatch(false);
+        }
+        return {
+          text: res.text,
+          ...(res.transcriptionMeta ? { transcriptionMeta: res.transcriptionMeta } : {}),
+          provider: res.provider,
+          model: res.model
+        };
+      } finally {
+        ocrInFlightCountRef.current = Math.max(0, ocrInFlightCountRef.current - 1);
+        if (ocrInFlightCountRef.current === 0) {
+          setIsOcrRunning(false);
+        }
       }
-      return {
-        text: res.text,
-        ...(res.transcriptionMeta ? { transcriptionMeta: res.transcriptionMeta } : {}),
-        provider: res.provider,
-        model: res.model
-      };
     },
     [code, setFieldMeta, setValue]
   );
 
+  const handleReplaceMismatchedFile = useCallback(() => {
+    if (!writingMismatch) return;
+    const desiredPromptKey =
+      writingMismatch.source === 'task' ? 'task_extraction' : 'transcription_prompt';
+    const matchingOcrBlock = filteredTemplateSchema?.blocks.find(
+      (b) => b.type === 'file_upload_ocr' && b.bindings?.promptKey === desiredPromptKey
+    );
+    const fallbackKey = writingMismatch.source === 'task' ? 'task_prompt' : 'student_response';
+    const targetFieldKey = matchingOcrBlock?.fieldKey || matchingOcrBlock?.id || fallbackKey;
+
+    setValue(targetFieldKey, '');
+    setFieldMeta(targetFieldKey, undefined);
+    setWritingMismatch(null);
+    setConfirmWritingMismatch(false);
+    setSubmitError(null);
+  }, [filteredTemplateSchema, setFieldMeta, setValue, writingMismatch]);
+
   const onTriggerAction: BlockActionHandler = useCallback(
     async ({ block }) => {
+      if (
+        submitInFlightRef.current ||
+        isSubmitting ||
+        ocrInFlightCountRef.current > 0 ||
+        isResumingInteractive
+      ) {
+        return;
+      }
       if (!exercise || !filteredTemplateSchema || !user) return;
+      lastSubmitBlockRef.current = block;
       setSubmitError(null);
+
+      if (!isComprehensionExercise && writingMismatch && !confirmWritingMismatch) {
+        if (mismatchBannerRef.current) {
+          mismatchBannerRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        } else {
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+        return;
+      }
+
+      if (isComprehensionExercise) {
+        if (interactiveProgress.missingNums.length > 0) {
+          setSubmitError({
+            message: `Please answer every question before submitting. Still to answer: ${interactiveProgress.missingNums.join(', ')}`
+          });
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+          return;
+        }
+        setConfirmInteractiveSubmit(true);
+        return;
+      }
 
       // 1. Validate required blocks (excluding suppressed legacy student identity inputs)
       const nextErrors: BlockFieldErrors = {};
@@ -480,6 +900,7 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
         ? rawMetaCandidate
         : undefined;
 
+      submitInFlightRef.current = true;
       setIsSubmitting(true);
       try {
         const result = await runExerciseEvaluate(code, {
@@ -502,6 +923,7 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
           ...(evalBlock?.bindings?.telegramTargetIds
             ? { telegramTargetIds: evalBlock.bindings.telegramTargetIds }
             : {}),
+          ...(confirmWritingMismatch ? { confirmWritingMismatch: true } : {}),
           ...(isIntegrityActive
             ? {
                 integrityLog: {
@@ -513,32 +935,201 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
             : {})
         });
 
+        if (writingDraftStorageKey) {
+          try {
+            window.localStorage.removeItem(writingDraftStorageKey);
+          } catch {
+            // Ignore storage cleanup errors
+          }
+        }
         void refreshAuth();
-        router.push(`/reports/${encodeURIComponent(result.reportId)}?autoDispatch=1`);
+        router.push(`/reports/${encodeURIComponent(result.reportId)}`);
       } catch (err: unknown) {
+        if (
+          err instanceof ApiError &&
+          err.status === 409 &&
+          err.code === 'WRITING_EXERCISE_MISMATCH' &&
+          err.mismatch
+        ) {
+          setWritingMismatch(err.mismatch);
+          setConfirmWritingMismatch(false);
+          setSubmitError(null);
+          if (mismatchBannerRef.current) {
+            mismatchBannerRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          } else {
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }
+          return;
+        }
         const isQuota = err instanceof ApiError && Boolean(err.isQuotaError || err.status === 429);
         const message =
           err instanceof Error ? err.message : 'Evaluation failed. Please try again.';
         setSubmitError({ message, isQuota });
         window.scrollTo({ top: 0, behavior: 'smooth' });
       } finally {
+        submitInFlightRef.current = false;
         setIsSubmitting(false);
       }
     },
     [
       code,
+      confirmWritingMismatch,
       exercise,
       filteredTemplateSchema,
+      interactiveProgress.missingNums,
+      isComprehensionExercise,
       isIntegrityActive,
+      isResumingInteractive,
+      isSubmitting,
       meta,
       rawOcrTexts,
       refreshAuth,
       resolvedInstructorId,
       router,
       user,
-      values
+      values,
+      writingDraftStorageKey,
+      writingMismatch
     ]
   );
+
+  const handleInteractiveSubmit = useCallback(async () => {
+    if (submitInFlightRef.current || isSubmitting || isResumingInteractive) return;
+    if (!exercise || !user || !isComprehensionExercise || interactiveState) return;
+    if (interactiveProgress.missingNums.length > 0) {
+      setSubmitError({
+        message: `Please answer every question before submitting. Still to answer: ${interactiveProgress.missingNums.join(', ')}`
+      });
+      return;
+    }
+
+    submitInFlightRef.current = true;
+    setConfirmInteractiveSubmit(false);
+    setSubmitError(null);
+    setIsSubmitting(true);
+    try {
+      const answers = collectInteractiveAnswers(comprehensionQuestions, values);
+      const result = await submitInteractiveAttempt(code, {
+        answers,
+        instructorId: resolvedInstructorId,
+        isPreview: false,
+        ...(isIntegrityActive
+          ? {
+              integrityLog: {
+                ...integrityRef.current,
+                enabled: true,
+                events: [...integrityRef.current.events]
+              }
+            }
+          : {})
+      });
+      setInteractiveState(result);
+      if (draftStorageKey) {
+        try {
+          window.localStorage.removeItem(draftStorageKey);
+        } catch {
+          // Ignore storage cleanup errors
+        }
+      }
+      void refreshAuth();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (err: unknown) {
+      const isQuota = err instanceof ApiError && Boolean(err.isQuotaError || err.status === 429);
+      const message =
+        err instanceof Error ? err.message : 'Interactive marking failed. Please try again.';
+      setSubmitError({ message, isQuota });
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } finally {
+      submitInFlightRef.current = false;
+      setIsSubmitting(false);
+    }
+  }, [
+    code,
+    comprehensionQuestions,
+    draftStorageKey,
+    exercise,
+    interactiveProgress.missingNums,
+    interactiveState,
+    isComprehensionExercise,
+    isIntegrityActive,
+    isResumingInteractive,
+    isSubmitting,
+    refreshAuth,
+    resolvedInstructorId,
+    user,
+    values
+  ]);
+
+  const handleRetryInference = useCallback(
+    async (questionId: string, answer: string) => {
+      if (!interactiveState || retryInFlightRef.current) return;
+      retryInFlightRef.current = true;
+      setSubmitError(null);
+      setRetryingQuestionId(questionId);
+      try {
+        const updated = await retryInteractiveInference(code, {
+          submissionId: interactiveState.submissionId,
+          questionId,
+          answer
+        });
+        setInteractiveState(updated);
+      } catch (err: unknown) {
+        const isQuota = err instanceof ApiError && Boolean(err.isQuotaError || err.status === 429);
+        const message =
+          err instanceof Error ? err.message : 'Could not check your corrected answer.';
+        setSubmitError({ message, isQuota });
+        throw err;
+      } finally {
+        retryInFlightRef.current = false;
+        setRetryingQuestionId(null);
+      }
+    },
+    [code, interactiveState]
+  );
+
+  const handleFinishInteractive = useCallback(async () => {
+    if (!interactiveState || finishInFlightRef.current || isFinishingInteractive) return;
+    finishInFlightRef.current = true;
+    setSubmitError(null);
+    setIsFinishingInteractive(true);
+    try {
+      const finished = await finishInteractiveAttempt(code, {
+        submissionId: interactiveState.submissionId
+      });
+      setInteractiveState(finished);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error ? err.message : 'Failed to finalize assessment report.';
+      setSubmitError({ message });
+    } finally {
+      finishInFlightRef.current = false;
+      setIsFinishingInteractive(false);
+    }
+  }, [code, interactiveState, isFinishingInteractive]);
+
+  const handleDownloadInteractivePdf = useCallback(() => {
+    if (!exercise || !user || !interactiveState) return;
+    const { doc, fileName } = buildInteractiveReportPdf({
+      exerciseTitle: exercise.title,
+      skill: exercise.skill,
+      paperLabel: exercise.code.toUpperCase(),
+      studentName: user.name?.trim() || 'Student',
+      ...(user.className?.trim() ? { studentClass: user.className.trim() } : {}),
+      studentDate: new Date().toISOString().slice(0, 10),
+      state: interactiveState,
+      sections: comprehensionSections
+    });
+    const blob = doc.output('blob');
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = fileName;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }, [comprehensionSections, exercise, interactiveState, user]);
 
   // Auth loading state
   if (authLoading) {
@@ -642,11 +1233,20 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
     setMeta: setFieldMeta,
     onRunOcr,
     onTriggerAction,
-    isSubmitting,
+    isSubmitting: isSubmitting || isOcrRunning || isResumingInteractive,
     isPreview: false,
     exerciseTitle: exercise.title,
     totalMarks: exercise.totalMarks,
-    promptMeta: exercise.promptMeta
+    promptMeta: exercise.promptMeta,
+    interactiveState,
+    isComprehension: isComprehensionExercise,
+    interactiveProgress,
+    confirmInteractiveSubmit,
+    onCancelInteractiveSubmit: () => setConfirmInteractiveSubmit(false),
+    onConfirmInteractiveSubmit: handleInteractiveSubmit,
+    audioBaseUrl: getApiBaseUrl(),
+    onRetryInference: isComprehensionExercise ? handleRetryInference : undefined,
+    retryingQuestionId
   };
 
   const settings = exercise.templateSchema.settings;
@@ -654,7 +1254,11 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
     !user.name?.trim() || !user.school?.trim() || !user.className?.trim() || !user.telegramId?.trim();
 
   return (
-    <PageEntrance className="mx-auto max-w-4xl px-4 py-8 sm:px-6">
+    <PageEntrance
+      className={`mx-auto px-4 py-8 sm:px-6 ${
+        isComprehensionExercise ? 'max-w-6xl' : 'max-w-4xl'
+      }`}
+    >
       <div className="mb-4">
         <Link
           href="/exercises"
@@ -793,17 +1397,17 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
           </div>
 
           {exercise.owner ? (
-            <span className="glass-pill !px-3 !py-1 text-xs">
+            <span className="glass-pill max-w-full !whitespace-normal break-words !px-3 !py-1 text-left text-xs">
               Instructor: {exercise.owner.name || 'Assigned Instructor'}
               {exercise.owner.school ? ` · ${exercise.owner.school}` : ''}
             </span>
           ) : approvedInstructors.length === 0 ? (
-            <span className="glass-pill !px-3 !py-1 text-xs">
+            <span className="glass-pill max-w-full !whitespace-normal !px-3 !py-1 text-xs">
               Mode: Self-Study (Independent)
             </span>
           ) : approvedInstructors.length === 1 ? (
             <div className="flex flex-wrap items-center gap-2">
-              <span className="glass-pill !px-3 !py-1 text-xs">
+              <span className="glass-pill max-w-full !whitespace-normal break-words !px-3 !py-1 text-left text-xs">
                 {resolvedInstructorId
                   ? `Instructor: ${approvedInstructors[0]!.name || 'Instructor'}`
                   : 'Mode: Self-Study (Independent)'}
@@ -812,7 +1416,7 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
                 aria-label="Submission target"
                 value={resolvedInstructorId ?? ''}
                 onChange={(e) => setSelectedInstructorId(e.target.value || null)}
-                className="glass-input !w-auto !py-1.5 !text-xs"
+                className="glass-input w-full !py-1.5 !text-xs sm:!w-auto"
               >
                 <option value={approvedInstructors[0]!.id}>
                   Submit to {approvedInstructors[0]!.name || 'Instructor'}
@@ -875,6 +1479,103 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
         </div>
       )}
 
+      {/* Writing Exercise Mismatch Soft Warning Panel */}
+      {writingMismatch && (
+        <div
+          ref={mismatchBannerRef}
+          role="alert"
+          className="mb-6 rounded-2xl border border-amber-300/90 bg-amber-50/90 p-5 text-amber-950 shadow-glass backdrop-blur-xl"
+        >
+          <div className="flex items-start gap-3">
+            <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-200/70 text-amber-900 ring-1 ring-amber-400/50">
+              <AlertTriangle className="h-5 w-5" />
+            </div>
+            <div className="min-w-0 flex-1 space-y-3">
+              <div>
+                <h2 className="text-sm font-bold tracking-tight text-amber-950">
+                  Possible Writing Exercise Mismatch
+                </h2>
+                <p className="mt-1 text-xs leading-relaxed text-amber-900 sm:text-sm">
+                  {writingMismatch.reason}
+                </p>
+              </div>
+
+              <div className="grid gap-2 sm:grid-cols-2">
+                <div className="rounded-xl border border-amber-300/70 bg-white/75 px-3.5 py-2 text-xs">
+                  <div className="font-semibold uppercase tracking-wider text-amber-700">
+                    Expected Exercise
+                  </div>
+                  <div className="mt-0.5 font-semibold text-zinc-900">
+                    {writingMismatch.expectedLabel}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-amber-300/70 bg-white/75 px-3.5 py-2 text-xs">
+                  <div className="font-semibold uppercase tracking-wider text-amber-700">
+                    Detected ({writingMismatch.source === 'task' ? 'Task Question' : 'Student Answer'})
+                  </div>
+                  <div className="mt-0.5 font-semibold text-zinc-900">
+                    {writingMismatch.detectedLabel}
+                  </div>
+                </div>
+              </div>
+
+              <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-amber-300/80 bg-white/70 px-3.5 py-2.5 text-xs font-medium text-amber-950 transition-colors hover:bg-white/90">
+                <input
+                  type="checkbox"
+                  checked={confirmWritingMismatch}
+                  onChange={(e) => setConfirmWritingMismatch(e.target.checked)}
+                  disabled={isSubmitting}
+                  className="mt-0.5 h-4 w-4 shrink-0 rounded border-amber-400 text-zinc-900 focus:ring-amber-500"
+                />
+                <span>
+                  I understand this may not match the exercise type, proceed with marking anyway
+                </span>
+              </label>
+
+              <div className="flex flex-wrap items-center gap-2.5 pt-0.5">
+                <button
+                  type="button"
+                  onClick={handleReplaceMismatchedFile}
+                  disabled={isSubmitting}
+                  className="glass-btn-secondary !py-2 !text-xs"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Replace Uploaded File
+                </button>
+
+                {confirmWritingMismatch && (
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={() => {
+                      const actionBlock =
+                        lastSubmitBlockRef.current ??
+                        filteredTemplateSchema.blocks.find((b) => b.type === 'action_button');
+                      if (actionBlock) {
+                        void onTriggerAction({ block: actionBlock });
+                      }
+                    }}
+                    className="glass-btn-primary !py-2 !text-xs"
+                  >
+                    {isSubmitting ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        Submitting for Marking...
+                      </>
+                    ) : (
+                      <>
+                        <Send className="h-3.5 w-3.5" />
+                        Proceed with Marking Anyway
+                      </>
+                    )}
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Error Banner */}
       {submitError && (
         <div
@@ -893,6 +1594,120 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
             <p className="mt-0.5">{submitError.message}</p>
           </div>
         </div>
+      )}
+
+      {/* Interactive Exam Mark & Completion Summary Banner */}
+      {isComprehensionExercise && interactiveState && (
+        <section
+          aria-label="Interactive assessment summary"
+          className="glass-panel-strong mb-6 border border-zinc-300/90 p-5 sm:p-6"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-zinc-900 text-white shadow-sm">
+                <Award className="h-6 w-6" />
+              </div>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-bold uppercase tracking-wider text-zinc-500">
+                    Exam Mark
+                  </span>
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                      interactiveState.stage === 'finished'
+                        ? 'border border-emerald-300 bg-emerald-50 text-emerald-800'
+                        : 'border border-amber-300 bg-amber-50 text-amber-900'
+                    }`}
+                  >
+                    {interactiveState.stage === 'finished'
+                      ? 'Report Finalized'
+                      : 'Guided Inference Correction'}
+                  </span>
+                </div>
+                <div className="mt-0.5 text-2xl font-extrabold tracking-tight text-zinc-950">
+                  {interactiveState.examMark} / {interactiveState.totalMarks}{' '}
+                  <span className="text-base font-semibold text-zinc-500">
+                    ({Math.round(interactiveState.percentage)}%)
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              {interactiveState.stage === 'correcting' ? (
+                <button
+                  type="button"
+                  disabled={isFinishingInteractive}
+                  onClick={() => void handleFinishInteractive()}
+                  className="glass-btn-primary"
+                >
+                  {isFinishingInteractive ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Generating Report...
+                    </>
+                  ) : (
+                    <>
+                      <FileCheck2 className="h-4 w-4" />
+                      Finish and Generate Report
+                    </>
+                  )}
+                </button>
+              ) : (
+                <>
+                  {interactivePdfEnabled && (
+                    <button
+                      type="button"
+                      onClick={handleDownloadInteractivePdf}
+                      className="glass-btn-primary"
+                    >
+                      <Download className="h-4 w-4" />
+                      Download PDF Report
+                    </button>
+                  )}
+                  {interactiveState.reportId && (
+                    <Link
+                      href={`/reports/${encodeURIComponent(interactiveState.reportId)}`}
+                      className="glass-btn-secondary"
+                    >
+                      <span>View Saved Report</span>
+                      <ExternalLink className="h-4 w-4" />
+                    </Link>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+
+          {/* Section Scores & Open Inference Progress */}
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-zinc-900/[0.06] pt-4 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              {Object.entries(interactiveState.sectionScores).map(([key, sec]) => (
+                <span key={key} className="glass-pill max-w-full !whitespace-normal text-left">
+                  <strong>{sec.title}:</strong> {sec.earned} / {sec.max}
+                </span>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 text-zinc-600">
+              {interactiveState.correctedCount > 0 && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-sky-200 bg-sky-50 px-2.5 py-0.5 font-semibold text-sky-900">
+                  <Sparkles className="h-3 w-3" />
+                  {interactiveState.correctedCount} corrected
+                </span>
+              )}
+              {interactiveState.stage === 'correcting' && (
+                <span className="font-medium">
+                  {interactiveState.openInferenceCount > 0
+                    ? `${interactiveState.openInferenceCount} open inference ${
+                        interactiveState.openInferenceCount === 1 ? 'question' : 'questions'
+                      } remaining — revise below or finish now.`
+                    : 'All inference questions completed. Click "Finish and Generate Report" to save.'}
+                </span>
+              )}
+            </div>
+          </div>
+        </section>
       )}
 
       {/* Dynamic Lego Template (legacy identity inputs suppressed; protected when integrity enabled) */}
@@ -936,6 +1751,88 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
       >
         <TemplateRenderer template={filteredTemplateSchema} ctx={ctx} />
       </div>
+
+      {/* Sticky Bottom Interactive Submit Bar (legacy fallback if no action_button block) */}
+      {isComprehensionExercise && !interactiveState && !hasActionButtonBlock && (
+        <div className="sticky bottom-4 z-30 mt-6">
+          <div className="glass-panel-strong border border-zinc-300/90 px-4 py-3.5 shadow-glass-lg sm:px-5">
+            {confirmInteractiveSubmit ? (
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <p className="text-xs font-medium leading-relaxed text-zinc-800 sm:text-sm">
+                  Submit your answers now? Your first answers lock your{' '}
+                  <strong>Exam Mark</strong>. You can then retry open Inference questions with
+                  guided feedback.
+                </p>
+                <div className="flex flex-wrap shrink-0 items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={() => void handleInteractiveSubmit()}
+                    className="glass-btn-primary !py-2 !text-xs"
+                  >
+                    {isSubmitting ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        Marking...
+                      </>
+                    ) : (
+                      'Confirm & Mark Answers'
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={() => setConfirmInteractiveSubmit(false)}
+                    className="glass-btn-secondary !py-2 !text-xs"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="space-y-0.5">
+                  <div className="text-sm font-medium text-zinc-900">
+                    Answered:{' '}
+                    <strong>
+                      {interactiveProgress.done} of {interactiveProgress.total}
+                    </strong>{' '}
+                    answer spaces
+                  </div>
+                  {interactiveProgress.missingNums.length > 0 && (
+                    <div className="text-xs text-zinc-500">
+                      Still to answer: {interactiveProgress.missingNums.join(', ')}
+                    </div>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  disabled={
+                    isSubmitting ||
+                    interactiveProgress.total === 0 ||
+                    interactiveProgress.missingNums.length > 0
+                  }
+                  onClick={() => setConfirmInteractiveSubmit(true)}
+                  className="glass-btn-primary w-full sm:w-auto"
+                >
+                  {isSubmitting ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Marking Answers...
+                    </>
+                  ) : (
+                    <>
+                      <Send className="h-4 w-4" />
+                      Submit Answers for Marking
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </PageEntrance>
   );
 }

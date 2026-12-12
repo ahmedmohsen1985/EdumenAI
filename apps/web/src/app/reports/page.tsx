@@ -6,6 +6,8 @@ import type { PersistedReport } from '@edumenai/shared';
 import {
   AlertTriangle,
   ArrowRight,
+  ChevronLeft,
+  ChevronRight,
   FileText,
   Loader2,
   Lock,
@@ -19,10 +21,13 @@ import { useAuth } from '../../components/auth/AuthProvider';
 import { IntegrityAuditBadge } from '../../components/reports/IntegrityAuditBadge';
 import { PageEntrance } from '../../components/ui/MotionPrimitives';
 
+const PAGE_SIZE = 50;
+
 export default function ReportsArchivePage(): React.ReactElement {
   const { user, isLoading: authLoading } = useAuth();
   const [items, setItems] = useState<PersistedReport[]>([]);
   const [total, setTotal] = useState<number>(0);
+  const [offset, setOffset] = useState<number>(0);
   const [searchInput, setSearchInput] = useState<string>('');
   const [debouncedSearch, setDebouncedSearch] = useState<string>('');
   const [flaggedOnly, setFlaggedOnly] = useState<boolean>(false);
@@ -31,6 +36,7 @@ export default function ReportsArchivePage(): React.ReactElement {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
+  const userId = user?.id ?? null;
   const isStaff = user?.role === 'INSTRUCTOR' || user?.role === 'ADMIN';
   const isAdmin = user?.role === 'ADMIN';
 
@@ -65,15 +71,19 @@ export default function ReportsArchivePage(): React.ReactElement {
   }, [searchInput]);
 
   useEffect(() => {
-    if (authLoading || !user) return;
+    setOffset(0);
+  }, [debouncedSearch, flaggedOnly]);
+
+  useEffect(() => {
+    if (authLoading || !userId) return;
 
     let cancelled = false;
     setIsLoading(true);
     setError(null);
 
     void fetchReports({
-      limit: 50,
-      offset: 0,
+      limit: PAGE_SIZE,
+      offset,
       ...(isStaff && debouncedSearch ? { search: debouncedSearch } : {}),
       ...(isStaff && flaggedOnly ? { flaggedOnly: true } : {})
     })
@@ -93,7 +103,10 @@ export default function ReportsArchivePage(): React.ReactElement {
     return () => {
       cancelled = true;
     };
-  }, [authLoading, debouncedSearch, flaggedOnly, isStaff, user]);
+  }, [authLoading, debouncedSearch, flaggedOnly, isStaff, offset, userId]);
+
+  const hasPrev = offset > 0;
+  const hasNext = offset + PAGE_SIZE < total;
 
   if (authLoading) {
     return (
@@ -115,13 +128,13 @@ export default function ReportsArchivePage(): React.ReactElement {
             className="pointer-events-none absolute -right-16 -top-16 h-44 w-44 rounded-full bg-gradient-to-br from-white via-zinc-200/70 to-transparent blur-2xl"
           />
           <div className="relative">
-            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-zinc-900 text-white shadow-glass-lg">
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-brand-navy text-brand-goldLight ring-1 ring-brand-gold/30 shadow-glass-lg">
               <Lock className="h-6 w-6" />
             </div>
             <div className="mt-4 flex justify-center">
               <span className="glass-pill">Private Reports</span>
             </div>
-            <h1 className="mt-3 text-2xl font-extrabold tracking-tight text-zinc-950">
+            <h1 className="mt-3 text-2xl font-extrabold tracking-tight text-brand-navy">
               Sign In to View Your Reports
             </h1>
             <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed text-zinc-600">
@@ -235,7 +248,7 @@ export default function ReportsArchivePage(): React.ReactElement {
       ) : (
         <div className="glass-panel-strong overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
+            <table className="w-full min-w-[680px] text-left text-sm">
               <thead className="border-b border-zinc-900/[0.06] bg-white/50 text-xs font-bold uppercase tracking-wider text-zinc-500">
                 <tr>
                   <th className="px-5 py-3.5">Student</th>
@@ -265,8 +278,22 @@ export default function ReportsArchivePage(): React.ReactElement {
                       <td className="px-5 py-4">
                         <span className="glass-pill uppercase">
                           {item.paperGradingResult
-                            ? `Full Paper · ${item.paperGradingResult.skill === 'WRITING' ? 'Writing' : 'Reading'}`
-                            : item.exerciseCode}
+                            ? `Full Paper · ${
+                                item.paperGradingResult.skill === 'WRITING'
+                                  ? 'Writing'
+                                  : item.paperGradingResult.skill === 'LISTENING'
+                                    ? 'Listening'
+                                    : 'Reading'
+                              }`
+                            : item.interactiveReport ||
+                                item.exerciseSkill === 'LISTENING' ||
+                                item.exerciseSkill === 'READING'
+                              ? `${
+                                  (item.interactiveReport?.skill ?? item.exerciseSkill) === 'LISTENING'
+                                    ? 'Listening'
+                                    : 'Reading'
+                                } · ${item.exerciseCode}`
+                              : item.exerciseCode}
                         </span>
                       </td>
                       <td className="whitespace-nowrap px-5 py-4 font-bold tabular-nums text-zinc-900">
@@ -337,6 +364,34 @@ export default function ReportsArchivePage(): React.ReactElement {
               </tbody>
             </table>
           </div>
+
+          {total > PAGE_SIZE && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-900/[0.06] bg-white/40 px-5 py-3 text-xs text-zinc-600">
+              <span>
+                Showing {offset + 1}–{Math.min(offset + PAGE_SIZE, total)} of {total}
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={!hasPrev}
+                  onClick={() => setOffset((prev) => Math.max(0, prev - PAGE_SIZE))}
+                  className="glass-btn-secondary !rounded-lg !px-3 !py-1.5 text-xs disabled:opacity-50"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                  Prev
+                </button>
+                <button
+                  type="button"
+                  disabled={!hasNext}
+                  onClick={() => setOffset((prev) => prev + PAGE_SIZE)}
+                  className="glass-btn-secondary !rounded-lg !px-3 !py-1.5 text-xs disabled:opacity-50"
+                >
+                  Next
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </PageEntrance>

@@ -35,7 +35,20 @@ if (!process.env.API_INTERNAL_URL && fileEnv.API_INTERNAL_URL) {
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   transpilePackages: ['@edumenai/blocks', '@edumenai/shared'],
-  ...(resolvedPublicApiUrl ? { env: { NEXT_PUBLIC_API_URL: resolvedPublicApiUrl } } : {})
+  ...(resolvedPublicApiUrl ? { env: { NEXT_PUBLIC_API_URL: resolvedPublicApiUrl } } : {}),
+  async headers() {
+    return [
+      {
+        source: '/:path*',
+        headers: [
+          { key: 'X-Frame-Options', value: 'DENY' },
+          { key: 'X-Content-Type-Options', value: 'nosniff' },
+          { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+          { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=()' }
+        ]
+      }
+    ];
+  }
 };
 
 export default nextConfig;

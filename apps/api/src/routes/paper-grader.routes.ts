@@ -7,7 +7,10 @@ import { adminAuthMiddleware, isExplicitAdminAuthorized } from '../middleware/ad
 import { requireAuth, requireRole } from '../middleware/auth.middleware.js';
 import { prisma } from '../lib/prisma.js';
 import { HttpError } from '../services/exercise.service.js';
-import { gradeUniversalPaperSubmission } from '../services/paper-grader.service.js';
+import {
+  gradeUniversalPaperSubmission,
+  preflightUniversalPaper
+} from '../services/paper-grader.service.js';
 import {
   createReadingMarkScheme,
   createUniversalPromptExercise,
@@ -16,6 +19,7 @@ import {
   extractReadingMarkSchemeFromPdf,
   listReadingMarkSchemes,
   listUniversalPromptExercises,
+  reorderReadingMarkSchemes,
   updateReadingMarkScheme,
   updateUniversalPromptExercise
 } from '../services/universal-paper.service.js';
@@ -50,10 +54,10 @@ function singlePdfUpload(fieldName: string): RequestHandler {
 
 function parseSkillParam(raw: string | undefined): UniversalPaperSkill {
   const upper = String(raw || '').trim().toUpperCase();
-  if (upper === 'WRITING' || upper === 'READING') {
+  if (upper === 'WRITING' || upper === 'READING' || upper === 'LISTENING') {
     return upper;
   }
-  throw new HttpError(400, 'Skill must be WRITING or READING.', 'INVALID_SKILL');
+  throw new HttpError(400, 'Skill must be WRITING, READING, or LISTENING.', 'INVALID_SKILL');
 }
 
 function parseCodeArray(raw: unknown): string[] {
@@ -93,13 +97,14 @@ router.get('/config/:skill', async (req: Request, res: Response, next: NextFunct
         : null;
 
     const [exercises, markSchemes] = await Promise.all([
-      listUniversalPromptExercises(skill, { onlyActive: true }),
-      skill === 'READING'
+      listUniversalPromptExercises(skill, { onlyActive: true, includePrompts: false }),
+      skill === 'READING' || skill === 'LISTENING'
         ? listReadingMarkSchemes({
             viewerUser: authUser ?? null,
             isAdmin,
             instructorId,
-            onlyActive: true
+            onlyActive: true,
+            includeSections: false
           })
         : Promise.resolve([])
     ]);
@@ -108,7 +113,7 @@ router.get('/config/:skill', async (req: Request, res: Response, next: NextFunct
       success: true,
       data: {
         skill,
-        exercises,
+        exercises: exercises.map((ex) => ({ ...ex, prompts: [] })),
         markSchemes
       }
     });
@@ -116,6 +121,52 @@ router.get('/config/:skill', async (req: Request, res: Response, next: NextFunct
     next(err);
   }
 });
+
+router.post(
+  '/preflight',
+  requireAuth,
+  singlePdfUpload('pdf'),
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const authUser = res.locals.authUser as User;
+      if (authUser.accountStatus !== 'ACTIVE') {
+        throw new HttpError(403, 'Your account must be active to verify exam papers.', 'ACCOUNT_NOT_ACTIVE');
+      }
+
+      if (!req.file?.buffer) {
+        throw new HttpError(400, 'Please attach a PDF file to verify.', 'PDF_REQUIRED');
+      }
+
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const skill = parseSkillParam(typeof body.skill === 'string' ? body.skill : '');
+      const instructorId =
+        typeof body.instructorId === 'string' && body.instructorId.trim()
+          ? body.instructorId.trim()
+          : null;
+      const markSchemeId =
+        typeof body.markSchemeId === 'string' && body.markSchemeId.trim()
+          ? body.markSchemeId.trim()
+          : null;
+
+      const data = await preflightUniversalPaper({
+        user: authUser,
+        skill,
+        pdfBuffer: req.file.buffer,
+        fileName: req.file.originalname || `paper-${skill.toLowerCase()}.pdf`,
+        instructorId,
+        markSchemeId,
+        isAdminOverride: isExplicitAdminAuthorized(req, res)
+      });
+
+      res.json({
+        success: true,
+        data
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
 
 router.post(
   '/submit',
@@ -143,6 +194,8 @@ router.post(
         typeof body.markSchemeId === 'string' && body.markSchemeId.trim()
           ? body.markSchemeId.trim()
           : null;
+      const confirmUnreadablePaperCode =
+        body.confirmUnreadablePaperCode === true || body.confirmUnreadablePaperCode === 'true';
 
       const data = await gradeUniversalPaperSubmission({
         user: authUser,
@@ -152,6 +205,7 @@ router.post(
         fileName: req.file.originalname || `paper-${skill.toLowerCase()}.pdf`,
         instructorId,
         markSchemeId,
+        confirmUnreadablePaperCode,
         isAdminOverride: isExplicitAdminAuthorized(req, res)
       });
 
@@ -248,6 +302,20 @@ router.post(
 );
 
 router.put(
+  '/admin/mark-schemes/reorder',
+  adminAuthMiddleware,
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const authUser = res.locals.authUser as User | undefined;
+      const data = await reorderReadingMarkSchemes(req.body, authUser ?? null, true);
+      res.json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.put(
   '/admin/mark-schemes/:id',
   adminAuthMiddleware,
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
@@ -291,7 +359,7 @@ router.post(
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       if (!req.file?.buffer) {
-        throw new HttpError(400, 'Please upload a Reading Mark Scheme PDF.', 'PDF_REQUIRED');
+        throw new HttpError(400, 'Please upload a Reading or Listening Mark Scheme PDF.', 'PDF_REQUIRED');
       }
       const data = await extractReadingMarkSchemeFromPdf(
         req.file.buffer,
@@ -333,6 +401,24 @@ router.post(
       const ownerId = authUser.role === 'ADMIN' ? null : authUser.id;
       const data = await createReadingMarkScheme(req.body, ownerId);
       res.status(201).json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.put(
+  '/instructor/mark-schemes/reorder',
+  requireRole('INSTRUCTOR', 'ADMIN'),
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const authUser = res.locals.authUser as User;
+      const data = await reorderReadingMarkSchemes(
+        req.body,
+        authUser,
+        authUser.role === 'ADMIN'
+      );
+      res.json({ success: true, data });
     } catch (err) {
       next(err);
     }
@@ -382,12 +468,14 @@ router.post(
   singlePdfUpload('pdf'),
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
+      const authUser = res.locals.authUser as User;
       if (!req.file?.buffer) {
-        throw new HttpError(400, 'Please upload a Reading Mark Scheme PDF.', 'PDF_REQUIRED');
+        throw new HttpError(400, 'Please upload a Reading or Listening Mark Scheme PDF.', 'PDF_REQUIRED');
       }
       const data = await extractReadingMarkSchemeFromPdf(
         req.file.buffer,
-        req.file.originalname || 'mark-scheme.pdf'
+        req.file.originalname || 'mark-scheme.pdf',
+        { actorUser: authUser }
       );
       res.json({ success: true, data });
     } catch (err) {

@@ -166,7 +166,7 @@ export function ProfileTab({ user, onSaved }: ProfileTabProps): React.ReactEleme
         onSubmit={(event) => {
           void handleSubmit(event);
         }}
-        className="glass-panel space-y-5 p-5 sm:p-6"
+        className="glass-panel min-w-0 space-y-5 p-4 sm:p-6"
         noValidate
       >
         <SectionTitle
@@ -345,7 +345,7 @@ export function ProfileTab({ user, onSaved }: ProfileTabProps): React.ReactEleme
                 aria-describedby="sponsor-desc"
                 onClick={() => setSponsor((v) => !v)}
                 className={`relative mt-0.5 inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors duration-200 focus:outline-none focus-visible:ring-4 focus-visible:ring-zinc-900/15 ${
-                  sponsor ? 'bg-zinc-900' : 'bg-zinc-300'
+                  sponsor ? 'bg-brand-navy' : 'bg-zinc-300'
                 }`}
               >
                 <span
@@ -360,7 +360,7 @@ export function ProfileTab({ user, onSaved }: ProfileTabProps): React.ReactEleme
         ) : null}
 
         <div className="flex justify-end">
-          <button type="submit" className="glass-btn-primary" disabled={saving}>
+          <button type="submit" className="glass-btn-primary w-full sm:w-auto" disabled={saving}>
             {saving ? (
               <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
             ) : (
@@ -371,7 +371,7 @@ export function ProfileTab({ user, onSaved }: ProfileTabProps): React.ReactEleme
         </div>
       </form>
 
-      <aside className="space-y-4" aria-label="Credit balance and usage">
+      <aside className="min-w-0 space-y-4" aria-label="Credit balance and usage">
         <div className="glass-panel-strong p-5">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-zinc-500">

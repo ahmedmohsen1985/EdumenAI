@@ -172,7 +172,7 @@ export function StudentInstructorsTab({
   return (
     <div className="space-y-5">
       {/* Current instructor enrollments */}
-      <section className="glass-panel space-y-4 p-5 sm:p-6" aria-label="My instructors">
+      <section className="glass-panel space-y-4 p-4 sm:p-6" aria-label="My instructors">
         <SectionTitle
           title="My Instructors"
           description="Manage your active instructors and pending enrollment requests."
@@ -298,7 +298,7 @@ export function StudentInstructorsTab({
         onSubmit={(event) => {
           void handleRequestSubmit(event);
         }}
-        className="glass-panel space-y-4 p-5 sm:p-6"
+        className="glass-panel space-y-4 p-4 sm:p-6"
         noValidate
       >
         <SectionTitle
@@ -359,7 +359,7 @@ export function StudentInstructorsTab({
                       }}
                       className={`flex w-full items-start justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-left transition ${
                         isSelected
-                          ? 'border-zinc-900 bg-zinc-900 text-white shadow-sm'
+                          ? 'border-brand-navy bg-brand-navy text-white shadow-sm'
                           : 'border-white/80 bg-white/75 text-zinc-900 hover:bg-white'
                       }`}
                     >
@@ -409,7 +409,7 @@ export function StudentInstructorsTab({
             <div className="flex justify-end">
               <button
                 type="submit"
-                className="glass-btn-primary"
+                className="glass-btn-primary w-full sm:w-auto"
                 disabled={submitting || !selectedInstructorId}
               >
                 {submitting ? (

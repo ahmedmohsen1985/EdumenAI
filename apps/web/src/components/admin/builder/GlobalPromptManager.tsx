@@ -234,9 +234,9 @@ export function GlobalPromptManager({
   return (
     <div className="grid gap-6 lg:grid-cols-12">
       {/* Left Prompt List */}
-      <div className="space-y-4 lg:col-span-4">
+      <div className="min-w-0 space-y-4 lg:col-span-4">
         <div className="glass-panel space-y-3 rounded-2xl p-4">
-          <div className="flex items-center justify-between border-b border-zinc-200/70 pb-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200/70 pb-3">
             <div>
               <h2 className="text-sm font-bold tracking-tight text-zinc-900">Global Prompts</h2>
               <p className="text-xs text-zinc-500">{promptEntries.length} entries</p>
@@ -311,9 +311,9 @@ export function GlobalPromptManager({
       </div>
 
       {/* Right Prompt Editor */}
-      <div className="lg:col-span-8">
+      <div className="min-w-0 lg:col-span-8">
         {!selectedEntry ? (
-          <div className="glass-panel rounded-2xl border border-dashed border-zinc-300/80 p-10 text-center">
+          <div className="glass-panel rounded-2xl border border-dashed border-zinc-300/80 p-8 text-center sm:p-10">
             <FileCode2 className="mx-auto h-10 w-10 text-zinc-300" />
             <p className="mt-2 text-sm font-semibold text-zinc-800">No prompt selected</p>
             <p className="mt-1 text-xs text-zinc-500">
@@ -321,18 +321,18 @@ export function GlobalPromptManager({
             </p>
           </div>
         ) : (
-          <div className="glass-panel space-y-4 rounded-2xl p-6">
+          <div className="glass-panel space-y-4 rounded-2xl p-4 sm:p-6">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-200/70 pb-4">
-              <div>
-                <h3 className="text-base font-bold tracking-tight text-zinc-900">
+              <div className="min-w-0">
+                <h3 className="truncate text-base font-bold tracking-tight text-zinc-900">
                   {selectedEntry.label || '(Untitled Prompt)'}
                 </h3>
-                <p className="font-mono text-xs text-zinc-500">
+                <p className="truncate font-mono text-xs text-zinc-500">
                   {selectedEntry.key || '(missing key)'}
                 </p>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={() => handleClone(selectedEntry)}
@@ -450,7 +450,7 @@ export function GlobalPromptManager({
             </div>
 
             <div className="space-y-1">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <label className="block text-xs font-semibold text-zinc-700">
                   Prompt Content (Verbatim System Instructions) *
                 </label>
@@ -514,7 +514,7 @@ export function GlobalPromptManager({
                   <p className="text-xs text-zinc-600">
                     Choose the system-managed vision output format:
                   </p>
-                  <div className="inline-flex rounded-xl border border-zinc-200/90 bg-white p-0.5">
+                  <div className="flex max-w-full flex-wrap rounded-xl border border-zinc-200/90 bg-white p-0.5 sm:inline-flex">
                     <button
                       type="button"
                       onClick={() =>
@@ -525,7 +525,7 @@ export function GlobalPromptManager({
                       }
                       className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors ${
                         isVisionStructured
-                          ? 'bg-zinc-900 text-white'
+                          ? 'bg-brand-navy text-white'
                           : 'text-zinc-600 hover:text-zinc-900'
                       }`}
                     >
@@ -536,7 +536,7 @@ export function GlobalPromptManager({
                       onClick={() => updateSelected({ outputSchema: null })}
                       className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors ${
                         !isVisionStructured
-                          ? 'bg-zinc-900 text-white'
+                          ? 'bg-brand-navy text-white'
                           : 'text-zinc-600 hover:text-zinc-900'
                       }`}
                     >

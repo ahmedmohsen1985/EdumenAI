@@ -15,6 +15,7 @@ import {
   PROVIDER_DISPLAY_NAMES,
   type AiAdapterParams,
   type AiAdapterResult,
+  type AiChatTurn,
   type AiFilePayload,
   type AiUsageMetrics
 } from './errors/ai-gateway.error.js';
@@ -25,6 +26,7 @@ export {
   PROVIDER_DISPLAY_NAMES,
   type AiAdapterParams,
   type AiAdapterResult,
+  type AiChatTurn,
   type AiFilePayload,
   type AiUsageMetrics
 };
@@ -61,6 +63,9 @@ function resolveMaxOutputTokens(
   if (taskType === 'ai_detection') {
     return 2048;
   }
+  if (taskType === 'chat' || taskType === 'co_teacher') {
+    return 1200;
+  }
   return 4096;
 }
 
@@ -70,6 +75,9 @@ export function isFallbackEligibleError(err: AiServiceError): boolean {
     err.code === 'PROVIDER_OVERLOADED' ||
     err.code === 'QUOTA_EXCEEDED' ||
     err.code === 'MISSING_API_KEY' ||
+    err.code === 'EMPTY_AI_RESPONSE' ||
+    err.code === 'MODEL_NOT_FOUND' ||
+    err.code === 'INVALID_API_KEY' ||
     (err.code === 'AI_PROVIDER_ERROR' && err.statusCode >= 500)
   );
 }
@@ -85,7 +93,9 @@ export interface InvokeAiModelParams {
   taskType?: AiTaskType;
   operationName?: string;
   systemPrompt?: string;
+  dynamicSystemContext?: string | null;
   userPrompt?: string;
+  messages?: AiChatTurn[] | null;
   file?: AiFilePayload | null;
   files?: AiFilePayload[] | null;
   jsonSchema?: Record<string, unknown> | null;
@@ -93,6 +103,7 @@ export interface InvokeAiModelParams {
   temperature?: number;
   maxOutputTokens?: number | null;
   routeOverride?: { provider: AiProviderId; model: string } | null;
+  usePromptCache?: boolean;
 }
 
 export interface InvokeAiModelResult {
@@ -115,14 +126,17 @@ export async function invokeAiModel({
   taskType = 'evaluation',
   operationName = 'AiOperation',
   systemPrompt = '',
+  dynamicSystemContext = null,
   userPrompt = '',
+  messages = null,
   file = null,
   files = null,
   jsonSchema = null,
   schemaName = 'marking_report',
   temperature = 0.0,
   maxOutputTokens = null,
-  routeOverride = null
+  routeOverride = null,
+  usePromptCache = true
 }: InvokeAiModelParams): Promise<InvokeAiModelResult> {
   const resolved = await resolveTaskAiConfig(taskType);
   const hasOverride = Boolean(routeOverride && routeOverride.provider && routeOverride.model?.trim());
@@ -214,7 +228,9 @@ export async function invokeAiModel({
         baseUrl,
         model,
         systemPrompt,
+        dynamicSystemContext,
         userPrompt,
+        messages,
         file: resolvedFiles[0] ?? null,
         files: resolvedFiles,
         jsonSchema,
@@ -223,12 +239,24 @@ export async function invokeAiModel({
         maxOutputTokens: effectiveMaxTokens,
         timeoutMs: env.aiTimeoutMs,
         reasoningConfig,
-        extraConfig
+        extraConfig,
+        usePromptCache
       });
 
       const latencyMs = Date.now() - startedAt;
       const text = String(rawOutput.text || '').trim();
       const finishReason = rawOutput.finishReason || 'stop';
+
+      if (!text) {
+        throw new AiServiceError({
+          message: `Received empty response from ${providerLabel} (${model}) (finishReason=${finishReason}).`,
+          statusCode: 502,
+          code: 'EMPTY_AI_RESPONSE',
+          provider,
+          model,
+          taskType
+        });
+      }
 
       logger.info(
         { taskType, operationName, provider, model, finishReason, latencyMs },
@@ -247,6 +275,8 @@ export async function invokeAiModel({
           promptTokens: rawOutput.promptTokens,
           completionTokens: rawOutput.completionTokens,
           totalTokens: rawOutput.totalTokens,
+          cacheReadTokens: rawOutput.cacheReadTokens ?? null,
+          cacheWriteTokens: rawOutput.cacheWriteTokens ?? null,
           latencyMs
         }
       };
@@ -306,7 +336,9 @@ export async function invokeAiModel({
       baseUrl: fallback.baseUrl,
       model: fbModel,
       systemPrompt,
+      dynamicSystemContext,
       userPrompt,
+      messages,
       file: resolvedFiles[0] ?? null,
       files: resolvedFiles,
       jsonSchema,
@@ -315,12 +347,24 @@ export async function invokeAiModel({
       maxOutputTokens: fbMaxTokens,
       timeoutMs: env.aiTimeoutMs,
       reasoningConfig: null,
-      extraConfig: fallback.extraConfig
+      extraConfig: fallback.extraConfig,
+      usePromptCache
     });
 
     const latencyMs = Date.now() - fbStartedAt;
     const text = String(fbRaw.text || '').trim();
     const finishReason = fbRaw.finishReason || 'stop';
+
+    if (!text) {
+      throw new AiServiceError({
+        message: `Received empty response from ${fbLabel} (${fbModel}) (finishReason=${finishReason}).`,
+        statusCode: 502,
+        code: 'EMPTY_AI_RESPONSE',
+        provider: fbProvider,
+        model: fbModel,
+        taskType
+      });
+    }
 
     logger.info(
       {
@@ -352,6 +396,8 @@ export async function invokeAiModel({
         promptTokens: fbRaw.promptTokens,
         completionTokens: fbRaw.completionTokens,
         totalTokens: fbRaw.totalTokens,
+        cacheReadTokens: fbRaw.cacheReadTokens ?? null,
+        cacheWriteTokens: fbRaw.cacheWriteTokens ?? null,
         latencyMs
       }
     };

@@ -11,6 +11,8 @@ import React, {
 } from 'react';
 import type { AuthUserView, PublicInstructorView, RegisterRequest } from '@edumenai/shared';
 import {
+  CREDITS_UPDATED_EVENT,
+  SESSION_EXPIRED_EVENT,
   fetchAuthSession,
   loginAccount,
   logoutAccount,
@@ -19,6 +21,8 @@ import {
   type LoginAccountResult,
   type RegisterAccountResult
 } from '../../lib/api';
+import { clearStoredAdminKey } from '../../lib/admin-auth';
+import { clearAllClientCache } from '../../lib/client-cache';
 
 export interface AuthContextValue {
   user: AuthUserView | null;
@@ -56,19 +60,69 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
   const [session, setSession] = useState<AuthSessionPayload>(EMPTY_SESSION);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const mountedRef = useRef<boolean>(true);
+  const hasUserRef = useRef<boolean>(false);
+  const prevIdentityRef = useRef<string | null | undefined>(undefined);
+  const refreshInFlightRef = useRef<Promise<AuthUserView | null> | null>(null);
+  const syncInFlightRef = useRef<boolean>(false);
+  const syncQueuedRef = useRef<boolean>(false);
+  const lastFocusSyncRef = useRef<number>(0);
+
+  hasUserRef.current = Boolean(session.user);
+
+  const applySession = useCallback((next: AuthSessionPayload): void => {
+    const nextIdentity = next.user ? `${next.user.id}:${next.user.role}` : null;
+    if (prevIdentityRef.current !== undefined && prevIdentityRef.current !== nextIdentity) {
+      clearAllClientCache();
+      if (prevIdentityRef.current !== null) {
+        clearStoredAdminKey();
+      }
+    }
+    prevIdentityRef.current = nextIdentity;
+    setSession(next);
+  }, []);
 
   const refreshAuth = useCallback(async (): Promise<AuthUserView | null> => {
+    if (refreshInFlightRef.current) {
+      return refreshInFlightRef.current;
+    }
+    const task = (async (): Promise<AuthUserView | null> => {
+      try {
+        const next = await fetchAuthSession();
+        if (mountedRef.current) applySession(next);
+        return next.user;
+      } catch {
+        if (mountedRef.current) applySession(EMPTY_SESSION);
+        return null;
+      } finally {
+        refreshInFlightRef.current = null;
+        if (mountedRef.current) setIsLoading(false);
+      }
+    })();
+    refreshInFlightRef.current = task;
+    return task;
+  }, [applySession]);
+
+  const syncAuthSession = useCallback(async (): Promise<void> => {
+    if (syncInFlightRef.current) {
+      syncQueuedRef.current = true;
+      return;
+    }
+    syncInFlightRef.current = true;
     try {
       const next = await fetchAuthSession();
-      if (mountedRef.current) setSession(next);
-      return next.user;
+      if (mountedRef.current) {
+        applySession(next);
+      }
     } catch {
-      if (mountedRef.current) setSession(EMPTY_SESSION);
-      return null;
+      // Preserve current session state on transient sync errors
     } finally {
-      if (mountedRef.current) setIsLoading(false);
+      syncInFlightRef.current = false;
+      if (syncQueuedRef.current && mountedRef.current) {
+        syncQueuedRef.current = false;
+        void syncAuthSession();
+      }
     }
-  }, []);
+  }, [applySession]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -78,8 +132,48 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
     };
   }, [refreshAuth]);
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+
+    const handleCreditsUpdated = (): void => {
+      if (!hasUserRef.current) return;
+      void syncAuthSession();
+    };
+
+    const handleVisibilityOrFocus = (): void => {
+      if (!hasUserRef.current) return;
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
+        return;
+      }
+      const now = Date.now();
+      if (now - lastFocusSyncRef.current < 10_000) return;
+      lastFocusSyncRef.current = now;
+      void syncAuthSession();
+    };
+
+    const handleSessionExpired = (): void => {
+      void refreshAuth();
+    };
+
+    window.addEventListener(CREDITS_UPDATED_EVENT, handleCreditsUpdated);
+    window.addEventListener(SESSION_EXPIRED_EVENT, handleSessionExpired);
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    return () => {
+      window.removeEventListener(CREDITS_UPDATED_EVENT, handleCreditsUpdated);
+      window.removeEventListener(SESSION_EXPIRED_EVENT, handleSessionExpired);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+    };
+  }, [refreshAuth, syncAuthSession]);
+
   const completeAuthSession = useCallback(
     (user: AuthUserView): void => {
+      const nextIdentity = `${user.id}:${user.role}`;
+      if (prevIdentityRef.current !== nextIdentity) {
+        clearAllClientCache();
+        prevIdentityRef.current = nextIdentity;
+      }
       setSession((prev) => ({ ...prev, user }));
       void refreshAuth();
     },
@@ -112,9 +206,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
     try {
       await logoutAccount();
     } finally {
-      setSession(EMPTY_SESSION);
+      clearStoredAdminKey();
+      clearAllClientCache();
+      applySession(EMPTY_SESSION);
     }
-  }, []);
+  }, [applySession]);
 
   const setUnreadNotificationCount = useCallback((count: number): void => {
     setSession((prev) => ({ ...prev, unreadNotificationCount: Math.max(0, count) }));

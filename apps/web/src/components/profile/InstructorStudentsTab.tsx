@@ -114,7 +114,7 @@ export function InstructorStudentsTab({
       {error ? <Banner kind="error">{error}</Banner> : null}
 
       {/* Pending Requests queue */}
-      <section className="glass-panel space-y-4 p-5 sm:p-6" aria-label="Pending enrollment requests">
+      <section className="glass-panel space-y-4 p-4 sm:p-6" aria-label="Pending enrollment requests">
         <SectionTitle
           title="Pending Requests"
           description="Review students who have requested to connect with you."
@@ -191,7 +191,7 @@ export function InstructorStudentsTab({
       </section>
 
       {/* Approved Student Roster */}
-      <section className="glass-panel space-y-4 p-5 sm:p-6" aria-label="Approved student roster">
+      <section className="glass-panel space-y-4 p-4 sm:p-6" aria-label="Approved student roster">
         <SectionTitle
           title="Approved Student Roster"
           description="Contact and classroom information for your active students."
@@ -341,41 +341,41 @@ export function InstructorStudentsTab({
                     </div>
 
                     <dl className="grid grid-cols-2 gap-x-3 gap-y-2 text-xs">
-                      <div>
+                      <div className="min-w-0">
                         <dt className="font-semibold uppercase tracking-wide text-zinc-400">
                           School
                         </dt>
-                        <dd className="text-zinc-700">{orDash(item.student?.school)}</dd>
+                        <dd className="break-words text-zinc-700">{orDash(item.student?.school)}</dd>
                       </div>
-                      <div>
+                      <div className="min-w-0">
                         <dt className="font-semibold uppercase tracking-wide text-zinc-400">
                           Class
                         </dt>
-                        <dd className="text-zinc-700">{orDash(item.student?.className)}</dd>
+                        <dd className="break-words text-zinc-700">{orDash(item.student?.className)}</dd>
                       </div>
-                      <div>
+                      <div className="min-w-0">
                         <dt className="font-semibold uppercase tracking-wide text-zinc-400">
                           Phone
                         </dt>
-                        <dd className="text-zinc-700">{orDash(item.student?.phone)}</dd>
+                        <dd className="break-words text-zinc-700">{orDash(item.student?.phone)}</dd>
                       </div>
-                      <div>
+                      <div className="min-w-0">
                         <dt className="font-semibold uppercase tracking-wide text-zinc-400">
                           Telegram ID
                         </dt>
-                        <dd className="text-zinc-700">{orDash(item.student?.telegramId)}</dd>
+                        <dd className="break-words text-zinc-700">{orDash(item.student?.telegramId)}</dd>
                       </div>
-                      <div>
+                      <div className="min-w-0">
                         <dt className="font-semibold uppercase tracking-wide text-zinc-400">
                           Parent Phone
                         </dt>
-                        <dd className="text-zinc-700">{orDash(item.student?.parentPhone)}</dd>
+                        <dd className="break-words text-zinc-700">{orDash(item.student?.parentPhone)}</dd>
                       </div>
-                      <div className="col-span-2">
+                      <div className="col-span-2 min-w-0">
                         <dt className="font-semibold uppercase tracking-wide text-zinc-400">
                           Parent Telegram ID
                         </dt>
-                        <dd className="text-zinc-700">{orDash(item.student?.parentTelegramId)}</dd>
+                        <dd className="break-words text-zinc-700">{orDash(item.student?.parentTelegramId)}</dd>
                       </div>
                     </dl>
 

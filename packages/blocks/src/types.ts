@@ -1,6 +1,11 @@
 import type React from 'react';
 import type { z } from 'zod';
-import type { AiTaskType, TemplateBlock, TranscriptionMeta } from '@edumenai/shared';
+import type {
+  AiTaskType,
+  InteractiveAttemptResponse,
+  TemplateBlock,
+  TranscriptionMeta
+} from '@edumenai/shared';
 
 export type BlockFormValues = Record<string, unknown>;
 export type BlockFieldErrors = Record<string, string>;
@@ -41,6 +46,15 @@ export interface BlockRuntimeContext {
   exerciseTitle: string;
   totalMarks: number;
   promptMeta: PublicPromptMeta[];
+  interactiveState?: InteractiveAttemptResponse | null;
+  isComprehension?: boolean;
+  interactiveProgress?: { done: number; total: number; missingNums: string[] };
+  confirmInteractiveSubmit?: boolean;
+  onCancelInteractiveSubmit?: () => void;
+  onConfirmInteractiveSubmit?: () => Promise<void>;
+  audioBaseUrl?: string;
+  onRetryInference?: (questionId: string, answer: string) => Promise<void>;
+  retryingQuestionId?: string | null;
 }
 
 export interface BlockDefinition {

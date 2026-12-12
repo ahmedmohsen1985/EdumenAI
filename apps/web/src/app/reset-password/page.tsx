@@ -7,6 +7,7 @@ import { CheckCircle2, KeyRound, Loader2 } from 'lucide-react';
 import { resetPassword } from '../../lib/api';
 import { validateStrongPassword } from '../../lib/validation';
 import { PasswordStrengthMeter } from '../../components/auth/PasswordStrengthMeter';
+import { BrandLogo } from '../../components/BrandLogo';
 import { PageEntrance } from '../../components/ui/MotionPrimitives';
 
 function ResetPasswordForm(): React.ReactElement {
@@ -55,7 +56,10 @@ function ResetPasswordForm(): React.ReactElement {
     <PageEntrance className="mx-auto w-full max-w-md px-4 py-12 sm:py-16">
       <div className="glass-panel-strong p-6 sm:p-8">
         <div className="mb-6">
-          <h1 className="text-2xl font-bold tracking-tight text-zinc-900">Set a new password</h1>
+          <div className="mb-5 flex justify-center">
+            <BrandLogo size="lg" />
+          </div>
+          <h1 className="text-2xl font-bold tracking-tight text-brand-navy">Set a new password</h1>
           <p className="mt-1 text-sm text-zinc-600">Choose a strong password of at least 8 characters.</p>
         </div>
 
@@ -139,7 +143,7 @@ function ResetPasswordForm(): React.ReactElement {
         <p className="mt-6 text-center text-sm">
           <Link
             href="/login"
-            className="font-semibold text-zinc-700 underline-offset-4 hover:text-zinc-900 hover:underline"
+            className="font-semibold text-brand-navy underline-offset-4 hover:text-brand-goldHover hover:underline"
           >
             Back to sign in
           </Link>

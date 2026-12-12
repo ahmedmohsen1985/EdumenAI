@@ -1,8 +1,10 @@
 import { z } from 'zod';
+import { InteractivePersistedReportSchema } from './comprehension.schema.js';
 import { IntegrityLogSchema } from './credits.schema.js';
 import { AiDetectionReportViewSchema } from './integrity.schema.js';
 import { MarkingReportSchema } from './marking-report.schema.js';
 import { UniversalPaperGradingResultSchema } from './paper-grader.schema.js';
+import { ExerciseSkillSchema } from './template.schema.js';
 import { TranscriptionSchema } from './transcription.schema.js';
 
 /**
@@ -48,6 +50,23 @@ export const MediaAttachmentSchema = z.object({
 });
 export type MediaAttachment = z.infer<typeof MediaAttachmentSchema>;
 
+export type WritingExerciseKind =
+  | 'EX1_PHOTO'
+  | 'EX2_SHORT'
+  | 'EX3_INFORMAL'
+  | 'EX3_REPORT'
+  | 'EX4_ARTICLE'
+  | 'UNKNOWN';
+
+export interface WritingMismatchWarning {
+  expectedKind: WritingExerciseKind;
+  expectedLabel: string;
+  detectedKind: WritingExerciseKind;
+  detectedLabel: string;
+  source: 'task' | 'response';
+  reason: string;
+}
+
 export const EvaluateRequestSchema = z
   .object({
     student: StudentInfoSchema,
@@ -62,7 +81,8 @@ export const EvaluateRequestSchema = z
     telegramTargetIds: z.array(z.string()).optional(),
     instructorId: z.string().min(1).nullable().optional(),
     integrityLog: IntegrityLogSchema.optional(),
-    mediaAttachments: z.array(MediaAttachmentSchema).max(4).optional()
+    mediaAttachments: z.array(MediaAttachmentSchema).max(4).optional(),
+    confirmWritingMismatch: z.boolean().optional()
   })
   .superRefine((val, ctx) => {
     if (
@@ -109,6 +129,7 @@ export const PersistedReportSchema = z.object({
   exerciseOwnerId: z.string().nullable().optional(),
   exerciseCode: z.string(),
   exerciseTitle: z.string().optional(),
+  exerciseSkill: ExerciseSkillSchema.optional(),
   promptVersion: z.number().int(),
   studentName: z.string(),
   studentClass: z.string().nullable(),
@@ -127,6 +148,7 @@ export const PersistedReportSchema = z.object({
   errors: MarkingReportSchema.shape.errors,
   contentFeedback: z.array(z.string()),
   correctedVersion: z.string(),
+  interactiveReport: InteractivePersistedReportSchema.nullable().optional(),
   paperGradingResult: UniversalPaperGradingResultSchema.nullable().optional(),
   hasMarkedPdf: z.boolean().optional(),
   provider: z.string().nullable(),

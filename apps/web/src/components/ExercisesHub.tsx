@@ -201,7 +201,7 @@ export function ExercisesHub(): React.ReactElement {
               layoutId="skill-tab-pill"
               isActive={isSelected}
               onClick={() => setActiveSkill(tab.id)}
-              className="w-full justify-between py-3 text-left"
+              className="w-full justify-between !px-2.5 py-3 text-left sm:!px-3.5"
             >
               <span className="flex items-center gap-2.5 text-sm font-semibold">
                 <Icon
@@ -313,7 +313,7 @@ export function ExercisesHub(): React.ReactElement {
               <StaggerCard key={ex.id} className="h-full">
                 <article className="glass-card flex h-full flex-col justify-between p-5">
                   <div>
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="glass-pill">
                         <SkillIcon className="h-3.5 w-3.5 text-zinc-500" />
                         {skillMeta.label}
@@ -328,9 +328,9 @@ export function ExercisesHub(): React.ReactElement {
 
                     <div className="mt-3 flex flex-wrap items-center gap-1.5">
                       {ex.owner ? (
-                        <span className="glass-pill">
-                          <UserCheck className="h-3 w-3 text-zinc-500" />
-                          By {ex.owner.name || 'Instructor'}
+                        <span className="glass-pill max-w-full">
+                          <UserCheck className="h-3 w-3 shrink-0 text-zinc-500" />
+                          <span className="truncate">By {ex.owner.name || 'Instructor'}</span>
                         </span>
                       ) : (
                         <span className="glass-pill">

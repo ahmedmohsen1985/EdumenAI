@@ -37,7 +37,11 @@ export const MARKING_JSON_SCHEMA = {
           original: { type: 'string', description: 'Original student text containing the error' },
           correction: { type: 'string', description: 'Corrected version of the error' },
           category: { type: 'string', description: 'Error type (Preposition, Punctuation, Grammar, etc.)' },
-          explanation: { type: 'string', description: "Simple A2-B1 explanation using the student's own example" }
+          explanation: {
+            type: 'string',
+            description:
+              "Simple A2-B1 one-sentence explanation clearly quoting the student's wrong text and the correct form in single quotes alongside the brief rule (e.g., \"You wrote 'don't', but 'the city' is singular so use 'doesn't'.\")"
+          }
         },
         required: ['original', 'correction', 'category', 'explanation']
       }
@@ -50,7 +54,7 @@ export const MARKING_JSON_SCHEMA = {
     corrected_version: {
       type: 'string',
       description:
-        'Full, complete polished student text covering 100% of the student draft from the first word to the very last concluding sentence without cutting off or stopping early. Highlight direct error corrections using plain <mark>word</mark> tags (yellow, no class attribute or quotes) and highlight optional suggested enhancements or extra phrasing ideas using plain <ins>phrase</ins> tags (sky blue, no class attribute or quotes). Never tag single letters.'
+        'Full, complete polished student text covering 100% of the student draft from the first word to the very last concluding sentence without cutting off or stopping early. Highlight direct error corrections using plain <mark>word</mark> tags (yellow, no class attribute or quotes) and, whenever Content is below full marks (content < content_max), include 1 to 3 concise, A2-B1 suggested detail or phrasing enhancements tied to content_feedback using plain <ins>phrase</ins> tags (sky blue, no class attribute or quotes). Never tag single letters.'
     }
   },
   required: ['marks', 'justification', 'errors', 'content_feedback', 'corrected_version']
@@ -67,12 +71,79 @@ function normalizePositiveInt(value: unknown, fallback: number): number {
   return Number.isFinite(num) && num >= 1 ? Math.floor(num) : fallback;
 }
 
+function normalizeNonNegativeInt(value: unknown): number | null {
+  if (value === undefined || value === null || value === '') return null;
+  const num = Number(value);
+  return Number.isFinite(num) && num >= 0 ? Math.floor(num) : null;
+}
+
+export function deriveDefaultMarkingSplit(totalMax: number): {
+  contentMax: number;
+  languageMax: number;
+} {
+  switch (totalMax) {
+    case 9:
+      return { contentMax: 6, languageMax: 3 };
+    case 12:
+      return { contentMax: 6, languageMax: 6 };
+    case 16:
+      return { contentMax: 8, languageMax: 8 };
+    case 23:
+      return { contentMax: 8, languageMax: 15 };
+    default: {
+      const contentMax = Math.max(1, Math.round(totalMax / 2));
+      const languageMax = Math.max(0, totalMax - contentMax);
+      return { contentMax, languageMax };
+    }
+  }
+}
+
+export function resolveDefaultMarkingLimits(
+  limits: Partial<MarkingMarksLimits> = {}
+): MarkingMarksLimits {
+  const explicitContent = normalizeNonNegativeInt(limits.contentMax);
+  const explicitLanguage = normalizeNonNegativeInt(limits.languageMax);
+  const explicitTotal =
+    limits.totalMax !== undefined && limits.totalMax !== null
+      ? normalizePositiveInt(limits.totalMax, 0) || null
+      : null;
+
+  if (explicitContent !== null && explicitLanguage !== null) {
+    const totalMax = explicitTotal ?? Math.max(1, explicitContent + explicitLanguage);
+    return {
+      contentMax: Math.min(explicitContent, totalMax),
+      languageMax: Math.min(explicitLanguage, totalMax),
+      totalMax
+    };
+  }
+
+  if (explicitTotal !== null) {
+    const split = deriveDefaultMarkingSplit(explicitTotal);
+    const contentMax =
+      explicitContent !== null
+        ? Math.min(explicitContent, explicitTotal)
+        : explicitLanguage !== null
+          ? Math.max(0, explicitTotal - Math.min(explicitLanguage, explicitTotal))
+          : split.contentMax;
+    const languageMax =
+      explicitLanguage !== null
+        ? Math.min(explicitLanguage, explicitTotal)
+        : explicitContent !== null
+          ? Math.max(0, explicitTotal - contentMax)
+          : split.languageMax;
+    return { contentMax, languageMax, totalMax: explicitTotal };
+  }
+
+  const contentMax = explicitContent ?? 8;
+  const languageMax = explicitLanguage ?? 15;
+  const totalMax = Math.max(1, contentMax + languageMax);
+  return { contentMax, languageMax, totalMax };
+}
+
 export function buildMarkingJsonSchema(
   limits: Partial<MarkingMarksLimits> = {}
 ): Record<string, unknown> {
-  const contentMax = normalizePositiveInt(limits.contentMax, 8);
-  const languageMax = normalizePositiveInt(limits.languageMax, 15);
-  const totalMax = normalizePositiveInt(limits.totalMax, contentMax + languageMax);
+  const { contentMax, languageMax, totalMax } = resolveDefaultMarkingLimits(limits);
 
   return {
     type: 'object',
@@ -115,7 +186,11 @@ export function buildMarkingJsonSchema(
             original: { type: 'string', description: 'Original student text containing the error' },
             correction: { type: 'string', description: 'Corrected version of the error' },
             category: { type: 'string', description: 'Error type (Preposition, Punctuation, Grammar, etc.)' },
-            explanation: { type: 'string', description: "Simple A2-B1 explanation using the student's own example" }
+            explanation: {
+              type: 'string',
+              description:
+                "Simple A2-B1 one-sentence explanation clearly quoting the student's wrong text and the correct form in single quotes alongside the brief rule (e.g., \"You wrote 'don't', but 'the city' is singular so use 'doesn't'.\")"
+            }
           },
           required: ['original', 'correction', 'category', 'explanation']
         }
@@ -128,7 +203,7 @@ export function buildMarkingJsonSchema(
       corrected_version: {
         type: 'string',
         description:
-        'Full, complete polished student text covering 100% of the student draft from the first word to the very last concluding sentence without cutting off or stopping early. Highlight direct error corrections using plain <mark>word</mark> tags (yellow, no class attribute or quotes) and highlight optional suggested enhancements or extra phrasing ideas using plain <ins>phrase</ins> tags (sky blue, no class attribute or quotes). Never tag single letters.'
+          'Full, complete polished student text covering 100% of the student draft from the first word to the very last concluding sentence without cutting off or stopping early. Highlight direct error corrections using plain <mark>word</mark> tags (yellow, no class attribute or quotes) and, whenever Content is below full marks (content < content_max), include 1 to 3 concise, A2-B1 suggested detail or phrasing enhancements tied to content_feedback using plain <ins>phrase</ins> tags (sky blue, no class attribute or quotes). Never tag single letters.'
       }
     },
     required: ['marks', 'justification', 'errors', 'content_feedback', 'corrected_version']
@@ -173,7 +248,8 @@ export const TRANSCRIPTION_JSON_SCHEMA = {
     },
     transcription: {
       type: 'string',
-      description: 'Complete verbatim transcription across all pages, merging continuing sentences smoothly across page breaks, keeping genuine errors while decoding messy penmanship accurately and omitting crossed-out text.'
+      description:
+        'Complete verbatim transcription across all pages. Separate every distinct or indented handwritten paragraph with a blank line (\\n\\n); NEVER merge separate paragraphs into one block. Only join text across a page break when the bottom of one page clearly continues mid-sentence without indentation onto the next page. Keep genuine spelling/grammar/punctuation/case errors verbatim, decode messy penmanship accurately, and omit crossed-out text.'
     }
   },
   required: ['pages_detected', 'writer_handwriting_profile', 'genuine_spelling_errors', 'transcription']

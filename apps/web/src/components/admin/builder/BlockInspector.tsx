@@ -20,12 +20,15 @@ import {
   Wand2,
   X
 } from 'lucide-react';
+import { ComprehensionSectionInspector } from './ComprehensionSectionInspector';
+import { ListeningAudioInspector } from './ListeningAudioInspector';
 
 interface BlockInspectorProps {
   block: TemplateBlock | null;
   allBlocks: TemplateBlock[];
   promptEntries: PromptEntry[];
   telegramTargets: TelegramTargetView[];
+  mode?: 'admin' | 'instructor';
   onChangeBlock: (updated: TemplateBlock) => void;
 }
 
@@ -198,6 +201,7 @@ export function BlockInspector({
   allBlocks,
   promptEntries,
   telegramTargets,
+  mode = 'admin',
   onChangeBlock
 }: BlockInspectorProps): React.ReactElement {
   const existingSections = useMemo(() => {
@@ -221,6 +225,14 @@ export function BlockInspector({
 
   const evaluationBlocks = useMemo(
     () => allBlocks.filter((b) => b.type === 'examiner_evaluation'),
+    [allBlocks]
+  );
+
+  const isComprehensionTemplate = useMemo(
+    () =>
+      allBlocks.some(
+        (b) => b.type === 'comprehension_section' || b.type === 'listening_audio_player'
+      ),
     [allBlocks]
   );
 
@@ -302,22 +314,26 @@ export function BlockInspector({
   const boolProp = (key: string, fallback = false): boolean =>
     typeof block.props?.[key] === 'boolean' ? Boolean(block.props[key]) : fallback;
 
-  const isFieldKeyBlock = !['richtext', 'examiner_evaluation', 'action_button'].includes(
-    block.type
-  );
+  const isFieldKeyBlock = ![
+    'richtext',
+    'examiner_evaluation',
+    'action_button',
+    'listening_audio_player',
+    'comprehension_section'
+  ].includes(block.type);
 
   const sectionListId = `sections-${block.id}`;
 
   return (
     <aside className="glass-panel space-y-5 rounded-2xl p-4">
       <div className="border-b border-zinc-200/70 pb-3">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-bold tracking-tight text-zinc-900">Block Inspector</h2>
           <span className="rounded-md border border-zinc-200/80 bg-white/80 px-2 py-0.5 font-mono text-[11px] font-semibold text-zinc-700">
             {block.type}
           </span>
         </div>
-        <p className="mt-0.5 font-mono text-[11px] text-zinc-400">id: {block.id}</p>
+        <p className="mt-0.5 break-all font-mono text-[11px] text-zinc-400">id: {block.id}</p>
       </div>
 
       {/* Universal Properties */}
@@ -729,38 +745,51 @@ export function BlockInspector({
             />
           </div>
 
-          <div className="grid grid-cols-3 gap-2">
+          {isComprehensionTemplate ? (
             <div className="space-y-1">
-              <label className="block text-[11px] font-semibold text-zinc-700">Total</label>
+              <label className="block text-[11px] font-semibold text-zinc-700">Total Marks</label>
               <input
                 type="number"
                 min={1}
-                value={numProp('totalMarks', '23')}
-                onChange={(e) => updateProp('totalMarks', Number(e.target.value) || 23)}
+                value={numProp('totalMarks', '40')}
+                onChange={(e) => updateProp('totalMarks', Number(e.target.value) || 40)}
                 className="glass-input w-full !px-2.5 !py-1.5 !text-xs"
               />
             </div>
-            <div className="space-y-1">
-              <label className="block text-[11px] font-semibold text-zinc-700">Content</label>
-              <input
-                type="number"
-                min={1}
-                value={numProp('contentMax', '8')}
-                onChange={(e) => updateProp('contentMax', Number(e.target.value) || 8)}
-                className="glass-input w-full !px-2.5 !py-1.5 !text-xs"
-              />
+          ) : (
+            <div className="grid grid-cols-3 gap-2">
+              <div className="space-y-1">
+                <label className="block text-[11px] font-semibold text-zinc-700">Total</label>
+                <input
+                  type="number"
+                  min={1}
+                  value={numProp('totalMarks', '23')}
+                  onChange={(e) => updateProp('totalMarks', Number(e.target.value) || 23)}
+                  className="glass-input w-full !px-2.5 !py-1.5 !text-xs"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="block text-[11px] font-semibold text-zinc-700">Content</label>
+                <input
+                  type="number"
+                  min={1}
+                  value={numProp('contentMax', '8')}
+                  onChange={(e) => updateProp('contentMax', Number(e.target.value) || 8)}
+                  className="glass-input w-full !px-2.5 !py-1.5 !text-xs"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="block text-[11px] font-semibold text-zinc-700">Language</label>
+                <input
+                  type="number"
+                  min={1}
+                  value={numProp('languageMax', '15')}
+                  onChange={(e) => updateProp('languageMax', Number(e.target.value) || 15)}
+                  className="glass-input w-full !px-2.5 !py-1.5 !text-xs"
+                />
+              </div>
             </div>
-            <div className="space-y-1">
-              <label className="block text-[11px] font-semibold text-zinc-700">Language</label>
-              <input
-                type="number"
-                min={1}
-                value={numProp('languageMax', '15')}
-                onChange={(e) => updateProp('languageMax', Number(e.target.value) || 15)}
-                className="glass-input w-full !px-2.5 !py-1.5 !text-xs"
-              />
-            </div>
-          </div>
+          )}
 
           {/* Prompt Keys Multi-Select */}
           {(() => {
@@ -777,7 +806,7 @@ export function BlockInspector({
 
                 {missingKeys.length > 0 && (
                   <div className="space-y-2 rounded-xl border border-amber-300/85 bg-amber-50/90 p-2.5 text-amber-950 backdrop-blur-sm">
-                    <div className="flex items-start justify-between gap-2">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
                       <div className="flex items-center gap-1.5 text-[11px] font-bold">
                         <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600" />
                         <span>
@@ -804,9 +833,9 @@ export function BlockInspector({
                       {missingKeys.map((missingKey) => (
                         <span
                           key={missingKey}
-                          className="inline-flex items-center gap-1 rounded-md border border-amber-300/80 bg-white/85 px-2 py-0.5 font-mono text-[10px] font-semibold text-amber-900"
+                          className="inline-flex max-w-full items-center gap-1 rounded-md border border-amber-300/80 bg-white/85 px-2 py-0.5 font-mono text-[10px] font-semibold text-amber-900"
                         >
-                          <span>{missingKey}</span>
+                          <span className="break-all">{missingKey}</span>
                           <button
                             type="button"
                             aria-label={`Remove missing prompt key ${missingKey}`}
@@ -867,58 +896,71 @@ export function BlockInspector({
                     evaluation prompts, then link them here.
                   </p>
                 )}
+
+                {isComprehensionTemplate && (
+                  <p className="text-[11px] leading-relaxed text-zinc-500">
+                    Linked prompts apply as examiner standardisation guidance alongside per-question
+                    mark schemes, while keeping strict JSON scoring and 2-try inference protection
+                    intact.
+                  </p>
+                )}
               </div>
             );
           })()}
 
-          {/* Input Field Map */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <label className="text-xs font-semibold text-zinc-700">Input Field Mapping</label>
-              <button
-                type="button"
-                onClick={() =>
-                  updateBinding('inputFieldMap', inferInputFieldMapFromCanvas(allBlocks))
-                }
-                className="glass-btn-secondary !inline-flex !items-center !gap-1 !rounded-lg !px-2.5 !py-1 !text-[11px]"
-              >
-                <Wand2 className="h-3 w-3" />
-                Auto-Wire from Canvas
-              </button>
-            </div>
-            <div className="space-y-2 rounded-xl border border-white/80 bg-white/60 p-2.5 backdrop-blur-sm">
-              {FIELD_MAP_KEYS.map((item) => {
-                const map = block.bindings?.inputFieldMap ?? {};
-                return (
-                  <div key={item.key} className="grid grid-cols-2 items-center gap-2">
-                    <span className="truncate text-[11px] font-medium text-zinc-600">
-                      {item.label}
-                    </span>
-                    <select
-                      value={map[item.key] ?? ''}
-                      onChange={(e) => {
-                        const nextMap = { ...map };
-                        if (e.target.value) {
-                          nextMap[item.key] = e.target.value;
-                        } else {
-                          delete nextMap[item.key];
-                        }
-                        updateBinding('inputFieldMap', nextMap);
-                      }}
-                      className="glass-input !rounded-lg !px-2 !py-1 !text-[11px]"
+          {/* Input Field Map (Writing templates only) */}
+          {!isComprehensionTemplate && (
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="text-xs font-semibold text-zinc-700">Input Field Mapping</label>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateBinding('inputFieldMap', inferInputFieldMapFromCanvas(allBlocks))
+                  }
+                  className="glass-btn-secondary !inline-flex !items-center !gap-1 !rounded-lg !px-2.5 !py-1 !text-[11px]"
+                >
+                  <Wand2 className="h-3 w-3" />
+                  Auto-Wire from Canvas
+                </button>
+              </div>
+              <div className="space-y-2 rounded-xl border border-white/80 bg-white/60 p-2.5 backdrop-blur-sm">
+                {FIELD_MAP_KEYS.map((item) => {
+                  const map = block.bindings?.inputFieldMap ?? {};
+                  return (
+                    <div
+                      key={item.key}
+                      className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 sm:items-center sm:gap-2"
                     >
-                      <option value="">(Auto fallback)</option>
-                      {canvasFieldKeys.map((fk) => (
-                        <option key={fk.fieldKey} value={fk.fieldKey}>
-                          {fk.fieldKey}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                );
-              })}
+                      <span className="truncate text-[11px] font-medium text-zinc-600">
+                        {item.label}
+                      </span>
+                      <select
+                        value={map[item.key] ?? ''}
+                        onChange={(e) => {
+                          const nextMap = { ...map };
+                          if (e.target.value) {
+                            nextMap[item.key] = e.target.value;
+                          } else {
+                            delete nextMap[item.key];
+                          }
+                          updateBinding('inputFieldMap', nextMap);
+                        }}
+                        className="glass-input w-full min-w-0 !rounded-lg !px-2 !py-1 !text-[11px]"
+                      >
+                        <option value="">(Auto fallback)</option>
+                        {canvasFieldKeys.map((fk) => (
+                          <option key={fk.fieldKey} value={fk.fieldKey}>
+                            {fk.fieldKey}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
-          </div>
+          )}
 
           {/* Delivery & Telegram Targets */}
           <div className="space-y-2">
@@ -1120,8 +1162,8 @@ export function BlockInspector({
                       className="max-h-36 w-full object-contain"
                     />
                   </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="truncate text-[11px] font-medium text-zinc-600">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="min-w-0 truncate text-[11px] font-medium text-zinc-600">
                       {presetName}
                     </span>
                     <button
@@ -1198,7 +1240,34 @@ export function BlockInspector({
               ))}
             </select>
           </div>
+          {isComprehensionTemplate && (
+            <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-zinc-700">
+              <input
+                type="checkbox"
+                checked={block.props?.sticky !== false}
+                onChange={(e) => updateProp('sticky', e.target.checked)}
+                className="h-3.5 w-3.5 rounded border-zinc-300 text-zinc-900"
+              />
+              Pin as Sticky Bottom Bar (with answer progress)
+            </label>
+          )}
         </div>
+      )}
+
+      {block.type === 'listening_audio_player' && (
+        <ListeningAudioInspector
+          block={block}
+          allBlocks={allBlocks}
+          mode={mode}
+          onChangeBlock={onChangeBlock}
+        />
+      )}
+
+      {block.type === 'comprehension_section' && (
+        <ComprehensionSectionInspector
+          block={block}
+          onChangeBlock={onChangeBlock}
+        />
       )}
     </aside>
   );

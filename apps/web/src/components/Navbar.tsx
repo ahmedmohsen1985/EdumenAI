@@ -10,21 +10,26 @@ import {
   BookOpen,
   CheckCheck,
   ChevronDown,
+  Coins,
   FileText,
   GraduationCap,
   Loader2,
   LogOut,
+  Menu,
   Settings,
   Sparkles,
-  User
+  User,
+  X
 } from 'lucide-react';
 import {
   fetchNotifications,
   markAllNotificationsRead,
   markNotificationRead
 } from '../lib/api';
+import { getSiteContainerMaxWidth } from '../lib/layout-width';
 import { useAuth } from './auth/AuthProvider';
 import { getFirstName, getInitials, sanitizeNextPath } from './auth/auth-utils';
+import { BrandLogo } from './BrandLogo';
 import { SPRING_SNAPPY, SlidingTabButton } from './ui/MotionPrimitives';
 
 interface NavLinkItem {
@@ -42,6 +47,12 @@ const NAV_LINKS: NavLinkItem[] = [
     label: 'Exercises',
     matchPrefix: '/exercises',
     icon: BookOpen
+  },
+  {
+    href: '/co-teacher',
+    label: 'Co-Teacher',
+    matchPrefix: '/co-teacher',
+    icon: Sparkles
   },
   {
     href: '/reports',
@@ -94,6 +105,7 @@ export function Navbar(): React.ReactElement {
   const {
     user,
     isLoading: authLoading,
+    isLowCredit,
     unreadNotificationCount,
     setUnreadNotificationCount,
     logout
@@ -101,14 +113,42 @@ export function Navbar(): React.ReactElement {
 
   const [notifOpen, setNotifOpen] = useState<boolean>(false);
   const [accountOpen, setAccountOpen] = useState<boolean>(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
   const [notifications, setNotifications] = useState<NotificationView[]>([]);
   const [notifLoading, setNotifLoading] = useState<boolean>(false);
   const [notifError, setNotifError] = useState<string | null>(null);
   const [markingAll, setMarkingAll] = useState<boolean>(false);
   const [signingOut, setSigningOut] = useState<boolean>(false);
+  const [creditDelta, setCreditDelta] = useState<{ amount: number; key: number } | null>(null);
 
   const notifRef = useRef<HTMLDivElement | null>(null);
   const accountRef = useRef<HTMLDivElement | null>(null);
+  const mobileMenuRef = useRef<HTMLElement | null>(null);
+  const mobileMenuButtonRef = useRef<HTMLButtonElement | null>(null);
+  const prevBalanceRef = useRef<{ userId: string; balance: number } | null>(null);
+
+  useEffect(() => {
+    if (!user) {
+      prevBalanceRef.current = null;
+      setCreditDelta(null);
+      return;
+    }
+
+    const prev = prevBalanceRef.current;
+    prevBalanceRef.current = { userId: user.id, balance: user.creditBalance };
+
+    if (prev && prev.userId === user.id && prev.balance !== user.creditBalance) {
+      const delta = user.creditBalance - prev.balance;
+      setCreditDelta({ amount: delta, key: Date.now() });
+      const timer = setTimeout(() => {
+        setCreditDelta(null);
+      }, 2600);
+      return () => {
+        clearTimeout(timer);
+      };
+    }
+    return undefined;
+  }, [user]);
 
   const isActiveInstructor =
     user?.role === 'INSTRUCTOR' && user.accountStatus === 'ACTIVE';
@@ -123,15 +163,16 @@ export function Navbar(): React.ReactElement {
     [isActiveInstructor, user?.role]
   );
 
-  // Close popovers on navigation
+  // Close popovers and mobile menu on navigation
   useEffect(() => {
     setNotifOpen(false);
     setAccountOpen(false);
+    setMobileMenuOpen(false);
   }, [pathname]);
 
-  // Close popovers on outside click or Escape
+  // Close popovers and mobile menu on outside click or Escape
   useEffect(() => {
-    if (!notifOpen && !accountOpen) return undefined;
+    if (!notifOpen && !accountOpen && !mobileMenuOpen) return undefined;
 
     const handlePointerDown = (event: MouseEvent): void => {
       const target = event.target as Node | null;
@@ -141,12 +182,21 @@ export function Navbar(): React.ReactElement {
       if (accountOpen && accountRef.current && target && !accountRef.current.contains(target)) {
         setAccountOpen(false);
       }
+      if (
+        mobileMenuOpen &&
+        target &&
+        (!mobileMenuRef.current || !mobileMenuRef.current.contains(target)) &&
+        (!mobileMenuButtonRef.current || !mobileMenuButtonRef.current.contains(target))
+      ) {
+        setMobileMenuOpen(false);
+      }
     };
 
     const handleKeyDown = (event: KeyboardEvent): void => {
       if (event.key === 'Escape') {
         setNotifOpen(false);
         setAccountOpen(false);
+        setMobileMenuOpen(false);
       }
     };
 
@@ -156,7 +206,7 @@ export function Navbar(): React.ReactElement {
       document.removeEventListener('mousedown', handlePointerDown);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [accountOpen, notifOpen]);
+  }, [accountOpen, mobileMenuOpen, notifOpen]);
 
   const loadNotifications = useCallback(async () => {
     setNotifLoading(true);
@@ -175,6 +225,7 @@ export function Navbar(): React.ReactElement {
   const handleToggleNotifications = (): void => {
     const nextOpen = !notifOpen;
     setAccountOpen(false);
+    setMobileMenuOpen(false);
     setNotifOpen(nextOpen);
     if (nextOpen) {
       void loadNotifications();
@@ -226,26 +277,28 @@ export function Navbar(): React.ReactElement {
 
   const unreadBadgeText = unreadNotificationCount > 99 ? '99+' : String(unreadNotificationCount);
 
+  const containerMaxWidth = getSiteContainerMaxWidth(pathname);
+
   return (
-    <header className="sticky top-0 z-40 px-3 pt-3 sm:px-6 print:hidden">
-      <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 rounded-2xl border border-white/80 bg-white/70 px-3 py-2 shadow-glass ring-1 ring-zinc-900/[0.05] backdrop-blur-2xl sm:px-4">
+    <header className="sticky top-0 z-40 px-3 pt-2.5 sm:px-6 sm:pt-3 print:hidden">
+      <div
+        className={`relative z-0 mx-auto flex ${containerMaxWidth} items-center justify-between gap-2 px-2.5 py-2 transition-[max-width] duration-200 sm:px-4`}
+      >
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 -z-10 rounded-2xl border border-brand-gold/20 bg-white/75 shadow-glass ring-1 ring-brand-navy/[0.05] backdrop-blur-2xl"
+        />
         {/* Brand */}
-        <Link href="/" className="group flex shrink-0 items-center gap-2.5">
-          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-zinc-900 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.2),0_6px_14px_-6px_rgba(15,17,21,0.5)] transition-transform duration-300 group-hover:rotate-6 group-hover:scale-105">
-            <Sparkles className="h-[18px] w-[18px]" />
-          </span>
-          <div className="leading-tight">
-            <div className="text-base font-extrabold tracking-tight text-zinc-900">
-              Edumen<span className="text-zinc-500">AI</span>
-            </div>
-            <div className="hidden text-[11px] font-medium text-zinc-500 md:block">
-              Oxford AQA Assessment Platform
-            </div>
-          </div>
+        <Link
+          href="/"
+          aria-label="EdumenAI Home"
+          className="group flex shrink-0 items-center rounded-xl py-0.5 transition-opacity duration-200 hover:opacity-90 focus:outline-none focus-visible:ring-4 focus-visible:ring-brand-gold/30"
+        >
+          <BrandLogo size="md" />
         </Link>
 
-        {/* Center Navigation */}
-        <nav className="flex items-center gap-1" aria-label="Main navigation">
+        {/* Center Navigation (Desktop lg+) */}
+        <nav className="hidden items-center gap-1 lg:flex" aria-label="Main navigation">
           {visibleLinks.map((item) => {
             const Icon = item.icon;
             const isActive =
@@ -261,36 +314,92 @@ export function Navbar(): React.ReactElement {
                 isActive={isActive}
               >
                 <Icon className="h-4 w-4" />
-                <span className="hidden sm:inline">{item.label}</span>
+                <span>{item.label}</span>
               </SlidingTabButton>
             );
           })}
         </nav>
 
-        {/* Right Controls: Auth / Notifications / Account */}
+        {/* Right Controls: Auth / Notifications / Account / Mobile Menu */}
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
           {authLoading ? (
             <div
               aria-hidden="true"
-              className="h-9 w-24 animate-pulse rounded-xl bg-zinc-900/[0.06]"
+              className="h-8 w-20 animate-pulse rounded-xl bg-zinc-900/[0.06] sm:h-9 sm:w-24"
             />
           ) : !user ? (
             <>
               <Link
                 href="/login"
-                className="glass-btn-secondary !px-3 !py-2 !text-xs sm:!px-3.5 sm:!text-sm"
+                className="glass-btn-secondary !px-2.5 !py-1.5 !text-xs sm:!px-3.5 sm:!py-2 sm:!text-sm"
               >
                 Sign In
               </Link>
               <Link
                 href="/register"
-                className="glass-btn-primary !px-3 !py-2 !text-xs sm:!px-3.5 sm:!text-sm"
+                className="glass-btn-primary !px-2.5 !py-1.5 !text-xs sm:!px-3.5 sm:!py-2 sm:!text-sm"
               >
                 Get Started
               </Link>
             </>
           ) : (
             <>
+              {/* Live Credit Balance Pill */}
+              <Link
+                href="/profile"
+                title={`Credit balance: ${user.creditBalance.toLocaleString()} credits`}
+                aria-label={`Credit balance: ${user.creditBalance.toLocaleString()} credits`}
+                className={`relative flex h-8 items-center gap-1 rounded-xl border px-2 text-xs backdrop-blur-md transition-all duration-200 focus:outline-none focus-visible:ring-4 focus-visible:ring-zinc-900/15 sm:h-9 sm:gap-1.5 sm:px-2.5 ${
+                  creditDelta && creditDelta.amount > 0
+                    ? 'border-emerald-200 bg-emerald-50/95 text-emerald-900 ring-2 ring-emerald-500/20'
+                    : creditDelta && creditDelta.amount < 0
+                      ? 'border-zinc-300 bg-zinc-100/95 text-zinc-950 ring-2 ring-zinc-900/20'
+                      : isLowCredit && user.role !== 'ADMIN'
+                        ? user.creditBalance === 0
+                          ? 'border-rose-200 bg-rose-50/90 text-rose-900 ring-1 ring-rose-500/20 hover:bg-rose-50'
+                          : 'border-amber-200 bg-amber-50/90 text-amber-900 ring-1 ring-amber-500/20 hover:bg-amber-50'
+                        : 'border-white/90 bg-white/75 text-brand-navy ring-1 ring-brand-navy/[0.08] hover:border-brand-gold/40 hover:bg-white/95'
+                }`}
+              >
+                <Coins
+                  className={`h-3.5 w-3.5 shrink-0 ${
+                    creditDelta && creditDelta.amount > 0
+                      ? 'text-emerald-600'
+                      : isLowCredit && user.role !== 'ADMIN'
+                        ? user.creditBalance === 0
+                          ? 'text-rose-600'
+                          : 'text-amber-600'
+                        : 'text-brand-gold'
+                  }`}
+                />
+                <span className="font-bold tabular-nums">
+                  {user.creditBalance.toLocaleString()}
+                </span>
+                <span className="hidden text-[11px] font-medium text-zinc-500 md:inline">
+                  credits
+                </span>
+                <AnimatePresence>
+                  {creditDelta && (
+                    <motion.span
+                      key={creditDelta.key}
+                      initial={{ opacity: 0, y: -4, scale: 0.9 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: 4, scale: 0.9 }}
+                      transition={SPRING_SNAPPY}
+                      className={`ml-0.5 rounded-md border px-1.5 py-0.5 text-[10px] font-bold tabular-nums leading-none ${
+                        creditDelta.amount > 0
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                          : 'border-rose-200 bg-rose-50 text-rose-700'
+                      }`}
+                    >
+                      {creditDelta.amount > 0
+                        ? `+${creditDelta.amount.toLocaleString()}`
+                        : creditDelta.amount.toLocaleString()}
+                    </motion.span>
+                  )}
+                </AnimatePresence>
+              </Link>
+
               {/* Notification Bell */}
               <div ref={notifRef} className="relative">
                 <button
@@ -299,11 +408,11 @@ export function Navbar(): React.ReactElement {
                   aria-label="Notifications"
                   aria-expanded={notifOpen}
                   aria-haspopup="dialog"
-                  className="relative flex h-9 w-9 items-center justify-center rounded-xl border border-white/90 bg-white/70 text-zinc-700 ring-1 ring-zinc-900/[0.08] backdrop-blur-md transition-all duration-200 hover:bg-white/95 hover:text-zinc-950 focus:outline-none focus-visible:ring-4 focus-visible:ring-zinc-900/15"
+                  className="relative flex h-8 w-8 items-center justify-center rounded-xl border border-white/90 bg-white/70 text-zinc-700 ring-1 ring-zinc-900/[0.08] backdrop-blur-md transition-all duration-200 hover:bg-white/95 hover:text-zinc-950 focus:outline-none focus-visible:ring-4 focus-visible:ring-zinc-900/15 sm:h-9 sm:w-9"
                 >
                   <Bell className="h-4 w-4" />
                   {unreadNotificationCount > 0 && (
-                    <span className="absolute -right-1 -top-1 flex h-4 min-w-[1rem] items-center justify-center rounded-full bg-zinc-900 px-1 text-[10px] font-bold leading-none text-white ring-2 ring-white">
+                    <span className="absolute -right-1 -top-1 flex h-4 min-w-[1rem] items-center justify-center rounded-full bg-brand-navy px-1 text-[10px] font-bold leading-none text-white ring-2 ring-white">
                       {unreadBadgeText}
                     </span>
                   )}
@@ -319,7 +428,7 @@ export function Navbar(): React.ReactElement {
                       animate={{ opacity: 1, y: 0, scale: 1 }}
                       exit={{ opacity: 0, y: 6, scale: 0.97 }}
                       transition={SPRING_SNAPPY}
-                      className="glass-panel-strong absolute right-0 mt-2 w-80 overflow-hidden sm:w-96"
+                      className="glass-panel-strong fixed inset-x-3 top-[68px] z-50 overflow-hidden sm:absolute sm:inset-x-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-96"
                     >
                       <div className="flex items-center justify-between border-b border-zinc-900/[0.06] px-4 py-3">
                         <div className="flex items-center gap-2">
@@ -379,7 +488,7 @@ export function Navbar(): React.ReactElement {
                                   <span
                                     aria-hidden="true"
                                     className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${
-                                      item.isRead ? 'bg-zinc-300' : 'bg-zinc-900'
+                                      item.isRead ? 'bg-zinc-300' : 'bg-brand-gold'
                                     }`}
                                   />
                                   <div className="min-w-0 flex-1">
@@ -418,16 +527,17 @@ export function Navbar(): React.ReactElement {
                   type="button"
                   onClick={() => {
                     setNotifOpen(false);
+                    setMobileMenuOpen(false);
                     setAccountOpen((prev) => !prev);
                   }}
                   aria-expanded={accountOpen}
                   aria-haspopup="menu"
-                  className="flex items-center gap-2 rounded-xl border border-white/90 bg-white/75 py-1 pl-1.5 pr-2.5 text-left ring-1 ring-zinc-900/[0.08] backdrop-blur-md transition-all duration-200 hover:bg-white/95 focus:outline-none focus-visible:ring-4 focus-visible:ring-zinc-900/15"
+                  className="flex items-center gap-1.5 rounded-xl border border-white/90 bg-white/75 py-1 pl-1 pr-1.5 text-left ring-1 ring-zinc-900/[0.08] backdrop-blur-md transition-all duration-200 hover:bg-white/95 focus:outline-none focus-visible:ring-4 focus-visible:ring-zinc-900/15 sm:gap-2 sm:pl-1.5 sm:pr-2.5"
                 >
-                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-zinc-900 text-xs font-bold text-white shadow-sm">
+                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-brand-navy text-[11px] font-bold text-white ring-1 ring-brand-gold/30 shadow-sm sm:h-7 sm:w-7 sm:text-xs">
                     {getInitials(user.name, user.email)}
                   </span>
-                  <span className="hidden max-w-[92px] truncate text-xs font-semibold text-zinc-900 sm:inline">
+                  <span className="hidden max-w-[92px] truncate text-xs font-semibold text-brand-navy sm:inline">
                     {getFirstName(user.name, user.email)}
                   </span>
                   <span
@@ -456,7 +566,7 @@ export function Navbar(): React.ReactElement {
                       animate={{ opacity: 1, y: 0, scale: 1 }}
                       exit={{ opacity: 0, y: 6, scale: 0.97 }}
                       transition={SPRING_SNAPPY}
-                      className="glass-panel-strong absolute right-0 mt-2 w-64 overflow-hidden p-1.5"
+                      className="glass-panel-strong fixed inset-x-3 top-[68px] z-50 overflow-hidden p-1.5 sm:absolute sm:inset-x-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-64"
                     >
                       <div className="border-b border-zinc-900/[0.06] px-3 py-2.5">
                         <div className="flex items-center justify-between gap-2">
@@ -470,6 +580,15 @@ export function Navbar(): React.ReactElement {
                         {user.email && (
                           <p className="mt-0.5 truncate text-xs text-zinc-500">{user.email}</p>
                         )}
+                        <div className="mt-2 flex items-center justify-between rounded-lg border border-zinc-200/70 bg-zinc-50/80 px-2.5 py-1.5 text-xs">
+                          <span className="inline-flex items-center gap-1.5 font-medium text-zinc-600">
+                            <Coins className="h-3.5 w-3.5 text-brand-gold" />
+                            Credits
+                          </span>
+                          <span className="font-bold tabular-nums text-brand-navy">
+                            {user.creditBalance.toLocaleString()}
+                          </span>
+                        </div>
                         {user.accountStatus === 'PENDING_APPROVAL' && (
                           <span className="mt-2 inline-flex shrink-0 whitespace-nowrap rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
                             Pending Admin Approval
@@ -530,8 +649,80 @@ export function Navbar(): React.ReactElement {
               </div>
             </>
           )}
+
+          {/* Mobile & Tablet Hamburger Menu Button (< lg) */}
+          <button
+            ref={mobileMenuButtonRef}
+            type="button"
+            onClick={() => {
+              setNotifOpen(false);
+              setAccountOpen(false);
+              setMobileMenuOpen((prev) => !prev);
+            }}
+            aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
+            aria-expanded={mobileMenuOpen}
+            aria-controls="mobile-nav-drawer"
+            className="flex h-8 w-8 items-center justify-center rounded-xl border border-white/90 bg-white/75 text-brand-navy ring-1 ring-brand-navy/[0.08] backdrop-blur-md transition-all duration-200 hover:bg-white/95 focus:outline-none focus-visible:ring-4 focus-visible:ring-brand-gold/30 sm:h-9 sm:w-9 lg:hidden"
+          >
+            {mobileMenuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
+          </button>
         </div>
       </div>
+
+      {/* Mobile & Tablet Frosted Navigation Dropdown (< lg) */}
+      <AnimatePresence>
+        {mobileMenuOpen && (
+          <motion.nav
+            id="mobile-nav-drawer"
+            ref={mobileMenuRef}
+            aria-label="Mobile navigation"
+            initial={{ opacity: 0, y: -8, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -6, scale: 0.98 }}
+            transition={SPRING_SNAPPY}
+            className={`glass-panel-strong mx-auto mt-2 ${containerMaxWidth} overflow-hidden p-2 lg:hidden`}
+          >
+            <div className="space-y-1">
+              {visibleLinks.map((item) => {
+                const Icon = item.icon;
+                const isActive =
+                  pathname === item.href ||
+                  pathname.startsWith(`${item.matchPrefix}/`) ||
+                  (item.href === '/exercises' && pathname === '/');
+
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    aria-current={isActive ? 'page' : undefined}
+                    onClick={() => setMobileMenuOpen(false)}
+                    className={`flex items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition-all duration-150 ${
+                      isActive
+                        ? 'bg-brand-navy text-white ring-1 ring-brand-gold/40 shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_4px_12px_-4px_rgba(16,36,61,0.38)]'
+                        : 'text-brand-navy/80 hover:bg-brand-navy/[0.05] hover:text-brand-navy'
+                    }`}
+                  >
+                    <span className="flex items-center gap-3">
+                      <Icon
+                        className={`h-4 w-4 shrink-0 ${
+                          isActive ? 'text-brand-goldLight' : 'text-zinc-500'
+                        }`}
+                      />
+                      <span>{item.label}</span>
+                    </span>
+                    {isActive && (
+                      <span
+                        aria-hidden="true"
+                        className="h-2 w-2 shrink-0 rounded-full bg-brand-gold"
+                      />
+                    )}
+                  </Link>
+                );
+              })}
+            </div>
+          </motion.nav>
+        )}
+      </AnimatePresence>
     </header>
   );
 }

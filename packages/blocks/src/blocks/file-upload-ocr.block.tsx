@@ -105,6 +105,21 @@ function FileUploadOcrBlockRuntime({
   const [localError, setLocalError] = useState<string | null>(null);
   const [isEditingText, setIsEditingText] = useState(false);
   const [manualEntryOpen, setManualEntryOpen] = useState(false);
+  const extractInFlightRef = useRef(false);
+  const prevExtractedTextRef = useRef(extractedText);
+
+  useEffect(() => {
+    const prev = prevExtractedTextRef.current;
+    prevExtractedTextRef.current = extractedText;
+    if (prev.trim().length > 0 && extractedText === '') {
+      setSelectedFile(null);
+      setLocalError(null);
+      setIsEditingText(false);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
+    }
+  }, [extractedText]);
 
   useEffect(() => {
     if (fileMode === 'images' && activeTab !== 'image') {
@@ -188,7 +203,8 @@ function FileUploadOcrBlockRuntime({
   };
 
   const handleExtractClick = async (): Promise<void> => {
-    if (!selectedFile || isExtracting || ctx.isSubmitting) return;
+    if (!selectedFile || extractInFlightRef.current || isExtracting || ctx.isSubmitting) return;
+    extractInFlightRef.current = true;
     setLocalError(null);
     setIsExtracting(true);
 
@@ -209,6 +225,7 @@ function FileUploadOcrBlockRuntime({
       const message = err instanceof Error ? err.message : 'OCR extraction failed. Please try again.';
       setLocalError(message);
     } finally {
+      extractInFlightRef.current = false;
       setIsExtracting(false);
     }
   };
@@ -254,7 +271,7 @@ function FileUploadOcrBlockRuntime({
           }`}
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {isLocked ? (
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100/80 px-3 py-1 text-xs font-semibold text-emerald-800 ring-1 ring-emerald-900/[0.06]">
                   <Lock className="h-3.5 w-3.5" />
@@ -271,7 +288,7 @@ function FileUploadOcrBlockRuntime({
               </span>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {!isLocked && allowManualEdit && (
                 <button
                   type="button"
@@ -301,6 +318,13 @@ function FileUploadOcrBlockRuntime({
                 value={extractedText}
                 readOnly
                 spellCheck={false}
+                autoComplete="off"
+                autoCorrect="off"
+                autoCapitalize="off"
+                data-gramm="false"
+                data-gramm_editor="false"
+                data-enable-grammarly="false"
+                data-lt-active="false"
                 rows={8}
                 aria-label={block.label || 'Verbatim OCR transcription'}
                 className="w-full cursor-default resize-y rounded-xl border border-emerald-200/80 bg-white/80 px-4 py-3 font-sans text-sm leading-relaxed text-zinc-900 shadow-[inset_0_1px_2px_rgba(15,17,21,0.04)] focus:outline-none"
@@ -318,10 +342,18 @@ function FileUploadOcrBlockRuntime({
               onChange={(e) => ctx.setValue(fieldKey, e.target.value)}
               rows={6}
               disabled={ctx.isSubmitting}
+              spellCheck={false}
+              autoComplete="off"
+              autoCorrect="off"
+              autoCapitalize="off"
+              data-gramm="false"
+              data-gramm_editor="false"
+              data-enable-grammarly="false"
+              data-lt-active="false"
               className="glass-input px-4 py-3 leading-relaxed"
             />
           ) : (
-            <div className="whitespace-pre-line rounded-xl border border-white/80 bg-white/70 px-4 py-3 text-sm leading-relaxed text-zinc-800 ring-1 ring-zinc-900/[0.04]">
+            <div className="whitespace-pre-line break-words rounded-xl border border-white/80 bg-white/70 px-4 py-3 text-sm leading-relaxed text-zinc-800 ring-1 ring-zinc-900/[0.04]">
               {extractedText}
             </div>
           )}
@@ -347,6 +379,14 @@ function FileUploadOcrBlockRuntime({
             rows={5}
             placeholder="Paste or type the exam task question here..."
             disabled={ctx.isSubmitting}
+            spellCheck={false}
+            autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="off"
+            data-gramm="false"
+            data-gramm_editor="false"
+            data-enable-grammarly="false"
+            data-lt-active="false"
             className="glass-input leading-relaxed"
           />
         </div>
@@ -441,8 +481,8 @@ function FileUploadOcrBlockRuntime({
             </div>
           ) : (
             <div className="glass-panel space-y-3 p-4">
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex items-center gap-3 min-w-0">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="flex min-w-0 flex-1 items-center gap-3">
                   {previewUrl ? (
                     <img
                       src={previewUrl}

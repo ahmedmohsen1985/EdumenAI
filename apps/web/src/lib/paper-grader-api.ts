@@ -7,7 +7,7 @@ import type {
   UpsertUniversalPromptExercise
 } from '@edumenai/shared';
 import { adminFetch, getAdminAuthHeaders } from './admin-auth';
-import { ApiError, apiFetch, getApiUrl } from './api';
+import { ApiError, apiFetch, getApiUrl, notifySessionExpired } from './api';
 
 interface ApiEnvelope<T> {
   success?: boolean;
@@ -44,6 +44,33 @@ export interface PaperGraderSubmitResponse {
   } | null;
 }
 
+export type PaperPreflightStatus =
+  | 'matched'
+  | 'auto_switched'
+  | 'mismatch_no_scheme'
+  | 'wrong_skill'
+  | 'no_mark_schemes'
+  | 'unreadable';
+
+export interface PaperPreflightResult {
+  status: PaperPreflightStatus;
+  skill: UniversalPaperSkill;
+  detectedPaperCode: string | null;
+  detectedSkill: UniversalPaperSkill | 'UNKNOWN';
+  pageCount: number;
+  matchedMarkSchemeId: string | null;
+  matchedMarkSchemeTitle: string | null;
+  matchedMarkSchemePaperCode: string | null;
+  requiresConfirmation: boolean;
+  message: string;
+  fromCache?: boolean;
+  credits?: {
+    creditsDeducted: number;
+    balanceAfter: number;
+    isLowCredit: boolean;
+  };
+}
+
 export type MarkSchemeScope = 'admin' | 'instructor';
 
 function scopedFetch<T>(
@@ -74,12 +101,38 @@ export async function fetchPaperGraderConfig(
   return unwrap<PaperGraderConfigPayload>(res);
 }
 
+export async function preflightUniversalPaper(input: {
+  skill: UniversalPaperSkill;
+  pdfFile: File;
+  instructorId?: string | null;
+  markSchemeId?: string | null;
+}): Promise<PaperPreflightResult> {
+  const form = new FormData();
+  form.append('pdf', input.pdfFile);
+  form.append('skill', input.skill);
+  if (input.instructorId && input.instructorId.trim()) {
+    form.append('instructorId', input.instructorId.trim());
+  }
+  if (input.markSchemeId && input.markSchemeId.trim()) {
+    form.append('markSchemeId', input.markSchemeId.trim());
+  }
+
+  const res = await apiFetch<unknown>('/api/paper-grader/preflight', {
+    method: 'POST',
+    headers: getAdminAuthHeaders(),
+    body: form,
+    timeoutMs: 180_000
+  });
+  return unwrap<PaperPreflightResult>(res);
+}
+
 export async function submitUniversalPaper(input: {
   skill: UniversalPaperSkill;
   selectedExerciseCodes: string[];
   pdfFile: File;
   instructorId?: string | null;
   markSchemeId?: string | null;
+  confirmUnreadablePaperCode?: boolean;
 }): Promise<PaperGraderSubmitResponse> {
   const form = new FormData();
   form.append('pdf', input.pdfFile);
@@ -91,12 +144,15 @@ export async function submitUniversalPaper(input: {
   if (input.markSchemeId && input.markSchemeId.trim()) {
     form.append('markSchemeId', input.markSchemeId.trim());
   }
+  if (input.confirmUnreadablePaperCode) {
+    form.append('confirmUnreadablePaperCode', 'true');
+  }
 
   const res = await apiFetch<unknown>('/api/paper-grader/submit', {
     method: 'POST',
     headers: getAdminAuthHeaders(),
     body: form,
-    timeoutMs: 240_000
+    timeoutMs: 300_000
   });
   return unwrap<PaperGraderSubmitResponse>(res);
 }
@@ -193,6 +249,21 @@ export async function deleteMarkScheme(
   return unwrap<{ deleted: boolean; id: string }>(res);
 }
 
+export async function reorderMarkSchemes(
+  scope: MarkSchemeScope,
+  orderedIds: string[]
+): Promise<ReadingMarkSchemeView[]> {
+  const res = await scopedFetch<unknown>(
+    scope,
+    `/api/paper-grader/${scope}/mark-schemes/reorder`,
+    {
+      method: 'PUT',
+      body: JSON.stringify({ orderedIds })
+    }
+  );
+  return unwrap<ReadingMarkSchemeView[]>(res);
+}
+
 export async function extractMarkSchemeFromPdf(
   scope: MarkSchemeScope,
   pdfFile: File
@@ -205,7 +276,7 @@ export async function extractMarkSchemeFromPdf(
     {
       method: 'POST',
       body: form,
-      timeoutMs: 120_000
+      timeoutMs: 240_000
     }
   );
   return unwrap<UpsertReadingMarkScheme>(res);
@@ -216,16 +287,35 @@ export async function fetchMarkedPdfBlob(
   inline = false
 ): Promise<{ blob: Blob; fileName: string }> {
   const qs = inline ? '?inline=1' : '';
-  const res = await fetch(
-    getApiUrl(`/api/reports/${encodeURIComponent(reportId)}/marked-pdf${qs}`),
-    {
+  const path = `/api/reports/${encodeURIComponent(reportId)}/marked-pdf${qs}`;
+  const controller = new AbortController();
+  let timedOut = false;
+  const timerId = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, 60_000);
+
+  let res: Response;
+  try {
+    res = await fetch(getApiUrl(path), {
       method: 'GET',
       credentials: 'include',
-      headers: getAdminAuthHeaders()
+      headers: getAdminAuthHeaders(),
+      signal: controller.signal
+    });
+  } catch (err: unknown) {
+    if (timedOut) {
+      throw new ApiError('Marked PDF download timed out. Please try again.', 408, 'TIMEOUT');
     }
-  );
+    throw err;
+  } finally {
+    clearTimeout(timerId);
+  }
 
   if (!res.ok) {
+    if (res.status === 401) {
+      notifySessionExpired(path);
+    }
     let errMsg = `Failed to load Marked PDF (${res.status})`;
     let errCode: string | undefined;
     try {

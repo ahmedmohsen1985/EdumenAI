@@ -1,5 +1,7 @@
-import { Router, type NextFunction, type Request, type Response } from 'express';
+import path from 'node:path';
+import { Router, type NextFunction, type Request, type RequestHandler, type Response } from 'express';
 import type { User } from '@prisma/client';
+import multer from 'multer';
 import { z } from 'zod';
 import {
   AiProviderIdSchema,
@@ -18,7 +20,9 @@ import {
   getExerciseAdmin,
   listAllExercisesAdmin,
   publishExerciseAdmin,
-  saveExerciseDraftAdmin
+  reorderExercisesAdmin,
+  saveExerciseDraftAdmin,
+  setExerciseVisibilityAdmin
 } from '../services/exercise.service.js';
 import {
   clearAiProviderApiKey,
@@ -61,15 +65,74 @@ import {
   searchOpenRouterModels,
   upsertModelPricingOverride
 } from '../services/openrouter-catalog.service.js';
-import { getTokenConsumptionMetrics } from '../services/metrics.service.js';
+import {
+  getTokenConsumptionMetrics,
+  resetFinanceCountersAdmin
+} from '../services/metrics.service.js';
 import {
   buildMetricsCsv,
   buildMetricsWorkbookBuffer
 } from '../services/metrics-export.service.js';
+import {
+  isAllowedAudioUpload,
+  MAX_AUDIO_BYTES,
+  saveAudioAsset,
+  transcribeAudioAsset
+} from '../services/audio-asset.service.js';
+import { importLegacyHtmlIntoExercise } from '../services/legacy-html-importer.service.js';
+import { optimizeLegacyExercisesAdmin } from '../services/writing-prompt-optimizer.service.js';
 
 const router = Router();
 
 router.use(adminAuthMiddleware);
+
+const audioUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_AUDIO_BYTES },
+  fileFilter: (_req, file, cb) => {
+    if (isAllowedAudioUpload(file)) {
+      cb(null, true);
+      return;
+    }
+    const err = new Error(
+      'Only MP3, WAV, M4A, OGG, or WEBM audio files are allowed.'
+    ) as Error & { statusCode?: number };
+    err.statusCode = 400;
+    cb(err);
+  }
+});
+
+const legacyHtmlUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 25 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    const ext = path.extname(file.originalname || '').toLowerCase();
+    const mime = (file.mimetype || '').toLowerCase();
+    if (ext === '.html' || ext === '.htm' || mime === 'text/html' || mime === 'application/xhtml+xml') {
+      cb(null, true);
+      return;
+    }
+    const err = new Error('Only HTML files (.html, .htm) are allowed.') as Error & {
+      statusCode?: number;
+    };
+    err.statusCode = 400;
+    cb(err);
+  }
+});
+
+const audioUploadMiddleware = audioUpload.fields([
+  { name: 'audio', maxCount: 1 },
+  { name: 'file', maxCount: 1 }
+]) as unknown as RequestHandler;
+
+const legacyHtmlUploadMiddleware = legacyHtmlUpload.single('file') as unknown as RequestHandler;
+
+const TranscribeAudioBodySchema = z
+  .object({
+    prompt: z.string().max(2000).optional(),
+    language: z.string().max(16).optional()
+  })
+  .optional();
 
 const TelegramTestSchema = z.object({
   chatId: z.string().min(1),
@@ -79,6 +142,14 @@ const TelegramTestSchema = z.object({
 const PublishExerciseBodySchema = z
   .object({
     versionId: z.string().min(1).optional()
+  })
+  .optional();
+
+const OptimizeLegacyPromptsBodySchema = z
+  .object({
+    dryRun: z.boolean().optional(),
+    code: z.string().min(1).max(64).optional(),
+    publish: z.boolean().optional()
   })
   .optional();
 
@@ -114,6 +185,29 @@ router.post('/exercises', async (req: Request, res: Response, next: NextFunction
   }
 });
 
+router.put('/exercises/reorder', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const data = await reorderExercisesAdmin(req.body);
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/exercises/optimize-legacy-prompts', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const parsedBody = OptimizeLegacyPromptsBodySchema.parse(req.body);
+    const data = await optimizeLegacyExercisesAdmin({
+      dryRun: parsedBody?.dryRun ?? false,
+      code: parsedBody?.code,
+      publish: parsedBody?.publish ?? true
+    });
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.get('/exercises/:code', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const data = await getExerciseAdmin(String(req.params.code || ''));
@@ -144,6 +238,16 @@ router.post('/exercises/:code/publish', async (req: Request, res: Response, next
   }
 });
 
+router.patch('/exercises/:code/visibility', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const code = String(req.params.code || '');
+    const data = await setExerciseVisibilityAdmin(code, req.body);
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.delete('/exercises/:code', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const code = String(req.params.code || '');
@@ -163,6 +267,103 @@ router.post('/exercises/:code/duplicate', async (req: Request, res: Response, ne
     next(err);
   }
 });
+
+router.post(
+  '/exercises/:code/import-legacy-html',
+  (req: Request, res: Response, next: NextFunction): void => {
+    if (req.is('multipart/form-data')) {
+      legacyHtmlUploadMiddleware(req, res, next);
+      return;
+    }
+    next();
+  },
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const code = String(req.params.code || '');
+      const authUser = res.locals.authUser as User | undefined;
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const htmlContent = req.file
+        ? req.file.buffer.toString('utf8')
+        : typeof body.html === 'string'
+          ? body.html
+          : '';
+
+      if (!htmlContent.trim()) {
+        res.status(400).json({
+          success: false,
+          code: 'MISSING_HTML',
+          error: 'Provide an .html file upload or JSON { html } payload.'
+        });
+        return;
+      }
+
+      const publish = body.publish === true || body.publish === 'true';
+      const data = await importLegacyHtmlIntoExercise(code, htmlContent, {
+        createdById: authUser?.id ?? null,
+        publish
+      });
+
+      res.json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// Listening Audio Assets & Transcription
+router.post(
+  '/audio/upload',
+  audioUploadMiddleware,
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const filesMap = (req.files ?? {}) as Record<string, Express.Multer.File[]>;
+      const file = filesMap.audio?.[0] ?? filesMap.file?.[0] ?? req.file;
+      if (!file) {
+        res.status(400).json({
+          success: false,
+          code: 'NO_AUDIO_FILE',
+          error: 'No audio file provided (expected multipart field "audio" or "file").'
+        });
+        return;
+      }
+
+      const authUser = res.locals.authUser as User | undefined;
+      const data = await saveAudioAsset({
+        buffer: file.buffer,
+        fileName: file.originalname || 'listening-audio.mp3',
+        mimeType: file.mimetype,
+        createdById: authUser?.id ?? null
+      });
+
+      res.status(201).json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.post(
+  '/audio/:assetId/transcribe',
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const assetId = String(req.params.assetId || '');
+      const authUser = res.locals.authUser as User | undefined;
+      const parsedBody = TranscribeAudioBodySchema.parse(req.body);
+      const result = await transcribeAudioAsset(assetId, authUser?.id ?? null, parsedBody);
+      res.json({
+        success: true,
+        data: {
+          assetId: result.assetId,
+          transcript: result.transcript,
+          provider: result.provider,
+          model: result.model
+        }
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
 
 // AI Settings
 router.get('/settings/ai', async (_req: Request, res: Response, next: NextFunction): Promise<void> => {
@@ -513,6 +714,16 @@ router.get('/metrics/tokens/export', async (req: Request, res: Response, next: N
       `attachment; filename="edumenai-ai-metrics-${dateSlug}.csv"`
     );
     res.send(csv);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/metrics/reset', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const actorUser = res.locals.authUser as User | undefined;
+    const data = await resetFinanceCountersAdmin(req.body ?? {}, actorUser?.id ?? null);
+    res.json({ success: true, data });
   } catch (err) {
     next(err);
   }

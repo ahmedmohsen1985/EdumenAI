@@ -17,4 +17,4 @@ cmds = [
 ]
 
 [start]
-cmd = "if [ \"$APP_TARGET\" = \"web\" ]; then pnpm start:web; else pnpm db:migrate && pnpm start:api; fi"
+cmd = "if [ \"$APP_TARGET\" = \"web\" ]; then exec pnpm --filter @edumenai/web exec next start -H 0.0.0.0 -p ${PORT:-3000}; else pnpm db:migrate && exec node apps/api/dist/index.js; fi"

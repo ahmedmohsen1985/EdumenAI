@@ -123,13 +123,13 @@ export function IntegritySettingsCard(): React.ReactElement {
   };
 
   return (
-    <section className="glass-panel-strong p-6">
+    <section className="glass-panel-strong p-4 sm:p-6">
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-zinc-900/[0.06] pb-4">
-        <div className="flex items-start gap-2.5">
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-zinc-900 text-white shadow-sm">
+        <div className="flex min-w-0 items-start gap-2.5">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-navy text-white shadow-sm">
             <ScanSearch className="h-5 w-5" />
           </span>
-          <div>
+          <div className="min-w-0">
             <h2 className="text-lg font-extrabold tracking-tight text-zinc-950">
               Section C — AI Content Detector &amp; Integrity Screening
             </h2>
@@ -140,7 +140,7 @@ export function IntegritySettingsCard(): React.ReactElement {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <span
             className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
               aiDetectorEnabled
@@ -181,7 +181,7 @@ export function IntegritySettingsCard(): React.ReactElement {
               aria-checked={aiDetectorEnabled}
               onClick={() => setAiDetectorEnabled((prev) => !prev)}
               className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors duration-200 focus:outline-none focus-visible:ring-4 focus-visible:ring-zinc-900/15 ${
-                aiDetectorEnabled ? 'bg-zinc-900' : 'bg-zinc-300'
+                aiDetectorEnabled ? 'bg-brand-navy' : 'bg-zinc-300'
               }`}
             >
               <span className="sr-only">Enable Background AI Screening</span>
@@ -195,7 +195,7 @@ export function IntegritySettingsCard(): React.ReactElement {
 
           {/* Sensitivity Threshold & Minimum Word Count */}
           <div className="grid gap-5 lg:grid-cols-3">
-            <div className="space-y-3 rounded-xl border border-zinc-900/[0.06] bg-white/60 p-4 lg:col-span-2">
+            <div className="min-w-0 space-y-3 rounded-xl border border-zinc-900/[0.06] bg-white/60 p-4 lg:col-span-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <label
                   htmlFor="integrity-threshold-slider"
@@ -203,7 +203,7 @@ export function IntegritySettingsCard(): React.ReactElement {
                 >
                   Flag Sensitivity Threshold
                 </label>
-                <span className="inline-flex items-center rounded-full bg-zinc-900 px-3 py-0.5 text-xs font-extrabold tabular-nums text-white">
+                <span className="inline-flex items-center rounded-full bg-brand-navy px-3 py-0.5 text-xs font-extrabold tabular-nums text-white">
                   {sensitivityThreshold}%
                 </span>
               </div>
@@ -219,7 +219,7 @@ export function IntegritySettingsCard(): React.ReactElement {
                 className="h-2 w-full cursor-pointer appearance-none rounded-lg bg-zinc-200 accent-zinc-900"
               />
 
-              <div className="flex items-center justify-between text-[11px] font-medium text-zinc-400">
+              <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] font-medium text-zinc-400">
                 <span>40% (Very Sensitive)</span>
                 <span>65% (Recommended)</span>
                 <span>90% (Conservative)</span>
@@ -234,7 +234,7 @@ export function IntegritySettingsCard(): React.ReactElement {
                     onClick={() => setSensitivityThreshold(preset.value)}
                     className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
                       sensitivityThreshold === preset.value
-                        ? 'border-zinc-900 bg-zinc-900 text-white'
+                        ? 'border-brand-navy bg-brand-navy text-white'
                         : 'border-zinc-200/80 bg-white/80 text-zinc-700 hover:border-zinc-400'
                     }`}
                   >
@@ -244,7 +244,7 @@ export function IntegritySettingsCard(): React.ReactElement {
               </div>
             </div>
 
-            <div className="rounded-xl border border-zinc-900/[0.06] bg-white/60 p-4">
+            <div className="min-w-0 rounded-xl border border-zinc-900/[0.06] bg-white/60 p-4">
               <label
                 htmlFor="integrity-min-words"
                 className="block text-xs font-bold uppercase tracking-wider text-zinc-600"
@@ -308,9 +308,9 @@ export function IntegritySettingsCard(): React.ReactElement {
           </div>
 
           {/* Mandatory SOW Clause 5 Disclaimer & Billing Model Note */}
-          <div className="rounded-xl border border-indigo-200/80 bg-indigo-50/75 p-4 text-xs text-indigo-950">
+          <div className="rounded-xl border border-brand-navy/20 bg-brand-navy/[0.04] p-4 text-xs text-brand-navy">
             <div className="font-bold">Credit Billing Scope for Academic Integrity</div>
-            <p className="mt-1 leading-relaxed text-indigo-900/90">
+            <p className="mt-1 leading-relaxed text-zinc-700">
               When Academic Integrity is enabled on an exercise, instructor-owned exercises and
               enrolled student submissions bill AI screening credits to the{' '}
               <strong>instructor&apos;s balance</strong>. Official exercise submissions by{' '}

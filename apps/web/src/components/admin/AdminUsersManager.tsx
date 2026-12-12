@@ -807,7 +807,7 @@ export function AdminUsersManager(): React.ReactElement {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => void loadData({ silent: true })}
@@ -968,12 +968,12 @@ export function AdminUsersManager(): React.ReactElement {
                       <React.Fragment key={u.id}>
                         <tr className="transition-colors hover:bg-white/60">
                           <td className="px-5 py-4 align-top">
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
                               <span className="font-bold text-zinc-900">
                                 {u.name || 'Unnamed User'}
                               </span>
                               {isSelf && (
-                                <span className="glass-pill !bg-zinc-900 !text-white !border-zinc-900">
+                                <span className="glass-pill !bg-brand-navy !text-white !border-brand-navy">
                                   You
                                 </span>
                               )}
@@ -1040,15 +1040,15 @@ export function AdminUsersManager(): React.ReactElement {
             {users.map((u) => {
               const isSelf = currentUserId !== null && u.id === currentUserId;
               return (
-                <StaggerCard key={u.id} className="glass-panel space-y-3.5 p-4">
+                <StaggerCard key={u.id} className="glass-panel min-w-0 space-y-3.5 p-4">
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <h2 className="truncate text-sm font-bold text-zinc-900">
                           {u.name || 'Unnamed User'}
                         </h2>
                         {isSelf && (
-                          <span className="glass-pill !bg-zinc-900 !text-white !border-zinc-900">
+                          <span className="glass-pill !bg-brand-navy !text-white !border-brand-navy">
                             You
                           </span>
                         )}
@@ -1104,7 +1104,7 @@ export function AdminUsersManager(): React.ReactElement {
               {total === 1 ? 'user' : 'users'}
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="font-medium text-zinc-500">
                 Page {currentPage} of {totalPages}
               </span>
@@ -1138,10 +1138,10 @@ export function AdminUsersManager(): React.ReactElement {
         ariaLabelledBy="create-user-modal-title"
         maxWidthClassName="max-w-2xl"
       >
-        <div className="border-b border-zinc-200/70 bg-white/60 px-6 py-5">
+        <div className="border-b border-zinc-200/70 bg-white/60 px-4 py-4 sm:px-6 sm:py-5">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-zinc-900 text-white shadow-sm">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-navy text-white shadow-sm">
                 <UserPlus className="h-5 w-5" />
               </div>
               <div>
@@ -1165,7 +1165,7 @@ export function AdminUsersManager(): React.ReactElement {
           </div>
         </div>
 
-        <form onSubmit={(e) => void handleCreateSubmit(e)} className="space-y-4 p-6">
+        <form onSubmit={(e) => void handleCreateSubmit(e)} className="space-y-4 p-4 sm:p-6">
           {createError && (
             <div
               role="alert"
@@ -1242,7 +1242,7 @@ export function AdminUsersManager(): React.ReactElement {
               )}
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <label
                   htmlFor="create-user-role"
@@ -1487,7 +1487,7 @@ export function AdminUsersManager(): React.ReactElement {
             )}
           </div>
 
-          <div className="flex items-center justify-end gap-2 border-t border-zinc-200/70 pt-4">
+          <div className="flex flex-wrap items-center justify-end gap-2 border-t border-zinc-200/70 pt-4">
             <button
               type="button"
               onClick={handleCloseCreateModal}
@@ -1522,10 +1522,10 @@ export function AdminUsersManager(): React.ReactElement {
         ariaLabelledBy="adjust-credits-modal-title"
         maxWidthClassName="max-w-md"
       >
-        <form onSubmit={(e) => void handleAdjustCreditsSubmit(e)} className="space-y-4 p-6">
+        <form onSubmit={(e) => void handleAdjustCreditsSubmit(e)} className="space-y-4 p-4 sm:p-6">
           <div className="flex items-center justify-between border-b border-zinc-900/[0.06] pb-3">
-            <div className="flex items-center gap-2">
-              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-zinc-900 text-white">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-brand-navy text-white">
                 <Coins className="h-4 w-4" />
               </span>
               <div>
@@ -1623,7 +1623,7 @@ export function AdminUsersManager(): React.ReactElement {
             />
           </div>
 
-          <div className="flex justify-end gap-2 pt-2">
+          <div className="flex flex-wrap justify-end gap-2 pt-2">
             <button
               type="button"
               disabled={isAdjustingCredits}

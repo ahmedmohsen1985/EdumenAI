@@ -19,6 +19,7 @@ import {
   Headphones,
   KeyRound,
   Loader2,
+  MessageSquare,
   RefreshCw,
   RotateCcw,
   Save,
@@ -134,6 +135,18 @@ const TASK_META: Record<AiTaskType, TaskMeta> = {
     title: 'AI Content Detector',
     subtitle: 'Background Stylometric, Burstiness & Perplexity Screening',
     icon: ScanSearch
+  },
+  chat: {
+    taskType: 'chat',
+    title: 'Ask EdumenAI Chat',
+    subtitle: 'Interactive Floating Writing Assistant Tutor (Multi-Turn Chat)',
+    icon: MessageSquare
+  },
+  co_teacher: {
+    taskType: 'co_teacher',
+    title: 'EdumenAI Co-Teacher',
+    subtitle: 'One-to-One Socratic Tutor (Multimodal + Prompt Cache)',
+    icon: Sparkles
   }
 };
 
@@ -207,7 +220,14 @@ function routeSourceLabel(source: AiTaskRouteView['source']): string {
 
 function taskTypeToCapability(taskType: AiTaskType): ModelSearchCapability {
   if (taskType === 'vision') return 'vision';
-  if (taskType === 'evaluation' || taskType === 'ai_detection') return 'evaluation';
+  if (
+    taskType === 'evaluation' ||
+    taskType === 'ai_detection' ||
+    taskType === 'chat' ||
+    taskType === 'co_teacher'
+  ) {
+    return 'evaluation';
+  }
   return 'all';
 }
 
@@ -278,6 +298,26 @@ export function AiSettingsManager(): React.ReactElement {
         fallbackModel: 'gpt-4o-mini',
         thinkingEffort: '',
         maxTokens: '',
+        isActive: true
+      },
+      chat: {
+        provider: 'openrouter',
+        model: 'google/gemini-2.5-flash',
+        fallbackEnabled: false,
+        fallbackProvider: 'google',
+        fallbackModel: 'gemini-2.5-flash',
+        thinkingEffort: '',
+        maxTokens: '1200',
+        isActive: true
+      },
+      co_teacher: {
+        provider: 'anthropic',
+        model: 'claude-sonnet-4-6',
+        fallbackEnabled: false,
+        fallbackProvider: 'openrouter',
+        fallbackModel: 'anthropic/claude-sonnet-4',
+        thinkingEffort: '',
+        maxTokens: '1200',
         isActive: true
       }
     };
@@ -661,7 +701,7 @@ export function AiSettingsManager(): React.ReactElement {
         <div
           role="tablist"
           aria-label="AI configuration tabs"
-          className="glass-panel inline-flex gap-1 p-1"
+          className="glass-panel flex max-w-full flex-wrap gap-1 p-1 sm:inline-flex"
         >
           <SlidingTabButton
             asTab
@@ -729,16 +769,16 @@ export function AiSettingsManager(): React.ReactElement {
                 return (
                   <div
                     key={provider.provider}
-                    className="glass-panel flex flex-col justify-between p-5"
+                    className="glass-panel min-w-0 flex flex-col justify-between p-4 sm:p-5"
                   >
                     <div className="space-y-4">
                       {/* Card Header */}
                       <div className="flex flex-wrap items-start justify-between gap-2">
-                        <div className="flex items-center gap-2.5">
-                          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-zinc-900 text-white shadow-sm">
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-navy text-white shadow-sm">
                             <Bot className="h-5 w-5" />
                           </span>
-                          <div>
+                          <div className="min-w-0">
                             <h3 className="text-base font-bold text-zinc-900">{meta.title}</h3>
                             <p className="text-xs text-zinc-500">{meta.subtitle}</p>
                           </div>
@@ -753,7 +793,7 @@ export function AiSettingsManager(): React.ReactElement {
                             {providerSourceLabel(provider.source)}
                           </span>
                           {provider.isDefault && (
-                            <span className="glass-pill !bg-zinc-900 !text-white !border-zinc-900">
+                            <span className="glass-pill !bg-brand-navy !text-white !border-brand-navy">
                               Default
                             </span>
                           )}
@@ -1057,18 +1097,18 @@ export function AiSettingsManager(): React.ReactElement {
                 return (
                   <div
                     key={route.taskType}
-                    className={`flex flex-col justify-between p-5 ${
+                    className={`min-w-0 flex flex-col justify-between p-4 sm:p-5 ${
                       route.taskType === 'audio' ? 'glass-panel-strong' : 'glass-panel'
                     }`}
                   >
                     <div className="space-y-4">
                       {/* Header */}
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex items-center gap-2.5">
-                          <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-zinc-200/80 bg-white/80 text-zinc-900 shadow-sm">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-zinc-200/80 bg-white/80 text-zinc-900 shadow-sm">
                             <Icon className="h-5 w-5" />
                           </span>
-                          <div>
+                          <div className="min-w-0">
                             <h3 className="text-base font-bold text-zinc-900">{meta.title}</h3>
                             <p className="text-xs text-zinc-600">{meta.subtitle}</p>
                           </div>
@@ -1160,7 +1200,7 @@ export function AiSettingsManager(): React.ReactElement {
                               }
                               className={`rounded-lg border px-2 py-0.5 text-[11px] font-medium transition-colors ${
                                 form.model === preset
-                                  ? 'border-zinc-900 bg-zinc-900 text-white'
+                                  ? 'border-brand-navy bg-brand-navy text-white'
                                   : 'border-zinc-200/80 bg-white/70 text-zinc-700 hover:border-zinc-400'
                               }`}
                             >
@@ -1171,7 +1211,7 @@ export function AiSettingsManager(): React.ReactElement {
                       </div>
 
                       {/* Thinking / Reasoning Effort & Max Tokens */}
-                      <div className="grid grid-cols-2 gap-3">
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                         <div>
                           <label className="block text-xs font-semibold text-zinc-700">
                             Thinking / Reasoning Effort
@@ -1362,7 +1402,7 @@ export function AiSettingsManager(): React.ReactElement {
                                   }
                                   className={`rounded-lg border px-2 py-0.5 text-[10px] font-medium transition-colors ${
                                     form.fallbackModel === preset
-                                      ? 'border-zinc-900 bg-zinc-900 text-white'
+                                      ? 'border-brand-navy bg-brand-navy text-white'
                                       : 'border-zinc-200/80 bg-white/70 text-zinc-700 hover:border-zinc-400'
                                   }`}
                                 >

@@ -16,8 +16,10 @@ export default function CoTeacherSessionPage(): React.ReactElement {
   const [session, setSession] = useState<CoTeacherSessionDetailView | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const userId = user?.id ?? null;
+
   useEffect(() => {
-    if (authLoading || !user || !sessionId) return;
+    if (authLoading || !userId || !sessionId) return;
     let cancelled = false;
     (async () => {
       try {
@@ -32,7 +34,7 @@ export default function CoTeacherSessionPage(): React.ReactElement {
     return () => {
       cancelled = true;
     };
-  }, [authLoading, user, sessionId]);
+  }, [authLoading, userId, sessionId]);
 
   if (authLoading || (user && !session && !error)) {
     return (

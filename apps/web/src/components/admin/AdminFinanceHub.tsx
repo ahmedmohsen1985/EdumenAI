@@ -103,6 +103,7 @@ export function AdminFinanceHub(): React.ReactElement {
     setResetMode('counters_only');
     setResetUserBalances(false);
     setConfirmResetText('');
+    setResetPreview(null);
     setResetError(null);
     setResetSuccessMessage(null);
     setIsResetPreviewLoading(true);
@@ -110,6 +111,7 @@ export function AdminFinanceHub(): React.ReactElement {
       const preview = await resetFinanceCountersAdmin({ dryRun: true });
       setResetPreview(preview);
     } catch (err: unknown) {
+      setResetPreview(null);
       setResetError(
         err instanceof Error ? err.message : 'Failed to inspect current operational counters.'
       );
@@ -119,6 +121,7 @@ export function AdminFinanceHub(): React.ReactElement {
   };
 
   const executeFinanceReset = async (modeOverride?: ResetFinanceCountersMode): Promise<void> => {
+    if (isResetSubmitting || isResetPreviewLoading || !resetPreview) return;
     const activeMode = modeOverride ?? resetMode;
     if (activeMode === 'purge_test_data' && confirmResetText.trim().toUpperCase() !== 'RESET') {
       setResetError('Type RESET to confirm deleting test operational data.');
@@ -505,7 +508,7 @@ export function AdminFinanceHub(): React.ReactElement {
                     <button
                       type="button"
                       onClick={() => void executeFinanceReset('restore_history')}
-                      disabled={isResetSubmitting}
+                      disabled={isResetSubmitting || isResetPreviewLoading || !resetPreview}
                       className="glass-btn-secondary !py-2 text-xs"
                     >
                       Restore Full History
@@ -527,6 +530,8 @@ export function AdminFinanceHub(): React.ReactElement {
                     onClick={() => void executeFinanceReset()}
                     disabled={
                       isResetSubmitting ||
+                      isResetPreviewLoading ||
+                      !resetPreview ||
                       (resetMode === 'purge_test_data' &&
                         confirmResetText.trim().toUpperCase() !== 'RESET')
                     }

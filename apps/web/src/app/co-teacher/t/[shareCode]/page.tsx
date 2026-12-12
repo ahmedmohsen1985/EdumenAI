@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { Loader2, LogIn } from 'lucide-react';
@@ -13,26 +13,32 @@ export default function CoTeacherSharedTaskPage(): React.ReactElement {
   const shareCode = String(params?.shareCode || '');
   const { user, isLoading: authLoading } = useAuth();
   const [error, setError] = useState<string | null>(null);
+  const startedKeyRef = useRef<string | null>(null);
+  const userId = user?.id ?? null;
 
   useEffect(() => {
-    if (authLoading || !user || !shareCode) return;
-    let cancelled = false;
+    if (authLoading || !userId || !shareCode) return;
+    const startKey = `${userId}:${shareCode}`;
+    if (startedKeyRef.current === startKey) return;
+    startedKeyRef.current = startKey;
+
+    let mounted = true;
     (async () => {
       try {
         const session = await startCoTeacherSessionApi({ shareCode });
-        if (!cancelled) {
+        if (mounted) {
           router.replace(`/co-teacher/session/${session.id}`);
         }
       } catch (err) {
-        if (!cancelled) {
+        if (mounted) {
           setError(err instanceof Error ? err.message : 'Could not open this Co-Teacher task.');
         }
       }
     })();
     return () => {
-      cancelled = true;
+      mounted = false;
     };
-  }, [authLoading, user, shareCode, router]);
+  }, [authLoading, userId, shareCode, router]);
 
   if (!authLoading && !user) {
     return (

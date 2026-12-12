@@ -52,6 +52,7 @@ import {
 import {
   ApiError,
   fetchPublishedExercise,
+  fetchReportById,
   getApiBaseUrl,
   PUBLIC_CACHE_KEYS,
   runExerciseEvaluate,
@@ -59,6 +60,7 @@ import {
   type PublishedExerciseDetail
 } from '../lib/api';
 import {
+  fetchInteractiveAttemptState,
   finishInteractiveAttempt,
   retryInteractiveInference,
   submitInteractiveAttempt
@@ -269,7 +271,15 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
   const [confirmInteractiveSubmit, setConfirmInteractiveSubmit] = useState<boolean>(false);
   const [writingMismatch, setWritingMismatch] = useState<WritingMismatchWarning | null>(null);
   const [confirmWritingMismatch, setConfirmWritingMismatch] = useState<boolean>(false);
+  const [isOcrRunning, setIsOcrRunning] = useState<boolean>(false);
+  const [isResumingInteractive, setIsResumingInteractive] = useState<boolean>(false);
   const draftRestoredRef = useRef<boolean>(false);
+  const writingDraftRestoredRef = useRef<boolean>(false);
+  const resumedTargetRef = useRef<string | null>(null);
+  const submitInFlightRef = useRef<boolean>(false);
+  const retryInFlightRef = useRef<boolean>(false);
+  const finishInFlightRef = useRef<boolean>(false);
+  const ocrInFlightCountRef = useRef<number>(0);
   const valuesRef = useRef<BlockFormValues>(values);
   valuesRef.current = values;
   const lastSubmitBlockRef = useRef<TemplateBlock | null>(null);
@@ -389,7 +399,7 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
 
   // Fetch published exercise once authenticated
   useEffect(() => {
-    if (authLoading || !user) return;
+    if (authLoading || !user?.id) return;
 
     const cacheKey = PUBLIC_CACHE_KEYS.publishedExercise(code);
     const cached = getCached<PublishedExerciseDetail>(cacheKey);
@@ -425,7 +435,7 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
     return () => {
       cancelled = true;
     };
-  }, [authLoading, code, user]);
+  }, [authLoading, code, user?.id]);
 
   const filteredTemplateSchema = useMemo<TemplateConfig | null>(() => {
     if (!exercise) return null;
@@ -485,6 +495,58 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
     return `edumenai_interactive_draft_${code}_${user.id}`;
   }, [code, user?.id]);
 
+  const writingDraftStorageKey = useMemo(() => {
+    if (!user?.id) return null;
+    return `edumenai_writing_draft_${code}_${user.id}`;
+  }, [code, user?.id]);
+
+  // Hydrate an in-progress interactive attempt when arriving via "Resume Corrections"
+  useEffect(() => {
+    if (!isComprehensionExercise || !user?.id || interactiveState || typeof window === 'undefined') {
+      return;
+    }
+    const params = new URLSearchParams(window.location.search);
+    const resumeSubId = params.get('resumeSubmissionId')?.trim() || null;
+    const resumeRepId = params.get('resumeReportId')?.trim() || null;
+    const resumeTarget = resumeSubId ? `sub:${resumeSubId}` : resumeRepId ? `rep:${resumeRepId}` : null;
+    if (!resumeTarget || resumedTargetRef.current === resumeTarget) return;
+
+    resumedTargetRef.current = resumeTarget;
+    let cancelled = false;
+    setIsResumingInteractive(true);
+    setSubmitError(null);
+
+    const loadResumedAttempt = async (): Promise<void> => {
+      let targetSubmissionId = resumeSubId;
+      if (!targetSubmissionId && resumeRepId) {
+        const rep = await fetchReportById(resumeRepId);
+        targetSubmissionId = rep.submissionId;
+      }
+      if (!targetSubmissionId) return;
+      const resumed = await fetchInteractiveAttemptState(code, targetSubmissionId);
+      if (!cancelled) {
+        setInteractiveState(resumed);
+      }
+    };
+
+    void loadResumedAttempt()
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        const message =
+          err instanceof Error
+            ? err.message
+            : 'Could not resume your previous attempt. Please check your Reports page.';
+        setSubmitError({ message });
+      })
+      .finally(() => {
+        if (!cancelled) setIsResumingInteractive(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [code, interactiveState, isComprehensionExercise, user?.id]);
+
   // Restore comprehension draft from localStorage once per exercise/user session
   useEffect(() => {
     if (!isComprehensionExercise || !draftStorageKey || interactiveState || draftRestoredRef.current) {
@@ -525,12 +587,76 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
     }
   }, [comprehensionQuestions, draftStorageKey, interactiveState, isComprehensionExercise, values]);
 
-  // Prevent accidental page close while comprehension answers or retries are in progress
+  // Restore writing draft from localStorage once per exercise/user session
   useEffect(() => {
-    if (!isComprehensionExercise) return undefined;
-    const hasUnsavedWork =
-      (!interactiveState && interactiveProgress.done > 0) ||
-      interactiveState?.stage === 'correcting';
+    if (
+      isComprehensionExercise ||
+      !exercise ||
+      !writingDraftStorageKey ||
+      writingDraftRestoredRef.current
+    ) {
+      return;
+    }
+    writingDraftRestoredRef.current = true;
+    try {
+      const raw = window.localStorage.getItem(writingDraftStorageKey);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as unknown;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
+      const restored: BlockFormValues = {};
+      for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+        if (typeof v === 'string' && v.length > 0 && !v.startsWith('data:')) {
+          restored[k] = v;
+        }
+      }
+      if (Object.keys(restored).length > 0) {
+        setValues((prev) => ({ ...restored, ...prev }));
+      }
+    } catch {
+      // Ignore corrupt or unavailable localStorage drafts
+    }
+  }, [exercise, isComprehensionExercise, writingDraftStorageKey]);
+
+  // Save writing draft text fields to localStorage while composing
+  useEffect(() => {
+    if (
+      isComprehensionExercise ||
+      !exercise ||
+      !writingDraftStorageKey ||
+      !writingDraftRestoredRef.current
+    ) {
+      return;
+    }
+    try {
+      const draftEntries: Record<string, string> = {};
+      for (const [k, v] of Object.entries(values)) {
+        if (typeof v === 'string' && v.trim().length > 0 && !v.startsWith('data:')) {
+          draftEntries[k] = v;
+        }
+      }
+      if (Object.keys(draftEntries).length > 0) {
+        window.localStorage.setItem(writingDraftStorageKey, JSON.stringify(draftEntries));
+      } else {
+        window.localStorage.removeItem(writingDraftStorageKey);
+      }
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [exercise, isComprehensionExercise, values, writingDraftStorageKey]);
+
+  const hasUnsavedWritingDraft = useMemo(() => {
+    if (isComprehensionExercise) return false;
+    return Object.values(values).some(
+      (v) => typeof v === 'string' && v.trim().length > 0 && !v.startsWith('data:')
+    );
+  }, [isComprehensionExercise, values]);
+
+  // Prevent accidental page close while answers, essays, or retries are in progress
+  useEffect(() => {
+    const hasUnsavedWork = isComprehensionExercise
+      ? (!interactiveState && interactiveProgress.done > 0) ||
+        interactiveState?.stage === 'correcting'
+      : !isSubmitting && hasUnsavedWritingDraft;
     if (!hasUnsavedWork) return undefined;
 
     const handleBeforeUnload = (e: BeforeUnloadEvent): void => {
@@ -541,7 +667,13 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
     return () => {
       window.removeEventListener('beforeunload', handleBeforeUnload);
     };
-  }, [interactiveProgress.done, interactiveState, isComprehensionExercise]);
+  }, [
+    hasUnsavedWritingDraft,
+    interactiveProgress.done,
+    interactiveState,
+    isComprehensionExercise,
+    isSubmitting
+  ]);
 
   const resolvedInstructorId: string | null = useMemo(() => {
     if (exercise?.owner?.id) return exercise.owner.id;
@@ -585,23 +717,32 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
 
   const onRunOcr: BlockOcrHandler = useCallback(
     async ({ file, promptKey, fieldKey }) => {
+      ocrInFlightCountRef.current += 1;
+      setIsOcrRunning(true);
       setSubmitError(null);
-      const res = await runExerciseOcr(code, { file, promptKey });
-      setValue(fieldKey, res.text);
-      setRawOcrTexts((prev) => ({ ...prev, [fieldKey]: res.text }));
-      if (res.transcriptionMeta) {
-        setFieldMeta(fieldKey, res.transcriptionMeta);
+      try {
+        const res = await runExerciseOcr(code, { file, promptKey });
+        setValue(fieldKey, res.text);
+        setRawOcrTexts((prev) => ({ ...prev, [fieldKey]: res.text }));
+        if (res.transcriptionMeta) {
+          setFieldMeta(fieldKey, res.transcriptionMeta);
+        }
+        if (res.writingMismatchWarning) {
+          setWritingMismatch(res.writingMismatchWarning);
+          setConfirmWritingMismatch(false);
+        }
+        return {
+          text: res.text,
+          ...(res.transcriptionMeta ? { transcriptionMeta: res.transcriptionMeta } : {}),
+          provider: res.provider,
+          model: res.model
+        };
+      } finally {
+        ocrInFlightCountRef.current = Math.max(0, ocrInFlightCountRef.current - 1);
+        if (ocrInFlightCountRef.current === 0) {
+          setIsOcrRunning(false);
+        }
       }
-      if (res.writingMismatchWarning) {
-        setWritingMismatch(res.writingMismatchWarning);
-        setConfirmWritingMismatch(false);
-      }
-      return {
-        text: res.text,
-        ...(res.transcriptionMeta ? { transcriptionMeta: res.transcriptionMeta } : {}),
-        provider: res.provider,
-        model: res.model
-      };
     },
     [code, setFieldMeta, setValue]
   );
@@ -625,6 +766,14 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
 
   const onTriggerAction: BlockActionHandler = useCallback(
     async ({ block }) => {
+      if (
+        submitInFlightRef.current ||
+        isSubmitting ||
+        ocrInFlightCountRef.current > 0 ||
+        isResumingInteractive
+      ) {
+        return;
+      }
       if (!exercise || !filteredTemplateSchema || !user) return;
       lastSubmitBlockRef.current = block;
       setSubmitError(null);
@@ -751,6 +900,7 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
         ? rawMetaCandidate
         : undefined;
 
+      submitInFlightRef.current = true;
       setIsSubmitting(true);
       try {
         const result = await runExerciseEvaluate(code, {
@@ -785,6 +935,13 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
             : {})
         });
 
+        if (writingDraftStorageKey) {
+          try {
+            window.localStorage.removeItem(writingDraftStorageKey);
+          } catch {
+            // Ignore storage cleanup errors
+          }
+        }
         void refreshAuth();
         router.push(`/reports/${encodeURIComponent(result.reportId)}`);
       } catch (err: unknown) {
@@ -810,6 +967,7 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
         setSubmitError({ message, isQuota });
         window.scrollTo({ top: 0, behavior: 'smooth' });
       } finally {
+        submitInFlightRef.current = false;
         setIsSubmitting(false);
       }
     },
@@ -821,6 +979,8 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
       interactiveProgress.missingNums,
       isComprehensionExercise,
       isIntegrityActive,
+      isResumingInteractive,
+      isSubmitting,
       meta,
       rawOcrTexts,
       refreshAuth,
@@ -828,11 +988,13 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
       router,
       user,
       values,
+      writingDraftStorageKey,
       writingMismatch
     ]
   );
 
   const handleInteractiveSubmit = useCallback(async () => {
+    if (submitInFlightRef.current || isSubmitting || isResumingInteractive) return;
     if (!exercise || !user || !isComprehensionExercise || interactiveState) return;
     if (interactiveProgress.missingNums.length > 0) {
       setSubmitError({
@@ -841,6 +1003,7 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
       return;
     }
 
+    submitInFlightRef.current = true;
     setConfirmInteractiveSubmit(false);
     setSubmitError(null);
     setIsSubmitting(true);
@@ -877,6 +1040,7 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
       setSubmitError({ message, isQuota });
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } finally {
+      submitInFlightRef.current = false;
       setIsSubmitting(false);
     }
   }, [
@@ -888,6 +1052,8 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
     interactiveState,
     isComprehensionExercise,
     isIntegrityActive,
+    isResumingInteractive,
+    isSubmitting,
     refreshAuth,
     resolvedInstructorId,
     user,
@@ -896,7 +1062,8 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
 
   const handleRetryInference = useCallback(
     async (questionId: string, answer: string) => {
-      if (!interactiveState) return;
+      if (!interactiveState || retryInFlightRef.current) return;
+      retryInFlightRef.current = true;
       setSubmitError(null);
       setRetryingQuestionId(questionId);
       try {
@@ -913,6 +1080,7 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
         setSubmitError({ message, isQuota });
         throw err;
       } finally {
+        retryInFlightRef.current = false;
         setRetryingQuestionId(null);
       }
     },
@@ -920,7 +1088,8 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
   );
 
   const handleFinishInteractive = useCallback(async () => {
-    if (!interactiveState || isFinishingInteractive) return;
+    if (!interactiveState || finishInFlightRef.current || isFinishingInteractive) return;
+    finishInFlightRef.current = true;
     setSubmitError(null);
     setIsFinishingInteractive(true);
     try {
@@ -934,6 +1103,7 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
         err instanceof Error ? err.message : 'Failed to finalize assessment report.';
       setSubmitError({ message });
     } finally {
+      finishInFlightRef.current = false;
       setIsFinishingInteractive(false);
     }
   }, [code, interactiveState, isFinishingInteractive]);
@@ -1063,7 +1233,7 @@ export function ExerciseRunner({ code }: ExerciseRunnerProps): React.ReactElemen
     setMeta: setFieldMeta,
     onRunOcr,
     onTriggerAction,
-    isSubmitting,
+    isSubmitting: isSubmitting || isOcrRunning || isResumingInteractive,
     isPreview: false,
     exerciseTitle: exercise.title,
     totalMarks: exercise.totalMarks,

@@ -680,6 +680,7 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
         <InteractiveComprehensionReportBreakdown
           report={report.interactiveReport}
           exerciseCode={report.exerciseCode}
+          submissionId={report.submissionId}
           isPreview={report.isPreview}
           canResume={Boolean(
             user && (user.role === 'ADMIN' || user.id === report.studentId)

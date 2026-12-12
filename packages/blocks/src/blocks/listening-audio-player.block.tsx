@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useCallback, useMemo, useRef, useState } from 'react';
-import { Headphones, Play, Volume2 } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AlertCircle, Headphones, Play, RefreshCw, Volume2 } from 'lucide-react';
 import {
   ListeningAudioPlayerPropsSchema,
   type AudioExtractCue,
@@ -76,8 +76,11 @@ function ListeningAudioPlayerRuntime({
       };
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const pendingSeekHandlerRef = useRef<(() => void) | null>(null);
   const [activeCueId, setActiveCueId] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
+  const [audioError, setAudioError] = useState<string | null>(null);
+  const [reloadNonce, setReloadNonce] = useState<number>(0);
 
   const audioSrc = useMemo(() => {
     const assetId = props.audioAssetId?.trim();
@@ -90,6 +93,16 @@ function ListeningAudioPlayerRuntime({
     return directUrl || '';
   }, [ctx.audioBaseUrl, props.audioAssetId, props.audioUrl]);
 
+  useEffect(() => {
+    setAudioError(null);
+    setIsPlaying(false);
+    const el = audioRef.current;
+    if (el && pendingSeekHandlerRef.current) {
+      el.removeEventListener('loadedmetadata', pendingSeekHandlerRef.current);
+      pendingSeekHandlerRef.current = null;
+    }
+  }, [audioSrc]);
+
   const cueGroups = useMemo(() => groupCuesByTask(props.cues), [props.cues]);
 
   const sortedCues = useMemo(
@@ -99,15 +112,53 @@ function ListeningAudioPlayerRuntime({
 
   const handleJumpToCue = useCallback((cue: AudioExtractCue) => {
     setActiveCueId(cue.id);
+    setAudioError(null);
     const el = audioRef.current;
     if (!el) return;
-    el.currentTime = cue.startSeconds;
-    const playPromise = el.play();
-    if (playPromise && typeof playPromise.catch === 'function') {
-      playPromise.catch(() => {
-        // Ignore browser autoplay rejection if user gesture context was interrupted
-      });
+
+    if (pendingSeekHandlerRef.current) {
+      el.removeEventListener('loadedmetadata', pendingSeekHandlerRef.current);
+      pendingSeekHandlerRef.current = null;
     }
+
+    const seekAndPlay = (): void => {
+      pendingSeekHandlerRef.current = null;
+      try {
+        el.currentTime = cue.startSeconds;
+      } catch {
+        // Ignore browser seek error if still buffering
+      }
+      const playPromise = el.play();
+      if (playPromise && typeof playPromise.then === 'function') {
+        playPromise
+          .then(() => {
+            if (Math.abs(el.currentTime - cue.startSeconds) > 1.5) {
+              try {
+                el.currentTime = cue.startSeconds;
+              } catch {
+                // Ignore
+              }
+            }
+          })
+          .catch(() => {
+            // Ignore browser autoplay rejection if user gesture context was interrupted
+          });
+      }
+    };
+
+    if (el.readyState >= 1) {
+      seekAndPlay();
+    } else {
+      pendingSeekHandlerRef.current = seekAndPlay;
+      el.addEventListener('loadedmetadata', seekAndPlay, { once: true });
+      el.load();
+    }
+  }, []);
+
+  const handleRetryAudio = useCallback(() => {
+    setAudioError(null);
+    setIsPlaying(false);
+    setReloadNonce((n) => n + 1);
   }, []);
 
   const handleTimeUpdate = useCallback(() => {
@@ -147,25 +198,60 @@ function ListeningAudioPlayerRuntime({
         </div>
 
         <span className="inline-flex items-center gap-1.5 rounded-full border border-zinc-700 bg-zinc-800/80 px-2.5 py-1 text-[11px] font-semibold text-zinc-200">
-          <Volume2 className={`h-3.5 w-3.5 ${isPlaying ? 'text-emerald-400' : 'text-zinc-400'}`} />
-          {isPlaying ? 'Playing' : audioSrc ? 'Ready' : 'No Audio'}
+          <Volume2
+            className={`h-3.5 w-3.5 ${
+              audioError ? 'text-rose-400' : isPlaying ? 'text-emerald-400' : 'text-zinc-400'
+            }`}
+          />
+          {audioError ? 'Error' : isPlaying ? 'Playing' : audioSrc ? 'Ready' : 'No Audio'}
         </span>
       </div>
 
       {audioSrc ? (
-        <audio
-          ref={audioRef}
-          controls
-          controlsList="nodownload"
-          preload="metadata"
-          src={audioSrc}
-          onTimeUpdate={handleTimeUpdate}
-          onSeeked={handleTimeUpdate}
-          onPlay={() => setIsPlaying(true)}
-          onPause={() => setIsPlaying(false)}
-          onEnded={() => setIsPlaying(false)}
-          className="mt-3 h-10 w-full max-w-full rounded-lg accent-zinc-100"
-        />
+        <>
+          <audio
+            key={`${audioSrc}-${reloadNonce}`}
+            ref={audioRef}
+            controls
+            crossOrigin="use-credentials"
+            controlsList="nodownload"
+            preload="metadata"
+            src={audioSrc}
+            onTimeUpdate={handleTimeUpdate}
+            onSeeked={handleTimeUpdate}
+            onLoadedMetadata={() => setAudioError(null)}
+            onCanPlay={() => setAudioError(null)}
+            onPlay={() => {
+              setAudioError(null);
+              setIsPlaying(true);
+            }}
+            onPause={() => setIsPlaying(false)}
+            onEnded={() => setIsPlaying(false)}
+            onError={() => {
+              setIsPlaying(false);
+              setAudioError(
+                'Unable to load the audio recording. Check your connection or session and try again.'
+              );
+            }}
+            className="mt-3 h-10 w-full max-w-full rounded-lg accent-zinc-100"
+          />
+          {audioError && (
+            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-500/40 bg-rose-950/50 px-3 py-2 text-xs text-rose-100">
+              <div className="flex items-center gap-2">
+                <AlertCircle className="h-4 w-4 shrink-0 text-rose-300" />
+                <span>{audioError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={handleRetryAudio}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-rose-300/40 bg-white/10 px-2.5 py-1 text-xs font-semibold text-white transition hover:bg-white/20"
+              >
+                <RefreshCw className="h-3 w-3" />
+                Retry Audio
+              </button>
+            </div>
+          )}
+        </>
       ) : (
         <div className="mt-3 rounded-xl border border-dashed border-zinc-700 bg-zinc-800/60 px-4 py-3 text-xs italic text-zinc-400">
           {ctx.isPreview

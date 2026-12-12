@@ -28,8 +28,8 @@
   TranscriptionMeta,
   WritingMismatchWarning
 } from '@edumenai/shared';
-import { fetchWithCache, invalidateCache } from './client-cache';
-import { getAdminAuthHeaders } from './admin-auth';
+import { clearAllClientCache, fetchWithCache, invalidateCache } from './client-cache';
+import { clearStoredAdminKey, getAdminAuthHeaders } from './admin-auth';
 
 /**
  * Runtime API client for browser and server-side calls.
@@ -85,6 +85,27 @@ export class ApiError extends Error {
 }
 
 export const CREDITS_UPDATED_EVENT = 'edumenai:credits-updated';
+export const SESSION_EXPIRED_EVENT = 'edumenai:session-expired';
+
+const SESSION_EXPIRED_EXCLUDED_PREFIXES = [
+  '/api/auth/login',
+  '/api/auth/register',
+  '/api/auth/2fa',
+  '/api/auth/verify-2fa',
+  '/api/auth/verify-registration',
+  '/api/auth/me',
+  '/api/admin/auth/check'
+] as const;
+
+export function notifySessionExpired(path: string): void {
+  if (typeof window === 'undefined') return;
+  const cleanPath = (path.split('?')[0] || '').trim();
+  const normalizedPath = cleanPath.startsWith('/') ? cleanPath : `/${cleanPath}`;
+  if (SESSION_EXPIRED_EXCLUDED_PREFIXES.some((prefix) => normalizedPath.startsWith(prefix))) {
+    return;
+  }
+  window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT));
+}
 
 const CREDIT_REFRESH_PREFIXES = [
   '/api/co-teacher/',
@@ -159,7 +180,7 @@ export async function apiFetch<T>(
   } catch (err: unknown) {
     if (timedOut && !(externalSignal?.aborted)) {
       throw new ApiError(
-        'Request timed out. Please verify the API server is running and try again.',
+        'Request timed out. If you submitted work or triggered AI grading, please check your Reports page before retrying to avoid duplicate charges.',
         408,
         'TIMEOUT'
       );
@@ -182,6 +203,9 @@ export async function apiFetch<T>(
   } | null;
 
   if (!res.ok) {
+    if (res.status === 401) {
+      notifySessionExpired(path);
+    }
     if (res.status === 402) {
       notifyCreditsUpdated();
     }
@@ -327,7 +351,7 @@ export async function runExerciseOcr(
     {
       method: 'POST',
       body: formData,
-      timeoutMs: 130_000,
+      timeoutMs: 240_000,
       ...(trimmedKey ? { headers: { 'x-admin-key': trimmedKey } } : {})
     }
   );
@@ -345,7 +369,7 @@ export async function runExerciseEvaluate(
     {
       method: 'POST',
       body: JSON.stringify(payload),
-      timeoutMs: 130_000,
+      timeoutMs: 260_000,
       ...(trimmedKey ? { headers: { 'x-admin-key': trimmedKey } } : {})
     }
   );
@@ -506,9 +530,8 @@ export async function registerAccount(payload: RegisterRequest): Promise<Registe
   });
   const data = unwrapData<RegisterAccountResult>(res);
   if (!('requiresVerification' in data && data.requiresVerification === true)) {
-    invalidatePublishedExerciseCache();
-    invalidateCache('admin:');
-    invalidateCache('inst:');
+    clearStoredAdminKey();
+    clearAllClientCache();
   }
   return data;
 }
@@ -528,9 +551,8 @@ export async function loginAccount(payload: {
   if (data.requiresTwoFactor === true) {
     return { requiresTwoFactor: true, challenge: data.challenge };
   }
-  invalidatePublishedExerciseCache();
-  invalidateCache('admin:');
-  invalidateCache('inst:');
+  clearStoredAdminKey();
+  clearAllClientCache();
   return { requiresTwoFactor: false, user: data.user };
 }
 
@@ -543,9 +565,8 @@ export async function verifyRegistrationOtp(payload: {
     method: 'POST',
     body: JSON.stringify(payload)
   });
-  invalidatePublishedExerciseCache();
-  invalidateCache('admin:');
-  invalidateCache('inst:');
+  clearStoredAdminKey();
+  clearAllClientCache();
   return unwrapData<{ user: AuthUserView }>(res).user;
 }
 
@@ -558,9 +579,8 @@ export async function verifyLogin2fa(payload: {
     method: 'POST',
     body: JSON.stringify(payload)
   });
-  invalidatePublishedExerciseCache();
-  invalidateCache('admin:');
-  invalidateCache('inst:');
+  clearStoredAdminKey();
+  clearAllClientCache();
   return unwrapData<{ user: AuthUserView }>(res).user;
 }
 
@@ -572,10 +592,10 @@ export async function resendAuthOtp(challengeToken: string): Promise<TwoFactorCh
   return unwrapData<{ challenge: TwoFactorChallengeView }>(res).challenge;
 }
 
-export async function beginTotpSetup(): Promise<TotpSetupPayload> {
+export async function beginTotpSetup(currentPassword: string): Promise<TotpSetupPayload> {
   const res = await apiFetch<unknown>('/api/auth/2fa/totp/setup', {
     method: 'POST',
-    body: JSON.stringify({})
+    body: JSON.stringify({ currentPassword })
   });
   return unwrapData<TotpSetupPayload>(res);
 }
@@ -607,9 +627,8 @@ export async function logoutAccount(): Promise<void> {
   try {
     await apiFetch<unknown>('/api/auth/logout', { method: 'POST', body: JSON.stringify({}) });
   } finally {
-    invalidatePublishedExerciseCache();
-    invalidateCache('admin:');
-    invalidateCache('inst:');
+    clearStoredAdminKey();
+    clearAllClientCache();
   }
 }
 
@@ -813,7 +832,7 @@ export async function rerunReportAiDetection(
       method: 'POST',
       headers: adminHeaders(),
       body: JSON.stringify({}),
-      timeoutMs: 90_000
+      timeoutMs: 180_000
     }
   );
   return unwrapData<AiDetectionReportView>(res);

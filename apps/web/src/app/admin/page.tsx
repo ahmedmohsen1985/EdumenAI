@@ -325,7 +325,7 @@ export default function AdminOverviewPage(): React.ReactElement {
             </h2>
           </div>
           <Link
-            href="/admin/settings/ai"
+            href="/admin/finance"
             className="inline-flex items-center gap-1 text-xs font-semibold text-zinc-700 hover:text-zinc-900 hover:underline"
           >
             View Metrics &amp; Billing

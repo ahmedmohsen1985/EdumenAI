@@ -7,7 +7,7 @@ import type {
   UpsertUniversalPromptExercise
 } from '@edumenai/shared';
 import { adminFetch, getAdminAuthHeaders } from './admin-auth';
-import { ApiError, apiFetch, getApiUrl } from './api';
+import { ApiError, apiFetch, getApiUrl, notifySessionExpired } from './api';
 
 interface ApiEnvelope<T> {
   success?: boolean;
@@ -121,7 +121,7 @@ export async function preflightUniversalPaper(input: {
     method: 'POST',
     headers: getAdminAuthHeaders(),
     body: form,
-    timeoutMs: 90_000
+    timeoutMs: 180_000
   });
   return unwrap<PaperPreflightResult>(res);
 }
@@ -152,7 +152,7 @@ export async function submitUniversalPaper(input: {
     method: 'POST',
     headers: getAdminAuthHeaders(),
     body: form,
-    timeoutMs: 240_000
+    timeoutMs: 300_000
   });
   return unwrap<PaperGraderSubmitResponse>(res);
 }
@@ -276,7 +276,7 @@ export async function extractMarkSchemeFromPdf(
     {
       method: 'POST',
       body: form,
-      timeoutMs: 120_000
+      timeoutMs: 240_000
     }
   );
   return unwrap<UpsertReadingMarkScheme>(res);
@@ -287,16 +287,35 @@ export async function fetchMarkedPdfBlob(
   inline = false
 ): Promise<{ blob: Blob; fileName: string }> {
   const qs = inline ? '?inline=1' : '';
-  const res = await fetch(
-    getApiUrl(`/api/reports/${encodeURIComponent(reportId)}/marked-pdf${qs}`),
-    {
+  const path = `/api/reports/${encodeURIComponent(reportId)}/marked-pdf${qs}`;
+  const controller = new AbortController();
+  let timedOut = false;
+  const timerId = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, 60_000);
+
+  let res: Response;
+  try {
+    res = await fetch(getApiUrl(path), {
       method: 'GET',
       credentials: 'include',
-      headers: getAdminAuthHeaders()
+      headers: getAdminAuthHeaders(),
+      signal: controller.signal
+    });
+  } catch (err: unknown) {
+    if (timedOut) {
+      throw new ApiError('Marked PDF download timed out. Please try again.', 408, 'TIMEOUT');
     }
-  );
+    throw err;
+  } finally {
+    clearTimeout(timerId);
+  }
 
   if (!res.ok) {
+    if (res.status === 401) {
+      notifySessionExpired(path);
+    }
     let errMsg = `Failed to load Marked PDF (${res.status})`;
     let errCode: string | undefined;
     try {

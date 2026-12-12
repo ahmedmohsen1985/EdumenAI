@@ -6,6 +6,8 @@ import type { PersistedReport } from '@edumenai/shared';
 import {
   AlertTriangle,
   ArrowRight,
+  ChevronLeft,
+  ChevronRight,
   FileText,
   Loader2,
   Lock,
@@ -19,10 +21,13 @@ import { useAuth } from '../../components/auth/AuthProvider';
 import { IntegrityAuditBadge } from '../../components/reports/IntegrityAuditBadge';
 import { PageEntrance } from '../../components/ui/MotionPrimitives';
 
+const PAGE_SIZE = 50;
+
 export default function ReportsArchivePage(): React.ReactElement {
   const { user, isLoading: authLoading } = useAuth();
   const [items, setItems] = useState<PersistedReport[]>([]);
   const [total, setTotal] = useState<number>(0);
+  const [offset, setOffset] = useState<number>(0);
   const [searchInput, setSearchInput] = useState<string>('');
   const [debouncedSearch, setDebouncedSearch] = useState<string>('');
   const [flaggedOnly, setFlaggedOnly] = useState<boolean>(false);
@@ -31,6 +36,7 @@ export default function ReportsArchivePage(): React.ReactElement {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
+  const userId = user?.id ?? null;
   const isStaff = user?.role === 'INSTRUCTOR' || user?.role === 'ADMIN';
   const isAdmin = user?.role === 'ADMIN';
 
@@ -65,15 +71,19 @@ export default function ReportsArchivePage(): React.ReactElement {
   }, [searchInput]);
 
   useEffect(() => {
-    if (authLoading || !user) return;
+    setOffset(0);
+  }, [debouncedSearch, flaggedOnly]);
+
+  useEffect(() => {
+    if (authLoading || !userId) return;
 
     let cancelled = false;
     setIsLoading(true);
     setError(null);
 
     void fetchReports({
-      limit: 50,
-      offset: 0,
+      limit: PAGE_SIZE,
+      offset,
       ...(isStaff && debouncedSearch ? { search: debouncedSearch } : {}),
       ...(isStaff && flaggedOnly ? { flaggedOnly: true } : {})
     })
@@ -93,7 +103,10 @@ export default function ReportsArchivePage(): React.ReactElement {
     return () => {
       cancelled = true;
     };
-  }, [authLoading, debouncedSearch, flaggedOnly, isStaff, user]);
+  }, [authLoading, debouncedSearch, flaggedOnly, isStaff, offset, userId]);
+
+  const hasPrev = offset > 0;
+  const hasNext = offset + PAGE_SIZE < total;
 
   if (authLoading) {
     return (
@@ -351,6 +364,34 @@ export default function ReportsArchivePage(): React.ReactElement {
               </tbody>
             </table>
           </div>
+
+          {total > PAGE_SIZE && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-900/[0.06] bg-white/40 px-5 py-3 text-xs text-zinc-600">
+              <span>
+                Showing {offset + 1}–{Math.min(offset + PAGE_SIZE, total)} of {total}
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={!hasPrev}
+                  onClick={() => setOffset((prev) => Math.max(0, prev - PAGE_SIZE))}
+                  className="glass-btn-secondary !rounded-lg !px-3 !py-1.5 text-xs disabled:opacity-50"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                  Prev
+                </button>
+                <button
+                  type="button"
+                  disabled={!hasNext}
+                  onClick={() => setOffset((prev) => prev + PAGE_SIZE)}
+                  className="glass-btn-secondary !rounded-lg !px-3 !py-1.5 text-xs disabled:opacity-50"
+                >
+                  Next
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </PageEntrance>

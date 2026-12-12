@@ -52,6 +52,8 @@ export function SecurityTab({ onLogout }: SecurityTabProps): React.ReactElement 
   const [secretCopied, setSecretCopied] = useState<boolean>(false);
   const [showDisableTotp, setShowDisableTotp] = useState<boolean>(false);
   const [disablePassword, setDisablePassword] = useState<string>('');
+  const [showEnableTotp, setShowEnableTotp] = useState<boolean>(false);
+  const [enablePassword, setEnablePassword] = useState<string>('');
   const [revokingDevices, setRevokingDevices] = useState<boolean>(false);
   const [twoFaSuccess, setTwoFaSuccess] = useState<string | null>(null);
   const [twoFaError, setTwoFaError] = useState<string | null>(null);
@@ -100,12 +102,17 @@ export function SecurityTab({ onLogout }: SecurityTabProps): React.ReactElement 
     }
   };
 
-  const handleBeginTotpSetup = async (): Promise<void> => {
+  const handleBeginTotpSetup = async (event: React.FormEvent<HTMLFormElement>): Promise<void> => {
+    event.preventDefault();
     setTwoFaError(null);
     setTwoFaSuccess(null);
+    if (!enablePassword) {
+      setTwoFaError('Enter your current password to set up an Authenticator App.');
+      return;
+    }
     setTotpBusy(true);
     try {
-      const setup = await beginTotpSetup();
+      const setup = await beginTotpSetup(enablePassword);
       const qrDataUrl = await QRCode.toDataURL(setup.otpauthUri, {
         width: 220,
         margin: 1,
@@ -115,6 +122,8 @@ export function SecurityTab({ onLogout }: SecurityTabProps): React.ReactElement 
       setTotpQrDataUrl(qrDataUrl);
       setTotpCode('');
       setShowDisableTotp(false);
+      setShowEnableTotp(false);
+      setEnablePassword('');
     } catch (err: unknown) {
       setTwoFaError(errorMessage(err, 'Unable to initialize Authenticator App setup.'));
     } finally {
@@ -249,11 +258,14 @@ export function SecurityTab({ onLogout }: SecurityTabProps): React.ReactElement 
           </div>
 
           <div className="flex shrink-0 flex-wrap items-center gap-2">
-            {!isTotpActive && !totpSecret && (
+            {!isTotpActive && !totpSecret && !showEnableTotp && (
               <button
                 type="button"
                 disabled={totpBusy}
-                onClick={() => void handleBeginTotpSetup()}
+                onClick={() => {
+                  setTwoFaError(null);
+                  setShowEnableTotp(true);
+                }}
                 className="glass-btn-primary !py-2 !text-xs"
               >
                 {totpBusy ? (
@@ -280,6 +292,51 @@ export function SecurityTab({ onLogout }: SecurityTabProps): React.ReactElement 
             )}
           </div>
         </div>
+
+        {/* Password confirmation before TOTP setup */}
+        {showEnableTotp && !isTotpActive && !totpSecret && (
+          <form
+            onSubmit={(e) => void handleBeginTotpSetup(e)}
+            className="space-y-3 rounded-xl border border-[#b79043]/40 bg-[#b79043]/10 p-4"
+            noValidate
+          >
+            <p className="text-xs font-semibold text-[#10243d]">
+              Confirm your current password to set up an Authenticator App:
+            </p>
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <input
+                type="password"
+                autoComplete="current-password"
+                value={enablePassword}
+                onChange={(e) => setEnablePassword(e.target.value)}
+                placeholder="Current password"
+                aria-label="Current password to enable authenticator app"
+                className="glass-input sm:max-w-xs"
+              />
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="submit"
+                  disabled={totpBusy || !enablePassword}
+                  className="glass-btn-primary !py-2 !text-xs"
+                >
+                  {totpBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <QrCode className="h-3.5 w-3.5" />}
+                  Continue
+                </button>
+                <button
+                  type="button"
+                  disabled={totpBusy}
+                  onClick={() => {
+                    setShowEnableTotp(false);
+                    setEnablePassword('');
+                  }}
+                  className="glass-btn-secondary !py-2 !text-xs"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          </form>
+        )}
 
         {/* Offline QR Code TOTP Setup Wizard */}
         {totpSecret && totpQrDataUrl && (

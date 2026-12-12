@@ -36,7 +36,7 @@ export async function submitInteractiveAttempt(
     {
       method: 'POST',
       body: JSON.stringify(payload),
-      timeoutMs: 120_000
+      timeoutMs: 240_000
     }
   );
   return unwrap<InteractiveAttemptResponse>(res);
@@ -51,7 +51,7 @@ export async function retryInteractiveInference(
     {
       method: 'POST',
       body: JSON.stringify(payload),
-      timeoutMs: 60_000
+      timeoutMs: 180_000
     }
   );
   return unwrap<InteractiveAttemptResponse>(res);
@@ -66,7 +66,7 @@ export async function finishInteractiveAttempt(
     {
       method: 'POST',
       body: JSON.stringify(payload),
-      timeoutMs: 30_000
+      timeoutMs: 60_000
     }
   );
   return unwrap<InteractiveAttemptResponse>(res);

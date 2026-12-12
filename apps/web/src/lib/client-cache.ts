@@ -5,6 +5,7 @@ interface CacheEntry<T> {
 
 const cacheStore = new Map<string, CacheEntry<unknown>>();
 const inFlightRequests = new Map<string, Promise<unknown>>();
+let cacheEpoch = 0;
 
 export function getCached<T>(key: string): T | null {
   const entry = cacheStore.get(key);
@@ -31,6 +32,17 @@ export function invalidateCache(keyOrPrefix: string): void {
       cacheStore.delete(key);
     }
   }
+  for (const key of inFlightRequests.keys()) {
+    if (key === keyOrPrefix || key.startsWith(keyOrPrefix)) {
+      inFlightRequests.delete(key);
+    }
+  }
+}
+
+export function clearAllClientCache(): void {
+  cacheEpoch += 1;
+  cacheStore.clear();
+  inFlightRequests.clear();
 }
 
 export async function fetchWithCache<T>(
@@ -55,13 +67,18 @@ export async function fetchWithCache<T>(
     }
   }
 
+  const startEpoch = cacheEpoch;
   const request = fetcher()
     .then((data) => {
-      setCached(key, data);
+      if (cacheEpoch === startEpoch) {
+        setCached(key, data);
+      }
       return data;
     })
     .finally(() => {
-      inFlightRequests.delete(key);
+      if (inFlightRequests.get(key) === request) {
+        inFlightRequests.delete(key);
+      }
     });
 
   inFlightRequests.set(key, request);

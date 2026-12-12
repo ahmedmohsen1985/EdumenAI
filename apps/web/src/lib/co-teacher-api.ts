@@ -99,7 +99,7 @@ export async function startCoTeacherSessionApi(
   const res = await apiFetch<CoTeacherSessionDetailView>('/api/co-teacher/sessions/start', {
     method: 'POST',
     body: JSON.stringify(input),
-    timeoutMs: 120_000
+    timeoutMs: 200_000
   });
   return unwrapData<CoTeacherSessionDetailView>(res);
 }
@@ -123,7 +123,7 @@ export async function sendCoTeacherMessageApi(
     {
       method: 'POST',
       body: JSON.stringify(input),
-      timeoutMs: 120_000
+      timeoutMs: 200_000
     }
   );
   return unwrapData<{ session: CoTeacherSessionDetailView; autoFinished: boolean }>(res);
@@ -142,7 +142,7 @@ export async function transcribeCoTeacherPagesApi(
     {
       method: 'POST',
       body: form,
-      timeoutMs: 120_000
+      timeoutMs: 240_000
     }
   );
   return unwrapData<CoTeacherTranscribeResult>(res);
@@ -155,7 +155,7 @@ export async function finishCoTeacherSessionApi(
     `/api/co-teacher/sessions/${encodeURIComponent(sessionId)}/finish`,
     {
       method: 'POST',
-      timeoutMs: 120_000
+      timeoutMs: 240_000
     }
   );
   return unwrapData<CoTeacherSessionDetailView>(res);
@@ -352,7 +352,7 @@ export async function startCoTeacherRLSessionApi(
   const res = await apiFetch<CoTeacherSessionDetailView>('/api/co-teacher/rl/sessions/start', {
     method: 'POST',
     body: JSON.stringify(input),
-    timeoutMs: 120_000
+    timeoutMs: 200_000
   });
   return unwrapData<CoTeacherSessionDetailView>(res);
 }

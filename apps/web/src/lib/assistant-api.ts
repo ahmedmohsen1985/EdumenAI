@@ -54,7 +54,7 @@ export async function sendAssistantChat(params: {
       ...(params.profileSlug ? { profileSlug: params.profileSlug } : {}),
       messages: params.messages
     }),
-    timeoutMs: 90_000
+    timeoutMs: 180_000
   });
   return unwrapData<AssistantChatResponse>(json);
 }

@@ -105,6 +105,21 @@ function FileUploadOcrBlockRuntime({
   const [localError, setLocalError] = useState<string | null>(null);
   const [isEditingText, setIsEditingText] = useState(false);
   const [manualEntryOpen, setManualEntryOpen] = useState(false);
+  const extractInFlightRef = useRef(false);
+  const prevExtractedTextRef = useRef(extractedText);
+
+  useEffect(() => {
+    const prev = prevExtractedTextRef.current;
+    prevExtractedTextRef.current = extractedText;
+    if (prev.trim().length > 0 && extractedText === '') {
+      setSelectedFile(null);
+      setLocalError(null);
+      setIsEditingText(false);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
+    }
+  }, [extractedText]);
 
   useEffect(() => {
     if (fileMode === 'images' && activeTab !== 'image') {
@@ -188,7 +203,8 @@ function FileUploadOcrBlockRuntime({
   };
 
   const handleExtractClick = async (): Promise<void> => {
-    if (!selectedFile || isExtracting || ctx.isSubmitting) return;
+    if (!selectedFile || extractInFlightRef.current || isExtracting || ctx.isSubmitting) return;
+    extractInFlightRef.current = true;
     setLocalError(null);
     setIsExtracting(true);
 
@@ -209,6 +225,7 @@ function FileUploadOcrBlockRuntime({
       const message = err instanceof Error ? err.message : 'OCR extraction failed. Please try again.';
       setLocalError(message);
     } finally {
+      extractInFlightRef.current = false;
       setIsExtracting(false);
     }
   };

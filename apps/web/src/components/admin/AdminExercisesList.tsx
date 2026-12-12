@@ -587,6 +587,7 @@ export function AdminExercisesList(): React.ReactElement {
   };
 
   const handleOpenOptimizeModal = async (): Promise<void> => {
+    if (isScanningPrompts || isApplyingOptimize) return;
     setIsOptimizeOpen(true);
     setOptimizeError(null);
     setOptimizeReport(null);
@@ -604,6 +605,7 @@ export function AdminExercisesList(): React.ReactElement {
   };
 
   const handleApplyOptimize = async (): Promise<void> => {
+    if (isApplyingOptimize || isScanningPrompts) return;
     setOptimizeError(null);
     setIsApplyingOptimize(true);
     try {
@@ -1135,7 +1137,7 @@ export function AdminExercisesList(): React.ReactElement {
       <AnimatedModal
         open={isOptimizeOpen}
         onClose={() => {
-          if (!isApplyingOptimize) setIsOptimizeOpen(false);
+          if (!isApplyingOptimize && !isScanningPrompts) setIsOptimizeOpen(false);
         }}
         ariaLabelledBy="optimize-prompts-title"
         className="max-w-2xl overflow-hidden"
@@ -1146,10 +1148,11 @@ export function AdminExercisesList(): React.ReactElement {
           </h2>
           <button
             type="button"
+            disabled={isApplyingOptimize || isScanningPrompts}
             onClick={() => {
-              if (!isApplyingOptimize) setIsOptimizeOpen(false);
+              if (!isApplyingOptimize && !isScanningPrompts) setIsOptimizeOpen(false);
             }}
-            className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-900/5 hover:text-zinc-700"
+            className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-900/5 hover:text-zinc-700 disabled:opacity-40"
             aria-label="Close modal"
           >
             <X className="h-5 w-5" />
@@ -1161,7 +1164,7 @@ export function AdminExercisesList(): React.ReactElement {
             Removes duplicated shared rule blocks and legacy marker contradictions from Writing
             exercises imported via HTML, while preserving 100% of Oxford AQA descriptors,
             standardisation anchors, and error rules. Published exercises get a clean new active
-            version so earlier versions remain available for rollback.
+            version while earlier versions are preserved in the database archive.
           </p>
 
           {optimizeError && (
@@ -1220,8 +1223,8 @@ export function AdminExercisesList(): React.ReactElement {
                 <div className="flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50/90 p-3 text-xs text-emerald-800">
                   <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
                   <span>
-                    Optimization applied and published cleanly. Previous prompt versions remain intact
-                    in Exercise Builder version history for instant rollback.
+                    Optimization applied and published cleanly. Previous prompt versions remain
+                    preserved in the database archive.
                   </span>
                 </div>
               )}
@@ -1281,7 +1284,7 @@ export function AdminExercisesList(): React.ReactElement {
             <button
               type="button"
               onClick={() => setIsOptimizeOpen(false)}
-              disabled={isApplyingOptimize}
+              disabled={isApplyingOptimize || isScanningPrompts}
               className="glass-btn-secondary !py-2"
             >
               Close

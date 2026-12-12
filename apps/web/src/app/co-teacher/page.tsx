@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import type {
@@ -44,6 +44,7 @@ export default function CoTeacherHubPage(): React.ReactElement {
   );
   const [initialPaperKey, setInitialPaperKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const startInFlightRef = useRef<boolean>(false);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -56,9 +57,12 @@ export default function CoTeacherHubPage(): React.ReactElement {
     }
   }, []);
 
+  const userId = user?.id ?? null;
+  const userRole = user?.role ?? null;
+
   useEffect(() => {
     if (authLoading) return;
-    if (!user) {
+    if (!userId) {
       setLoading(false);
       return;
     }
@@ -78,7 +82,7 @@ export default function CoTeacherHubPage(): React.ReactElement {
           setShowBuilder(true);
         }
         // If current tab is disabled for non-admins, switch to first enabled skill
-        if (user.role !== 'ADMIN') {
+        if (userRole !== 'ADMIN') {
           setActiveSkillTab((prev) => {
             if (prev === 'WRITING' && cfg.enableWriting) return prev;
             if (prev === 'READING' && cfg.enableReading) return prev;
@@ -97,31 +101,29 @@ export default function CoTeacherHubPage(): React.ReactElement {
         if (!cancelled) setLoading(false);
       }
     })();
-    const teacherTasks = tasks.filter((t) => t.createdByRole === 'INSTRUCTOR');
-  const platformTasks = tasks.filter((t) => t.createdByRole === 'ADMIN');
 
-  return () => {
+    return () => {
       cancelled = true;
     };
-  }, [authLoading, user]);
+  }, [authLoading, userId, userRole]);
 
   const handleStartTask = async (taskId: string) => {
+    if (startInFlightRef.current || startingId !== null) return;
+    startInFlightRef.current = true;
     setStartingId(taskId);
     setError(null);
     try {
       const session = await startCoTeacherSessionApi({ taskId });
       router.push(`/co-teacher/session/${session.id}`);
     } catch (err) {
+      startInFlightRef.current = false;
       setError(err instanceof Error ? err.message : 'Could not start session.');
       setStartingId(null);
     }
   };
 
   if (authLoading || loading) {
-    const teacherTasks = tasks.filter((t) => t.createdByRole === 'INSTRUCTOR');
-  const platformTasks = tasks.filter((t) => t.createdByRole === 'ADMIN');
-
-  return (
+    return (
       <div className="mx-auto max-w-5xl px-4 py-12 sm:px-6">
         <div className="flex items-center gap-3 rounded-2xl border border-zinc-200 bg-white p-6">
           <Loader2 className="h-5 w-5 animate-spin text-zinc-700" />
@@ -132,10 +134,7 @@ export default function CoTeacherHubPage(): React.ReactElement {
   }
 
   if (!user) {
-    const teacherTasks = tasks.filter((t) => t.createdByRole === 'INSTRUCTOR');
-  const platformTasks = tasks.filter((t) => t.createdByRole === 'ADMIN');
-
-  return (
+    return (
       <div className="mx-auto max-w-lg px-4 py-16 text-center sm:px-6">
         <div className="glass-panel-strong rounded-2xl p-8">
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-brand-navy text-brand-goldLight ring-1 ring-brand-gold/30">
@@ -157,10 +156,7 @@ export default function CoTeacherHubPage(): React.ReactElement {
   }
 
   if (config && !config.isEnabled && user.role !== 'ADMIN') {
-    const teacherTasks = tasks.filter((t) => t.createdByRole === 'INSTRUCTOR');
-  const platformTasks = tasks.filter((t) => t.createdByRole === 'ADMIN');
-
-  return (
+    return (
       <div className="mx-auto max-w-2xl px-4 py-12 text-center">
         <div className="rounded-2xl border border-zinc-200 bg-white p-8">
           <h1 className="text-lg font-bold text-zinc-900">Co-Teacher is currently paused</h1>
@@ -363,7 +359,7 @@ export default function CoTeacherHubPage(): React.ReactElement {
                 </div>
                 <button
                   type="button"
-                  disabled={startingId === t.id}
+                  disabled={startingId !== null}
                   onClick={() => handleStartTask(t.id)}
                   className="glass-btn-primary mt-4 inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold disabled:opacity-50"
                 >
@@ -410,7 +406,7 @@ export default function CoTeacherHubPage(): React.ReactElement {
                 </div>
                 <button
                   type="button"
-                  disabled={startingId === t.id}
+                  disabled={startingId !== null}
                   onClick={() => handleStartTask(t.id)}
                   className="glass-btn-primary mt-4 inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold disabled:opacity-50"
                 >

@@ -305,6 +305,20 @@ export function ExerciseBuilderWorkspace({
   const [activeTab, setActiveTab] = useState<BuilderTab>('canvas');
   const [showMetaDrawer, setShowMetaDrawer] = useState<boolean>(false);
   const [isDirty, setIsDirty] = useState<boolean>(false);
+  const isDirtyRef = useRef<boolean>(false);
+  isDirtyRef.current = isDirty;
+
+  useEffect(() => {
+    if (!isDirty) return undefined;
+    const handleBeforeUnload = (e: BeforeUnloadEvent): void => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+    };
+  }, [isDirty]);
   const [activeDragLabel, setActiveDragLabel] = useState<string | null>(null);
   const [dropIndicator, setDropIndicator] = useState<DropIndicator | null>(null);
   const [isPaletteDragging, setIsPaletteDragging] = useState<boolean>(false);
@@ -367,6 +381,7 @@ export function ExerciseBuilderWorkspace({
             : (chosen.templateSchema.blocks[0]?.id ?? null)
         );
       }
+      isDirtyRef.current = false;
       setIsDirty(false);
     },
     []
@@ -399,6 +414,9 @@ export function ExerciseBuilderWorkspace({
         const detail = isInstructorMode
           ? await fetchInstructorExercise(code, { force })
           : await fetchAdminExercise(code, { force });
+        if (cached && !force && isDirtyRef.current) {
+          return;
+        }
         hydrateFromDetail(detail);
       } catch (err: unknown) {
         if (!cached) {
@@ -652,13 +670,61 @@ export function ExerciseBuilderWorkspace({
     if (idx === -1) return;
     const orig = sorted[idx]!;
     const suffix = Math.random().toString(36).slice(2, 6);
+
+    const deepClone = <T,>(val: T): T => {
+      if (typeof structuredClone === 'function') {
+        return structuredClone(val);
+      }
+      return JSON.parse(JSON.stringify(val)) as T;
+    };
+
+    const clonedProps = deepClone(orig.props ?? {}) as Record<string, unknown>;
+    if (orig.type === 'comprehension_section' && Array.isArray(clonedProps.parts)) {
+      clonedProps.parts = clonedProps.parts.map((part, pIdx) => {
+        if (!part || typeof part !== 'object') return part;
+        const partObj = part as Record<string, unknown>;
+        const nextPart: Record<string, unknown> = {
+          ...partObj,
+          id: `${typeof partObj.id === 'string' && partObj.id ? partObj.id : `part_${pIdx + 1}`}_${suffix}`
+        };
+        if (Array.isArray(partObj.questions)) {
+          nextPart.questions = partObj.questions.map((q, qIdx) => {
+            if (!q || typeof q !== 'object') return q;
+            const qObj = q as Record<string, unknown>;
+            const nextQ: Record<string, unknown> = {
+              ...qObj,
+              id: `${typeof qObj.id === 'string' && qObj.id ? qObj.id : `q_${pIdx + 1}_${qIdx + 1}`}_${suffix}`
+            };
+            if (Array.isArray(qObj.boxes)) {
+              nextQ.boxes = qObj.boxes.map((boxId, bIdx) =>
+                typeof boxId === 'string' && boxId
+                  ? `${boxId}_${suffix}`
+                  : `box_${pIdx + 1}_${qIdx + 1}_${bIdx + 1}_${suffix}`
+              );
+            }
+            return nextQ;
+          });
+        }
+        return nextPart;
+      });
+    } else if (orig.type === 'listening_audio_player' && Array.isArray(clonedProps.cues)) {
+      clonedProps.cues = clonedProps.cues.map((cue, cIdx) => {
+        if (!cue || typeof cue !== 'object') return cue;
+        const cueObj = cue as Record<string, unknown>;
+        return {
+          ...cueObj,
+          id: `${typeof cueObj.id === 'string' && cueObj.id ? cueObj.id : `cue_${cIdx + 1}`}_${suffix}`
+        };
+      });
+    }
+
     const copy: TemplateBlock = {
       ...orig,
       id: `${orig.type}_${suffix}`,
       label: orig.label ? `${orig.label} (Copy)` : undefined,
       ...(orig.fieldKey ? { fieldKey: `${orig.fieldKey}_copy_${suffix}` } : {}),
-      props: { ...orig.props },
-      ...(orig.bindings ? { bindings: { ...orig.bindings } } : {})
+      props: clonedProps,
+      ...(orig.bindings ? { bindings: deepClone(orig.bindings) } : {})
     };
     sorted.splice(idx + 1, 0, copy);
     setTemplateSchema((prev) => ({

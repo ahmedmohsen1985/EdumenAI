@@ -58,12 +58,12 @@ const PROGRESS_STAGES = [
 ];
 
 function isListeningMarkScheme(ms: ReadingMarkSchemeView): boolean {
-  const code = ms.paperCode.toUpperCase();
-  const title = ms.title.toUpperCase();
+  const code = (ms.paperCode || '').toUpperCase();
+  const title = (ms.title || '').toUpperCase();
   if (code.includes('9280/L') || code.includes('9280L') || title.includes('LISTENING')) {
     return true;
   }
-  return ms.sections.some((s) => /^task\d+/i.test(s.exerciseCode));
+  return Array.isArray(ms.sections) && ms.sections.some((s) => /^task\d+/i.test(s.exerciseCode));
 }
 
 function normalizePaperCodeClient(raw: string | null | undefined): string {
@@ -105,7 +105,9 @@ function extractSessionTokenClient(
   title?: string | null
 ): string | null {
   const norm = normalizePaperCodeClient(rawCode);
-  const direct = norm.match(/(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)(\d{2})/);
+  const direct = norm.match(
+    /(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)(?:20)?(\d{2})(?!\d)/
+  );
   if (direct) {
     return `${direct[1]}${direct[2]}`;
   }
@@ -115,8 +117,8 @@ function extractSessionTokenClient(
     if (/\b(?:SPECIMEN|SAMPLE)\b/.test(upper)) {
       return 'SPECIMEN';
     }
-    const yearMatch = upper.match(/20(\d{2})|\b(\d{2})\b/);
-    const yr = yearMatch?.[1] ?? yearMatch?.[2];
+    const yearMatch = upper.match(/\b20(\d{2})\b/) ?? upper.match(/\b(\d{2})\b/);
+    const yr = yearMatch?.[1];
     if (yr) {
       for (const [monthWord, token] of MONTH_ENTRIES_ORDERED_CLIENT) {
         if (new RegExp(`\\b${monthWord}\\b`).test(upper)) {
@@ -180,6 +182,12 @@ export function PaperGraderRunner({ skill }: PaperGraderRunnerProps): React.Reac
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const preflightSeqRef = useRef<number>(0);
+  const submitInFlightRef = useRef<boolean>(false);
+  const pdfFileRef = useRef<File | null>(pdfFile);
+  pdfFileRef.current = pdfFile;
+  const selectedMarkSchemeIdRef = useRef<string>(selectedMarkSchemeId);
+  selectedMarkSchemeIdRef.current = selectedMarkSchemeId;
+  const lastConfigInstructorRef = useRef<string | null | undefined>(undefined);
 
   const filteredMarkSchemes = useMemo(() => {
     if (skill === 'LISTENING') {
@@ -190,68 +198,6 @@ export function PaperGraderRunner({ skill }: PaperGraderRunnerProps): React.Reac
     }
     return [];
   }, [markSchemes, skill]);
-
-  const loadConfig = useCallback(async () => {
-    setIsLoadingConfig(true);
-    setConfigError(null);
-    try {
-      const cfg = await fetchPaperGraderConfig(skill, resolvedInstructorId);
-      setExercises(cfg.exercises);
-      setMarkSchemes(cfg.markSchemes);
-
-      // Default select all active exercises on first load if none chosen yet
-      setSelectedCodes((prev) => {
-        const validSet = new Set(cfg.exercises.map((e) => e.code));
-        const kept = prev.filter((c) => validSet.has(c));
-        return kept.length > 0 ? kept : cfg.exercises.map((e) => e.code);
-      });
-
-      if (skill === 'READING') {
-        const readingSchemes = cfg.markSchemes.filter((m) => !isListeningMarkScheme(m));
-        setSelectedMarkSchemeId((prev) => {
-          if (prev && readingSchemes.some((m) => m.id === prev)) return prev;
-          return readingSchemes[0]?.id ?? '';
-        });
-      } else if (skill === 'LISTENING') {
-        const listeningSchemes = cfg.markSchemes.filter(isListeningMarkScheme);
-        setSelectedMarkSchemeId((prev) => {
-          if (prev && listeningSchemes.some((m) => m.id === prev)) return prev;
-          return listeningSchemes[0]?.id ?? '';
-        });
-      }
-    } catch (err: unknown) {
-      setConfigError(
-        err instanceof Error ? err.message : 'Failed to load Universal Paper configuration.'
-      );
-    } finally {
-      setIsLoadingConfig(false);
-    }
-  }, [skill, resolvedInstructorId]);
-
-  const userId = user?.id ?? null;
-
-  useEffect(() => {
-    if (!authLoading && userId) {
-      void loadConfig();
-    }
-  }, [authLoading, userId, loadConfig]);
-
-  useEffect(() => {
-    if (!isSubmitting) {
-      setProgressStageIndex(0);
-      return;
-    }
-    const timer = window.setInterval(() => {
-      setProgressStageIndex((prev) => Math.min(PROGRESS_STAGES.length - 1, prev + 1));
-    }, 6500);
-    return () => window.clearInterval(timer);
-  }, [isSubmitting]);
-
-  const toggleExerciseCode = (code: string): void => {
-    setSelectedCodes((prev) =>
-      prev.includes(code) ? prev.filter((c) => c !== code) : [...prev, code]
-    );
-  };
 
   const runPreflight = useCallback(
     async (file: File, targetSchemeId: string, instructorTarget: string | null) => {
@@ -291,6 +237,89 @@ export function PaperGraderRunner({ skill }: PaperGraderRunnerProps): React.Reac
     },
     [refreshAuth, skill]
   );
+
+  const loadConfig = useCallback(async () => {
+    const prevInstructor = lastConfigInstructorRef.current;
+    const instructorChanged =
+      prevInstructor !== undefined && prevInstructor !== resolvedInstructorId;
+    lastConfigInstructorRef.current = resolvedInstructorId;
+
+    setIsLoadingConfig(true);
+    setConfigError(null);
+    if (instructorChanged) {
+      preflightSeqRef.current += 1;
+      setPreflightResult(null);
+      setPreflightError(null);
+      setUnreadableConfirmed(false);
+      setIsCheckingPreflight(false);
+    }
+    try {
+      const cfg = await fetchPaperGraderConfig(skill, resolvedInstructorId);
+      const nextExercises = Array.isArray(cfg.exercises) ? cfg.exercises : [];
+      const nextMarkSchemes = Array.isArray(cfg.markSchemes) ? cfg.markSchemes : [];
+      setExercises(nextExercises);
+      setMarkSchemes(nextMarkSchemes);
+
+      // Default select all active exercises on first load if none chosen yet
+      setSelectedCodes((prev) => {
+        const validSet = new Set(nextExercises.map((e) => e.code));
+        const kept = prev.filter((c) => validSet.has(c));
+        return kept.length > 0 ? kept : nextExercises.map((e) => e.code);
+      });
+
+      let nextSchemeId = selectedMarkSchemeIdRef.current;
+      if (skill === 'READING') {
+        const readingSchemes = nextMarkSchemes.filter((m) => !isListeningMarkScheme(m));
+        nextSchemeId =
+          nextSchemeId && readingSchemes.some((m) => m.id === nextSchemeId)
+            ? nextSchemeId
+            : (readingSchemes[0]?.id ?? '');
+        setSelectedMarkSchemeId(nextSchemeId);
+      } else if (skill === 'LISTENING') {
+        const listeningSchemes = nextMarkSchemes.filter(isListeningMarkScheme);
+        nextSchemeId =
+          nextSchemeId && listeningSchemes.some((m) => m.id === nextSchemeId)
+            ? nextSchemeId
+            : (listeningSchemes[0]?.id ?? '');
+        setSelectedMarkSchemeId(nextSchemeId);
+      }
+
+      if (instructorChanged && pdfFileRef.current) {
+        void runPreflight(pdfFileRef.current, nextSchemeId, resolvedInstructorId);
+      }
+    } catch (err: unknown) {
+      setConfigError(
+        err instanceof Error ? err.message : 'Failed to load Universal Paper configuration.'
+      );
+    } finally {
+      setIsLoadingConfig(false);
+    }
+  }, [skill, resolvedInstructorId, runPreflight]);
+
+  const userId = user?.id ?? null;
+
+  useEffect(() => {
+    if (!authLoading && userId) {
+      void loadConfig();
+    }
+  }, [authLoading, userId, loadConfig]);
+
+  useEffect(() => {
+    if (!isSubmitting) {
+      setProgressStageIndex(0);
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setProgressStageIndex((prev) => Math.min(PROGRESS_STAGES.length - 1, prev + 1));
+    }, 6500);
+    return () => window.clearInterval(timer);
+  }, [isSubmitting]);
+
+  const toggleExerciseCode = (code: string): void => {
+    setSelectedCodes((prev) =>
+      prev.includes(code) ? prev.filter((c) => c !== code) : [...prev, code]
+    );
+  };
 
   const handlePickedFile = (file: File | undefined): void => {
     setSubmitError(null);
@@ -396,7 +425,15 @@ export function PaperGraderRunner({ skill }: PaperGraderRunnerProps): React.Reac
 
   const handleSubmit = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault();
-    if (!pdfFile || selectedCodes.length === 0 || isSubmitting || isCheckingPreflight) return;
+    if (
+      submitInFlightRef.current ||
+      !pdfFile ||
+      selectedCodes.length === 0 ||
+      isSubmitting ||
+      isCheckingPreflight
+    ) {
+      return;
+    }
     if ((skill === 'READING' || skill === 'LISTENING') && !selectedMarkSchemeId) {
       setSubmitError(
         `Please select a matching ${skill === 'LISTENING' ? 'Listening (9280/L)' : 'Reading (9280/R)'} Mark Scheme first before grading.`
@@ -412,6 +449,7 @@ export function PaperGraderRunner({ skill }: PaperGraderRunnerProps): React.Reac
       return;
     }
 
+    submitInFlightRef.current = true;
     setSubmitError(null);
     setIsSubmitting(true);
     setProgressStageIndex(0);
@@ -430,6 +468,7 @@ export function PaperGraderRunner({ skill }: PaperGraderRunnerProps): React.Reac
       void refreshAuth();
       router.push(`/reports/${encodeURIComponent(result.reportId)}`);
     } catch (err: unknown) {
+      submitInFlightRef.current = false;
       setSubmitError(
         err instanceof Error
           ? err.message

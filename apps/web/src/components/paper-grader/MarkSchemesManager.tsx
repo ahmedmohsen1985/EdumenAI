@@ -418,6 +418,9 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [isCreating, setIsCreating] = useState<boolean>(false);
   const [draft, setDraft] = useState<UpsertReadingMarkScheme>(createEmptyDraft());
+  const [savedSnapshot, setSavedSnapshot] = useState<string>(() =>
+    JSON.stringify(createEmptyDraft())
+  );
   const [expandedSections, setExpandedSections] = useState<Record<number, boolean>>({ 0: true });
 
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -433,6 +436,7 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
   const [orderSavedTick, setOrderSavedTick] = useState<boolean>(false);
   const [orderError, setOrderError] = useState<string | null>(null);
   const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const saveInFlightRef = useRef<boolean>(false);
 
   const pdfInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -457,8 +461,10 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
       setSchemes(list);
       if (list.length > 0 && !selectedId && !isCreating) {
         const first = list[0];
+        const firstDraft = toDraftFromView(first);
         setSelectedId(first.id);
-        setDraft(toDraftFromView(first));
+        setDraft(firstDraft);
+        setSavedSnapshot(JSON.stringify(firstDraft));
         setExpandedSections({ 0: true });
       }
     } catch (err: unknown) {
@@ -520,30 +526,63 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
   const isOfficialLocked =
     !isCreating && scope === 'instructor' && selectedScheme !== null && !selectedScheme.ownerId;
 
-  const selectScheme = (scheme: ReadingMarkSchemeView): void => {
+  const isDirty = useMemo(
+    () => !isOfficialLocked && JSON.stringify(draft) !== savedSnapshot,
+    [draft, isOfficialLocked, savedSnapshot]
+  );
+
+  useEffect(() => {
+    if (!isDirty) return undefined;
+    const handleBeforeUnload = (e: BeforeUnloadEvent): void => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+    };
+  }, [isDirty]);
+
+  const confirmDiscardIfDirty = (): boolean => {
+    if (!isDirty) return true;
+    return window.confirm(
+      'You have unsaved changes to this Mark Scheme. Discard your unsaved edits and continue?'
+    );
+  };
+
+  const selectScheme = (scheme: ReadingMarkSchemeView, skipConfirm = false): void => {
+    if (!isCreating && selectedId === scheme.id) return;
+    if (!skipConfirm && !confirmDiscardIfDirty()) return;
+    const nextDraft = toDraftFromView(scheme);
     setIsCreating(false);
     setSelectedId(scheme.id);
-    setDraft(toDraftFromView(scheme));
+    setDraft(nextDraft);
+    setSavedSnapshot(JSON.stringify(nextDraft));
     setExpandedSections({ 0: true });
     setError(null);
     setStatusMessage(null);
   };
 
-  const startNewScheme = (): void => {
+  const startNewScheme = (skipConfirm = false): void => {
+    if (!skipConfirm && !confirmDiscardIfDirty()) return;
+    const empty = createEmptyDraft();
     setIsCreating(true);
     setSelectedId(null);
-    setDraft(createEmptyDraft());
+    setDraft(empty);
+    setSavedSnapshot(JSON.stringify(empty));
     setExpandedSections({ 0: true });
     setError(null);
     setStatusMessage(null);
   };
 
   const cloneOfficialScheme = (scheme: ReadingMarkSchemeView): void => {
+    if (!confirmDiscardIfDirty()) return;
     const cloned = toDraftFromView(scheme);
     cloned.title = `${scheme.title} (Custom Copy)`;
     setIsCreating(true);
     setSelectedId(null);
     setDraft(cloned);
+    setSavedSnapshot('');
     setExpandedSections({ 0: true });
     setError(null);
     setStatusMessage('Cloned official mark scheme as a new private draft. Edit and save below.');
@@ -621,6 +660,7 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
   };
 
   const handleExtractPdf = async (file: File): Promise<void> => {
+    if (isExtracting) return;
     setIsExtracting(true);
     setError(null);
     setStatusMessage(null);
@@ -633,6 +673,7 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
         examSession: extracted.examSession ?? '',
         isActive: true
       });
+      setSavedSnapshot('');
       const openMap: Record<number, boolean> = {};
       extracted.sections.forEach((_, idx) => {
         openMap[idx] = idx === 0;
@@ -723,7 +764,8 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
   };
 
   const handleSave = async (): Promise<void> => {
-    if (isOfficialLocked) return;
+    if (isOfficialLocked || isSaving || saveInFlightRef.current) return;
+    saveInFlightRef.current = true;
     setIsSaving(true);
     setError(null);
     setStatusMessage(null);
@@ -755,19 +797,24 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
         if (!matchesSchemeSkillFilter(saved, skillFilter)) {
           setSkillFilter('ALL');
         }
+        const savedDraft = toDraftFromView(saved);
         setIsCreating(false);
         setSelectedId(saved.id);
-        setDraft(toDraftFromView(saved));
+        setDraft(savedDraft);
+        setSavedSnapshot(JSON.stringify(savedDraft));
         setStatusMessage(`Created "${saved.title}" successfully.`);
       } else {
         saved = await updateMarkScheme(scope, selectedId, payload);
         setSchemes((prev) => prev.map((item) => (item.id === saved.id ? saved : item)));
-        setDraft(toDraftFromView(saved));
+        const savedDraft = toDraftFromView(saved);
+        setDraft(savedDraft);
+        setSavedSnapshot(JSON.stringify(savedDraft));
         setStatusMessage(`Saved changes to "${saved.title}".`);
       }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to save mark scheme.');
     } finally {
+      saveInFlightRef.current = false;
       setIsSaving(false);
     }
   };
@@ -783,9 +830,9 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
       setSchemes(remaining);
       if (selectedId === scheme.id) {
         if (remaining.length > 0) {
-          selectScheme(remaining[0]);
+          selectScheme(remaining[0], true);
         } else {
-          startNewScheme();
+          startNewScheme(true);
         }
       }
       setStatusMessage(`Deleted "${scheme.title}".`);
@@ -825,7 +872,10 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
           <button
             type="button"
             disabled={isExtracting}
-            onClick={() => pdfInputRef.current?.click()}
+            onClick={() => {
+              if (!confirmDiscardIfDirty()) return;
+              pdfInputRef.current?.click();
+            }}
             className="glass-btn-secondary inline-flex w-full items-center justify-center gap-2 rounded-full px-4 py-2 text-xs font-semibold sm:w-auto"
           >
             {isExtracting ? (
@@ -843,7 +893,7 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
 
           <button
             type="button"
-            onClick={startNewScheme}
+            onClick={() => startNewScheme()}
             className="glass-btn-primary inline-flex flex-1 items-center justify-center gap-2 rounded-full px-4 py-2 text-xs font-semibold sm:flex-initial"
           >
             <Plus className="h-3.5 w-3.5 shrink-0" />
@@ -852,7 +902,10 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
 
           <button
             type="button"
-            onClick={() => void loadSchemes()}
+            onClick={() => {
+              if (!confirmDiscardIfDirty()) return;
+              void loadSchemes();
+            }}
             disabled={isLoading}
             title="Refresh mark schemes"
             className="glass-btn-secondary inline-flex items-center justify-center gap-1.5 !rounded-full !px-3.5 !py-2 text-xs"

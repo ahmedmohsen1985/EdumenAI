@@ -2,6 +2,7 @@
 
 import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 import type {
   ComprehensionOption,
   ComprehensionQuestion,
@@ -28,6 +29,7 @@ import { SlidingTabButton } from '../ui/MotionPrimitives';
 interface InteractiveComprehensionReportBreakdownProps {
   report: InteractivePersistedReport;
   exerciseCode: string;
+  submissionId?: string;
   isPreview?: boolean;
   canResume?: boolean;
 }
@@ -179,10 +181,31 @@ function resolveOptionDisplay(
 export function InteractiveComprehensionReportBreakdown({
   report,
   exerciseCode,
+  submissionId,
   isPreview = false,
   canResume = false
 }: InteractiveComprehensionReportBreakdownProps): React.ReactElement {
+  const pathname = usePathname();
   const isListening = report.skill === 'LISTENING';
+  const resumeHref = useMemo(() => {
+    const base = `/exercises/${encodeURIComponent(exerciseCode)}`;
+    const reportSubmissionId =
+      submissionId?.trim() ||
+      ((report as InteractivePersistedReport & { submissionId?: string }).submissionId?.trim() ?? '');
+    if (reportSubmissionId) {
+      return `${base}?resumeSubmissionId=${encodeURIComponent(reportSubmissionId)}`;
+    }
+    const match = pathname?.match(/^\/reports\/([^/?#]+)/);
+    if (match?.[1]) {
+      try {
+        const decodedReportId = decodeURIComponent(match[1]);
+        return `${base}?resumeReportId=${encodeURIComponent(decodedReportId)}`;
+      } catch {
+        return `${base}?resumeReportId=${encodeURIComponent(match[1])}`;
+      }
+    }
+    return base;
+  }, [exerciseCode, pathname, report, submissionId]);
   const sortedSections = useMemo(
     () => [...report.sections].sort((a, b) => a.sectionNumber - b.sectionNumber),
     [report.sections]
@@ -370,7 +393,7 @@ export function InteractiveComprehensionReportBreakdown({
           {report.stage === 'correcting' && canResume && !isPreview && (
             <div className="mt-3">
               <Link
-                href={`/exercises/${encodeURIComponent(exerciseCode)}`}
+                href={resumeHref}
                 className="inline-flex items-center gap-1.5 text-xs font-bold text-zinc-900 underline underline-offset-4 hover:text-zinc-600"
               >
                 Resume Corrections

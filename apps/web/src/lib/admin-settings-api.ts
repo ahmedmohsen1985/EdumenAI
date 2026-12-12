@@ -22,7 +22,7 @@ import type {
   UpsertTelegramConfig
 } from '@edumenai/shared';
 import { adminFetch, getAdminAuthHeaders } from './admin-auth';
-import { ApiError, getApiUrl } from './api';
+import { ApiError, getApiUrl, notifySessionExpired } from './api';
 import { fetchWithCache, invalidateCache } from './client-cache';
 
 export const ADMIN_SETTINGS_CACHE_KEYS = {
@@ -112,7 +112,8 @@ export async function testAiProvider(
     `/api/admin/settings/ai/providers/${encodeURIComponent(provider)}/test`,
     {
       method: 'POST',
-      body: JSON.stringify(trimmedKey ? { apiKey: trimmedKey } : {})
+      body: JSON.stringify(trimmedKey ? { apiKey: trimmedKey } : {}),
+      timeoutMs: 120_000
     }
   );
   return res.data;
@@ -360,14 +361,36 @@ export async function downloadTokenMetricsExport(
     search.set('model', model.trim());
   }
 
-  const url = getApiUrl(`/api/admin/metrics/tokens/export?${search.toString()}`);
-  const response = await fetch(url, {
-    method: 'GET',
-    credentials: 'include',
-    headers: getAdminAuthHeaders()
-  });
+  const path = `/api/admin/metrics/tokens/export?${search.toString()}`;
+  const url = getApiUrl(path);
+  const controller = new AbortController();
+  let timedOut = false;
+  const timerId = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, 60_000);
+
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: 'GET',
+      credentials: 'include',
+      headers: getAdminAuthHeaders(),
+      signal: controller.signal
+    });
+  } catch (err: unknown) {
+    if (timedOut) {
+      throw new ApiError('Metrics export timed out. Please try again.', 408, 'TIMEOUT');
+    }
+    throw err;
+  } finally {
+    clearTimeout(timerId);
+  }
 
   if (!response.ok) {
+    if (response.status === 401) {
+      notifySessionExpired(path);
+    }
     let message = `Export failed (${response.status}).`;
     try {
       const errBody = (await response.json()) as { error?: { message?: string }; message?: string };
@@ -434,7 +457,8 @@ export async function resetFinanceCountersAdmin(
     '/api/admin/metrics/reset',
     {
       method: 'POST',
-      body: JSON.stringify(input)
+      body: JSON.stringify(input),
+      timeoutMs: 120_000
     }
   );
   if (!input.dryRun) {

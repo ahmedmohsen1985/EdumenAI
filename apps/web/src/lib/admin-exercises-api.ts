@@ -363,7 +363,7 @@ export async function transcribeExerciseAudioAdmin(
     {
       method: 'POST',
       headers: getAdminAuthHeaders(),
-      timeoutMs: 120_000
+      timeoutMs: 240_000
     }
   );
   return res.data;
@@ -396,7 +396,7 @@ export async function importLegacyHtmlExerciseAdmin(
     method: 'POST',
     body,
     headers: getAdminAuthHeaders(),
-    timeoutMs: 90_000
+    timeoutMs: 180_000
   });
 
   const result: LegacyHtmlImportResult =
@@ -464,7 +464,8 @@ export async function optimizeLegacyPromptsAdmin(options?: {
         dryRun: options?.dryRun ?? false,
         ...(options?.code ? { code: options.code } : {}),
         publish: options?.publish ?? true
-      })
+      }),
+      timeoutMs: 120_000
     }
   );
 

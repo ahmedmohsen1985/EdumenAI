@@ -40,6 +40,26 @@ export function CoTeacherSessionWorkspace({ initialSession }: Props): React.Reac
   return <CoTeacherWritingSessionWorkspace initialSession={initialSession} />;
 }
 
+function mergeSessionPreservingStimulus(
+  prev: CoTeacherSessionDetailView,
+  next: CoTeacherSessionDetailView
+): CoTeacherSessionDetailView {
+  if (
+    next.task &&
+    next.task.stimulusImageDataUrl === undefined &&
+    prev.task?.stimulusImageDataUrl
+  ) {
+    return {
+      ...next,
+      task: {
+        ...next.task,
+        stimulusImageDataUrl: prev.task.stimulusImageDataUrl
+      }
+    };
+  }
+  return next;
+}
+
 function CoTeacherWritingSessionWorkspace({ initialSession }: Props): React.ReactElement {
   const { user, enforceCredits, refreshAuth } = useAuth();
   const [session, setSession] = useState<CoTeacherSessionDetailView>(initialSession);
@@ -68,6 +88,8 @@ function CoTeacherWritingSessionWorkspace({ initialSession }: Props): React.Reac
 
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const sendInFlightRef = useRef<boolean>(false);
+  const transcribeInFlightRef = useRef<boolean>(false);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -81,10 +103,11 @@ function CoTeacherWritingSessionWorkspace({ initialSession }: Props): React.Reac
     origin: 'TYPED' | 'HANDWRITING_SCAN' = 'TYPED',
     rawTranscription?: string | null,
     pageType?: string | null
-  ) => {
+  ): Promise<boolean> => {
     const content = (textOverride ?? inputText).trim();
-    if (!content || busy || finishing || !isActive) return;
+    if (!content || sendInFlightRef.current || busy || finishing || !isActive) return false;
 
+    sendInFlightRef.current = true;
     setBusy(true);
     setNotice(null);
     if (!textOverride) setInputText('');
@@ -114,8 +137,9 @@ function CoTeacherWritingSessionWorkspace({ initialSession }: Props): React.Reac
         rawTranscription: rawTranscription ?? null,
         pageType: pageType ?? null
       });
-      setSession(res.session);
+      setSession((prev) => mergeSessionPreservingStimulus(prev, res.session));
       refreshAuth().catch(() => undefined);
+      return true;
     } catch (err) {
       // Revert optimistic bubble
       setSession((prev) => ({
@@ -124,7 +148,9 @@ function CoTeacherWritingSessionWorkspace({ initialSession }: Props): React.Reac
       }));
       if (!textOverride) setInputText(content);
       setNotice(err instanceof Error ? err.message : 'Message could not be sent. Please try again.');
+      return false;
     } finally {
+      sendInFlightRef.current = false;
       setBusy(false);
     }
   };
@@ -148,7 +174,8 @@ function CoTeacherWritingSessionWorkspace({ initialSession }: Props): React.Reac
   };
 
   const handleRunTranscribe = async () => {
-    if (scanFiles.length === 0 || scanning || busy) return;
+    if (scanFiles.length === 0 || transcribeInFlightRef.current || scanning || busy) return;
+    transcribeInFlightRef.current = true;
     setScanning(true);
     setNotice(null);
     try {
@@ -169,6 +196,7 @@ function CoTeacherWritingSessionWorkspace({ initialSession }: Props): React.Reac
           : 'Could not read handwriting from those pages. Try again in better light.'
       );
     } finally {
+      transcribeInFlightRef.current = false;
       setScanning(false);
     }
   };
@@ -178,10 +206,12 @@ function CoTeacherWritingSessionWorkspace({ initialSession }: Props): React.Reac
     if (!clean) return;
     const raw = scanResult?.markedText ?? null;
     const pageType = scanResult?.pageType ?? null;
-    setScanFiles([]);
-    setScanResult(null);
-    setScanEditableText('');
-    await handleSend(clean, 'HANDWRITING_SCAN', raw, pageType);
+    const sent = await handleSend(clean, 'HANDWRITING_SCAN', raw, pageType);
+    if (sent) {
+      setScanFiles([]);
+      setScanResult(null);
+      setScanEditableText('');
+    }
   };
 
   const handleSendScannedText = async () => {
@@ -205,7 +235,7 @@ function CoTeacherWritingSessionWorkspace({ initialSession }: Props): React.Reac
     setNotice(null);
     try {
       const updated = await finishCoTeacherSessionApi(session.id);
-      setSession(updated);
+      setSession((prev) => mergeSessionPreservingStimulus(prev, updated));
       refreshAuth().catch(() => undefined);
       setNotice('Session complete! Your writing summary is ready below and available as a PDF.');
     } catch (err) {

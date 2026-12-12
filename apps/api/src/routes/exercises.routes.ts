@@ -12,7 +12,10 @@ import {
   type StudentInfo,
   type WritingMismatchWarning
 } from '@edumenai/shared';
-import { streamAudioAsset } from '../services/audio-asset.service.js';
+import {
+  assertUserCanAccessExerciseAudioAsset,
+  streamAudioAsset
+} from '../services/audio-asset.service.js';
 import {
   finishInteractiveAttempt,
   getInteractiveAttemptState,
@@ -223,6 +226,7 @@ function singleFileUpload(fieldName: string): RequestHandler {
 }
 
 function handleRouteAiError(
+  req: Request,
   res: Response,
   err: unknown,
   operationLabel: string,
@@ -235,11 +239,17 @@ function handleRouteAiError(
   const isAiError = err instanceof AiServiceError;
   const isQuotaError = isAiError ? err.isQuotaError || err.code === 'QUOTA_EXCEEDED' : false;
   const statusCode = isQuotaError ? 429 : isAiError ? err.statusCode : 500;
-  const message = err instanceof Error ? err.message : fallbackMessage;
+  const rawMessage = err instanceof Error ? err.message : fallbackMessage;
   const provider = isAiError ? err.provider : undefined;
   const model = isAiError ? err.model : undefined;
   const code = isAiError ? err.code : 'AI_ERROR';
   const retryAfter = isAiError ? err.retryAfter : undefined;
+
+  const authUser = res.locals.authUser as User | undefined;
+  const isAdminCaller = Boolean(
+    isAdminAuthorized(req, res) ||
+      (authUser?.role === 'ADMIN' && authUser.accountStatus === 'ACTIVE')
+  );
 
   if (isQuotaError) {
     void sendTeacherQuotaAlert({
@@ -252,18 +262,24 @@ function handleRouteAiError(
       logger.error({ err: notifyErr, operationLabel }, 'Teacher quota alert failed');
     });
   } else if (studentInfo) {
-    void sendTeacherError(studentInfo, message, exerciseTitle).catch((notifyErr: unknown) => {
+    void sendTeacherError(studentInfo, rawMessage, exerciseTitle).catch((notifyErr: unknown) => {
       logger.error({ err: notifyErr, operationLabel }, 'Teacher error notification failed');
     });
   }
+
+  const clientMessage = isAdminCaller
+    ? rawMessage || fallbackMessage
+    : isQuotaError
+      ? 'The AI service is temporarily busy. Please try again in a moment.'
+      : fallbackMessage;
 
   res.status(statusCode).json({
     success: false,
     code,
     isQuotaError,
-    ...(provider ? { provider } : {}),
-    ...(model ? { model } : {}),
-    error: message || fallbackMessage
+    ...(isAdminCaller && provider ? { provider } : {}),
+    ...(isAdminCaller && model ? { model } : {}),
+    error: clientMessage
   });
 }
 
@@ -283,7 +299,14 @@ router.get('/', async (_req: Request, res: Response, next: NextFunction): Promis
 router.get('/audio/:assetId', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const assetId = String(req.params.assetId || '');
-    await streamAudioAsset(assetId, req.header('range'), res);
+    const authUser = res.locals.authUser as User | undefined;
+    const authorized = isAdminAuthorized(req, res);
+    const meta = await assertUserCanAccessExerciseAudioAsset(
+      assetId,
+      authUser ?? null,
+      authorized
+    );
+    await streamAudioAsset(assetId, req.header('range'), res, meta);
   } catch (err) {
     next(err);
   }
@@ -387,6 +410,39 @@ router.post(
         return;
       }
 
+      if (resolved.exercise.ownerId) {
+        const isOwnerOrAdmin =
+          authorized ||
+          (authUser?.role === 'ADMIN' && authUser.accountStatus === 'ACTIVE') ||
+          authUser?.id === resolved.exercise.ownerId;
+        if (!isOwnerOrAdmin) {
+          if (!authUser) {
+            res.status(403).json({
+              success: false,
+              code: 'FORBIDDEN',
+              error: 'You are not authorized to run OCR on this instructor exercise.'
+            });
+            return;
+          }
+          const approved = await prisma.studentInstructor.findFirst({
+            where: {
+              studentId: authUser.id,
+              instructorId: resolved.exercise.ownerId,
+              status: 'APPROVED'
+            },
+            select: { id: true }
+          });
+          if (!approved) {
+            res.status(403).json({
+              success: false,
+              code: 'FORBIDDEN',
+              error: 'You must be an approved student of this instructor to use this exercise.'
+            });
+            return;
+          }
+        }
+      }
+
       const promptEntry = resolved.promptEntries.find((entry) => entry.key === promptKey);
       if (!promptEntry) {
         res.status(404).json({
@@ -453,6 +509,10 @@ router.post(
         }
       }
 
+      const isAdminCaller = Boolean(
+        authorized || (authUser?.role === 'ADMIN' && authUser.accountStatus === 'ACTIVE')
+      );
+
       res.json({
         success: true,
         data: {
@@ -461,15 +521,28 @@ router.post(
           promptKey,
           transcriptionMeta: ocrResult.transcriptionMeta ?? null,
           writingMismatchWarning,
-          provider: ocrResult.provider,
-          model: ocrResult.model,
-          usage: ocrResult.usage,
-          latencyMs: ocrResult.usage.latencyMs
+          provider: isAdminCaller ? ocrResult.provider : null,
+          model: isAdminCaller ? ocrResult.model : null,
+          usage: isAdminCaller
+            ? ocrResult.usage
+            : {
+                promptTokens: null,
+                completionTokens: null,
+                totalTokens: null,
+                latencyMs: null
+              },
+          latencyMs: isAdminCaller ? ocrResult.usage.latencyMs : null
         }
       });
     } catch (err) {
       if (err instanceof AiServiceError) {
-        handleRouteAiError(res, err, `Dynamic OCR (/exercises/${req.params.code}/ocr)`, 'OCR failed.');
+        handleRouteAiError(
+          req,
+          res,
+          err,
+          `Dynamic OCR (/exercises/${req.params.code}/ocr)`,
+          'OCR failed.'
+        );
         return;
       }
       next(err);
@@ -534,23 +607,34 @@ router.post(
       }
     }
 
-    const resolvedStudent: StudentInfo = authUser
-      ? {
-          name:
-            (authUser.name && authUser.name.trim()) ||
-            parsedBody.student.name ||
-            'Student',
-          ...(authUser.telegramId || parsedBody.student.telegram
-            ? { telegram: authUser.telegramId || parsedBody.student.telegram }
-            : {}),
-          ...(authUser.school || parsedBody.student.school
-            ? { school: authUser.school || parsedBody.student.school }
-            : {}),
-          ...(authUser.className || parsedBody.student.className
-            ? { className: authUser.className || parsedBody.student.className }
-            : {})
-        }
-      : parsedBody.student;
+    const isAdminCaller = Boolean(
+      authorized || (authUser?.role === 'ADMIN' && authUser.accountStatus === 'ACTIVE')
+    );
+
+    const buildResolvedStudent = (allowBodyTelegram: boolean): StudentInfo =>
+      authUser
+        ? {
+            name:
+              (authUser.name && authUser.name.trim()) ||
+              parsedBody.student.name ||
+              'Student',
+            ...(authUser.telegramId || (allowBodyTelegram && parsedBody.student.telegram)
+              ? {
+                  telegram:
+                    authUser.telegramId ||
+                    (allowBodyTelegram ? parsedBody.student.telegram : undefined)
+                }
+              : {}),
+            ...(authUser.school || parsedBody.student.school
+              ? { school: authUser.school || parsedBody.student.school }
+              : {}),
+            ...(authUser.className || parsedBody.student.className
+              ? { className: authUser.className || parsedBody.student.className }
+              : {})
+          }
+        : parsedBody.student;
+
+    let resolvedStudent: StudentInfo = buildResolvedStudent(isAdminCaller);
 
     let resolvedExerciseTitle: string | undefined;
 
@@ -578,13 +662,15 @@ router.post(
 
       resolvedExerciseTitle = resolved.exercise.title;
 
+      const isAdminOrOwner = Boolean(
+        isAdminCaller ||
+          (resolved.exercise.ownerId && authUser?.id === resolved.exercise.ownerId)
+      );
+      resolvedStudent = buildResolvedStudent(isAdminOrOwner);
+
       let resolvedInstructorId: string | null = null;
       if (resolved.exercise.ownerId) {
-        const isOwnerOrAdmin =
-          authorized ||
-          authUser?.role === 'ADMIN' ||
-          authUser?.id === resolved.exercise.ownerId;
-        if (!isOwnerOrAdmin) {
+        if (!isAdminOrOwner) {
           if (!authUser) {
             res.status(403).json({
               success: false,
@@ -639,7 +725,10 @@ router.post(
         resolvedInstructorId = parsedBody.instructorId;
       }
 
-      const requestedKeys = parsedBody.promptKeys;
+      const requestedKeys = isAdminOrOwner ? parsedBody.promptKeys : undefined;
+      const effectiveTelegramTargetIds = isAdminOrOwner
+        ? parsedBody.telegramTargetIds
+        : undefined;
       const evalEntries =
         requestedKeys && requestedKeys.length > 0
           ? resolved.promptEntries.filter((e) => requestedKeys.includes(e.key))
@@ -866,7 +955,7 @@ router.post(
             await dispatchReportToTelegramById({
               reportId: persisted.reportId,
               studentTelegramOverride: resolvedStudent.telegram,
-              targetIdsOverride: parsedBody.telegramTargetIds,
+              targetIdsOverride: effectiveTelegramTargetIds,
               respectTemplateDisable: true
             });
           } catch (notifyErr: unknown) {
@@ -906,6 +995,7 @@ router.post(
     } catch (err) {
       if (err instanceof AiServiceError) {
         handleRouteAiError(
+          req,
           res,
           err,
           `Exercise Evaluation (/exercises/${code}/evaluate)`,
@@ -1007,6 +1097,39 @@ router.post(
       if (resolved.exercise.ownerId) {
         const isOwnerOrAdmin =
           authorized ||
+          (authUser?.role === 'ADMIN' && authUser.accountStatus === 'ACTIVE') ||
+          authUser?.id === resolved.exercise.ownerId;
+        if (!isOwnerOrAdmin) {
+          if (!authUser) {
+            res.status(403).json({
+              success: false,
+              code: 'FORBIDDEN',
+              error: 'You are not authorized to run OCR on this instructor exercise.'
+            });
+            return;
+          }
+          const approved = await prisma.studentInstructor.findFirst({
+            where: {
+              studentId: authUser.id,
+              instructorId: resolved.exercise.ownerId,
+              status: 'APPROVED'
+            },
+            select: { id: true }
+          });
+          if (!approved) {
+            res.status(403).json({
+              success: false,
+              code: 'FORBIDDEN',
+              error: 'You must be an approved student of this instructor to use this exercise.'
+            });
+            return;
+          }
+        }
+      }
+
+      if (resolved.exercise.ownerId) {
+        const isOwnerOrAdmin =
+          authorized ||
           authUser?.role === 'ADMIN' ||
           authUser?.id === resolved.exercise.ownerId;
         if (!isOwnerOrAdmin) {
@@ -1080,6 +1203,7 @@ router.post(
     } catch (err) {
       if (err instanceof AiServiceError) {
         handleRouteAiError(
+          req,
           res,
           err,
           `Interactive Comprehension Submit (/exercises/${code}/interactive/submit)`,
@@ -1135,6 +1259,7 @@ router.post(
     } catch (err) {
       if (err instanceof AiServiceError) {
         handleRouteAiError(
+          req,
           res,
           err,
           `Interactive Comprehension Retry (/exercises/${code}/interactive/retry)`,

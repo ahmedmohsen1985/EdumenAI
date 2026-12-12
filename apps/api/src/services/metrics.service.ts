@@ -25,6 +25,35 @@ function calcMarginPercent(billedUsd: number, costUsd: number): number {
   return Number((((billedUsd - costUsd) / billedUsd) * 100).toFixed(2));
 }
 
+type DeductionFamily = 'evaluation' | 'ocr' | 'ai_detection' | 'other';
+
+/**
+ * Maps every CreditDeductionOperation onto an analytics family so assistant / co-teacher /
+ * preflight / partner operations are never miscounted as "Examiner Evaluation" runs.
+ */
+function classifyDeductionOperation(operation: string | null | undefined): DeductionFamily {
+  switch (operation) {
+    case 'ocr':
+    case 'co_teacher_ocr':
+    case 'partner_api:ocr':
+      return 'ocr';
+    case 'ai_detection':
+    case 'partner_api:ai_detection':
+      return 'ai_detection';
+    case 'assistant_chat':
+    case 'paper_preflight':
+    case 'mark_scheme_extract':
+    case 'partner_api:paper_preflight':
+    case 'co_teacher_turn':
+    case 'co_teacher_audio':
+    case 'co_teacher_summary':
+      return 'other';
+    default:
+      // 'evaluation', 'partner_api:grade_single', 'partner_api:grade_paper', legacy null
+      return 'evaluation';
+  }
+}
+
 function matchesModelFilter(
   provider: string,
   model: string,
@@ -75,7 +104,9 @@ export async function getTokenConsumptionMetrics(
       : null;
 
   return appCache.getOrSet(
-    `metrics:tokens:${periodDays}:${normalizedFilter || 'all'}`,
+    `metrics:tokens:${periodDays}:${
+      normalizedFilter ? encodeURIComponent(normalizedFilter.slice(0, 200)) : 'all'
+    }`,
     async () => {
       const billing = await getBillingConfig();
       const windowSince = new Date(Date.now() - periodDays * 24 * 60 * 60 * 1000);
@@ -197,7 +228,7 @@ export async function getTokenConsumptionMetrics(
       for (const tx of deductions) {
         if (tx.provider && tx.model) {
           uniquePairKeys.add(`${tx.provider}::${tx.model}`);
-          if (tx.operation === 'ocr' || tx.operation === 'ai_detection') {
+          if (classifyDeductionOperation(tx.operation) !== 'evaluation') {
             registerAvailableModel(tx.provider, tx.model);
           }
         }
@@ -437,9 +468,10 @@ export async function getTokenConsumptionMetrics(
       const billedIntegritySubmissions = new Set<string>();
       for (const tx of deductions) {
         if (tx.submissionId) {
-          if (tx.operation === 'ai_detection') {
+          const family = classifyDeductionOperation(tx.operation);
+          if (family === 'ai_detection') {
             billedIntegritySubmissions.add(tx.submissionId);
-          } else if (tx.operation !== 'ocr' && !evalTxBySubmission.has(tx.submissionId)) {
+          } else if (family === 'evaluation' && !evalTxBySubmission.has(tx.submissionId)) {
             evalTxBySubmission.set(tx.submissionId, tx);
           }
         }
@@ -583,8 +615,37 @@ export async function getTokenConsumptionMetrics(
         });
 
         const userBucket = tx.user ? getOrCreateUser(tx.user) : null;
+        const family = classifyDeductionOperation(tx.operation);
 
-        if (tx.operation === 'ocr') {
+        if (family === 'other') {
+          // Assistant / Co-Teacher / preflight: tracked in global, daily, model & per-user totals
+          // but never counted as Examiner Evaluation, OCR, or Integrity runs.
+          totalPromptTokens += txPrompt;
+          totalCompletionTokens += txCompletion;
+          totalTokens += txTotal;
+          totalEstimatedCostUsd += txCostUsd;
+
+          dayBucket.promptTokens += txPrompt;
+          dayBucket.completionTokens += txCompletion;
+          dayBucket.totalTokens += txTotal;
+          dayBucket.estimatedCostUsd += txCostUsd;
+
+          if (pm) {
+            pm.promptTokens += txPrompt;
+            pm.completionTokens += txCompletion;
+            pm.totalTokens += txTotal;
+            pm.estimatedCostUsd += txCostUsd;
+          }
+
+          if (userBucket) {
+            userBucket.totalRuns += 1;
+            userBucket.promptTokens += txPrompt;
+            userBucket.completionTokens += txCompletion;
+            userBucket.totalTokens += txTotal;
+            userBucket.totalCreditsDeducted += deducted;
+            userBucket.estimatedCostUsd += txCostUsd;
+          }
+        } else if (family === 'ocr') {
           opBuckets.ocr.runs += 1;
           opBuckets.ocr.promptTokens += txPrompt;
           opBuckets.ocr.completionTokens += txCompletion;
@@ -621,7 +682,7 @@ export async function getTokenConsumptionMetrics(
             userBucket.totalCreditsDeducted += deducted;
             userBucket.estimatedCostUsd += txCostUsd;
           }
-        } else if (tx.operation === 'ai_detection') {
+        } else if (family === 'ai_detection') {
           opBuckets.ai_detection.runs += 1;
           opBuckets.ai_detection.promptTokens += txPrompt;
           opBuckets.ai_detection.completionTokens += txCompletion;
@@ -659,7 +720,7 @@ export async function getTokenConsumptionMetrics(
             userBucket.estimatedCostUsd += txCostUsd;
           }
         } else {
-          // 'evaluation' or legacy null operation
+          // 'evaluation', partner grading, or legacy null operation
           opBuckets.evaluation.creditsDeducted += deducted;
 
           const missingReport = !tx.submissionId || !accountedEvalReportSubmissions.has(tx.submissionId);
@@ -1099,22 +1160,23 @@ export async function resetFinanceCountersAdmin(
   const now = new Date();
   let balancesResetCount = 0;
 
-  await prisma.$transaction(async (tx) => {
-    await tx.creditTransaction.deleteMany({});
-    await tx.paperSubmissionAsset.deleteMany({});
-    await tx.interactiveAttemptState.deleteMany({});
-    await tx.evaluationReport.deleteMany({});
-    await tx.submission.deleteMany({});
-    await tx.coTeacherMessage.deleteMany({});
-    await tx.coTeacherSession.deleteMany({});
-    await tx.notification.deleteMany({});
+  const deletedCounts = await prisma.$transaction(async (tx) => {
+    const creditTransactions = (await tx.creditTransaction.deleteMany({})).count;
+    const paperAssets = (await tx.paperSubmissionAsset.deleteMany({})).count;
+    const interactiveStates = (await tx.interactiveAttemptState.deleteMany({})).count;
+    const evaluationReports = (await tx.evaluationReport.deleteMany({})).count;
+    const submissions = (await tx.submission.deleteMany({})).count;
+    const coTeacherMessages = (await tx.coTeacherMessage.deleteMany({})).count;
+    const coTeacherSessions = (await tx.coTeacherSession.deleteMany({})).count;
+    const notifications = (await tx.notification.deleteMany({})).count;
 
+    let resetBalances = 0;
     if (input.resetUserBalances) {
       const updatedUsers = await tx.user.updateMany({
         where: { creditBalance: { not: 0 } },
         data: { creditBalance: 0 }
       });
-      balancesResetCount = updatedUsers.count;
+      resetBalances = updatedUsers.count;
     }
 
     await tx.platformBillingConfig.upsert({
@@ -1122,7 +1184,25 @@ export async function resetFinanceCountersAdmin(
       create: { key: 'default', metricsResetAt: now },
       update: { metricsResetAt: now }
     });
+
+    return {
+      resetBalances,
+      counts: {
+        creditTransactions,
+        submissions,
+        evaluationReports,
+        paperAssets,
+        interactiveStates,
+        coTeacherSessions,
+        coTeacherMessages,
+        notifications,
+        usersWithNonZeroBalance: resetBalances
+      } satisfies FinanceResetCounts
+    };
   }, TX_OPTIONS);
+
+  balancesResetCount = deletedCounts.resetBalances;
+  const actualCounts = deletedCounts.counts;
 
   appCache.del('billing:config');
   appCache.delPrefix('metrics:tokens:');
@@ -1131,7 +1211,7 @@ export async function resetFinanceCountersAdmin(
     {
       actorUserId: actorUserId ?? null,
       metricsResetAt: now.toISOString(),
-      deleted: counts,
+      deleted: actualCounts,
       balancesResetCount
     },
     '[Finance] Purged test operational records and reset analytics counters'
@@ -1141,7 +1221,7 @@ export async function resetFinanceCountersAdmin(
     dryRun: false,
     mode: 'purge_test_data',
     metricsResetAt: now.toISOString(),
-    counts,
+    counts: actualCounts,
     balancesResetCount
   };
 }

@@ -9,6 +9,19 @@ const RATE_WINDOW_MS = 60_000;
 const LAST_USED_TOUCH_INTERVAL_MS = 60_000;
 const rateBuckets = new Map<string, number[]>();
 
+const rateBucketsSweepTimer = setInterval(() => {
+  const cutoff = Date.now() - RATE_WINDOW_MS;
+  for (const [keyId, timestamps] of rateBuckets.entries()) {
+    const fresh = timestamps.filter((ts) => ts > cutoff);
+    if (fresh.length === 0) {
+      rateBuckets.delete(keyId);
+    } else if (fresh.length !== timestamps.length) {
+      rateBuckets.set(keyId, fresh);
+    }
+  }
+}, 2 * 60_000);
+rateBucketsSweepTimer.unref();
+
 export function sha256Hex(value: string): string {
   return crypto.createHash('sha256').update(value, 'utf8').digest('hex');
 }

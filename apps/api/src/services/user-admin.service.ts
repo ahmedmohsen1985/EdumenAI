@@ -269,6 +269,15 @@ export async function updateUserAdmin(
       select: ADMIN_USER_SELECT
     });
 
+    if (row.accountStatus === 'SUSPENDED' || row.role !== existing.role) {
+      await tx.session.deleteMany({
+        where: { userId: row.id }
+      });
+      await tx.trustedDevice.deleteMany({
+        where: { userId: row.id }
+      });
+    }
+
     if (
       existing.accountStatus === 'PENDING_APPROVAL' &&
       row.accountStatus === 'ACTIVE' &&

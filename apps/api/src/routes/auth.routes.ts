@@ -254,10 +254,10 @@ router.post(
 router.post(
   '/2fa/totp/setup',
   requireAuth,
-  async (_req: Request, res: Response, next: NextFunction): Promise<void> => {
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const authUser = res.locals.authUser as User;
-      const data = await beginTotpSetup(authUser.id);
+      const data = await beginTotpSetup(authUser.id, req.body);
       res.json({
         success: true,
         data
@@ -274,7 +274,9 @@ router.post(
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const authUser = res.locals.authUser as User;
-      const data = await confirmTotpSetup(authUser.id, req.body);
+      const sessionId =
+        typeof res.locals.authSessionId === 'string' ? res.locals.authSessionId : undefined;
+      const data = await confirmTotpSetup(authUser.id, req.body, sessionId);
       res.json({
         success: true,
         data

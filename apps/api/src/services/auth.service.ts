@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { z } from 'zod';
 import {
   Prisma,
   type OtpPurpose,
@@ -49,9 +50,31 @@ export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const TRUSTED_DEVICE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const RESET_TOKEN_TTL_MS = 60 * 60 * 1000;
 const OTP_CHALLENGE_TTL_MS = 10 * 60 * 1000;
+const OTP_MAX_TOTAL_LIFETIME_MS = 30 * 60 * 1000;
 const OTP_RESEND_COOLDOWN_MS = 45 * 1000;
 const OTP_MAX_ATTEMPTS = 5;
+const OTP_MAX_RESENDS = 5;
+const TOTP_SETUP_MAX_ATTEMPTS = 5;
+const TOTP_SETUP_ATTEMPT_TTL_MS = 15 * 60 * 1000;
 const DUMMY_SCRYPT_HASH = `scrypt$00000000000000000000000000000000$${'0'.repeat(128)}`;
+
+const BeginTotpSetupSchema = z.object({
+  currentPassword: z.string().min(1, 'Current password is required to configure authenticator 2FA.')
+});
+
+const otpResendCounts = new Map<string, { count: number; expiresAt: number }>();
+const totpSetupFailedAttempts = new Map<string, { count: number; expiresAt: number }>();
+
+const authGuardsSweepTimer = setInterval(() => {
+  const now = Date.now();
+  for (const [k, v] of otpResendCounts.entries()) {
+    if (now >= v.expiresAt) otpResendCounts.delete(k);
+  }
+  for (const [k, v] of totpSetupFailedAttempts.entries()) {
+    if (now >= v.expiresAt) totpSetupFailedAttempts.delete(k);
+  }
+}, 5 * 60 * 1000);
+authGuardsSweepTimer.unref();
 
 export interface RequestClientMeta {
   userAgent?: string;
@@ -383,22 +406,47 @@ export async function verifyRegistrationOtp(
     );
   }
 
+  const now = new Date();
   const valid = verifySixDigitDigest(input.code, challenge.codeHash);
   if (!valid) {
-    await prisma.authChallenge.update({
-      where: { id: challenge.id },
+    const bumped = await prisma.authChallenge.updateMany({
+      where: {
+        id: challenge.id,
+        consumedAt: null,
+        expiresAt: { gt: now },
+        attempts: { lt: challenge.maxAttempts }
+      },
       data: { attempts: { increment: 1 } }
     });
+    if (bumped.count === 0) {
+      throw new HttpError(
+        400,
+        'Verification challenge is invalid or has expired.',
+        'INVALID_OR_EXPIRED_CHALLENGE'
+      );
+    }
     throw new HttpError(400, 'Invalid verification code.', 'INVALID_OTP_CODE');
   }
 
-  const now = new Date();
   const { updatedUser, sessionToken, trustedDeviceToken } = await prisma.$transaction(
     async (tx) => {
-      await tx.authChallenge.update({
-        where: { id: challenge.id },
+      const claimed = await tx.authChallenge.updateMany({
+        where: {
+          id: challenge.id,
+          consumedAt: null,
+          expiresAt: { gt: now },
+          attempts: { lt: challenge.maxAttempts }
+        },
         data: { consumedAt: now }
       });
+
+      if (claimed.count !== 1) {
+        throw new HttpError(
+          400,
+          'Verification challenge is invalid or has expired.',
+          'INVALID_OR_EXPIRED_CHALLENGE'
+        );
+      }
 
       const userRow = await tx.user.update({
         where: { id: challenge.userId },
@@ -419,6 +467,8 @@ export async function verifyRegistrationOtp(
     },
     TX_OPTIONS
   );
+
+  otpResendCounts.delete(challenge.id);
 
   return {
     user: toAuthUserView(updatedUser),
@@ -613,20 +663,45 @@ export async function verifyLogin2fa(
     codeValid = verifySixDigitDigest(input.code, challenge.codeHash);
   }
 
+  const now = new Date();
   if (!codeValid) {
-    await prisma.authChallenge.update({
-      where: { id: challenge.id },
+    const bumped = await prisma.authChallenge.updateMany({
+      where: {
+        id: challenge.id,
+        consumedAt: null,
+        expiresAt: { gt: now },
+        attempts: { lt: challenge.maxAttempts }
+      },
       data: { attempts: { increment: 1 } }
     });
+    if (bumped.count === 0) {
+      throw new HttpError(
+        400,
+        'Verification challenge is invalid or has expired.',
+        'INVALID_OR_EXPIRED_CHALLENGE'
+      );
+    }
     throw new HttpError(400, 'Invalid verification code.', 'INVALID_OTP_CODE');
   }
 
-  const now = new Date();
   const { sessionToken, trustedDeviceToken } = await prisma.$transaction(async (tx) => {
-    await tx.authChallenge.update({
-      where: { id: challenge.id },
+    const claimed = await tx.authChallenge.updateMany({
+      where: {
+        id: challenge.id,
+        consumedAt: null,
+        expiresAt: { gt: now },
+        attempts: { lt: challenge.maxAttempts }
+      },
       data: { consumedAt: now }
     });
+
+    if (claimed.count !== 1) {
+      throw new HttpError(
+        400,
+        'Verification challenge is invalid or has expired.',
+        'INVALID_OR_EXPIRED_CHALLENGE'
+      );
+    }
 
     return issueSessionAndOptionalTrustedDeviceTx({
       tx,
@@ -635,6 +710,8 @@ export async function verifyLogin2fa(
       meta
     });
   }, TX_OPTIONS);
+
+  otpResendCounts.delete(challenge.id);
 
   return {
     user: toAuthUserView(challenge.user),
@@ -654,9 +731,14 @@ export async function resendAuthOtp(
     include: { user: true }
   });
 
+  const nowMs = Date.now();
+  const maxLifetimeAt = challenge ? challenge.createdAt.getTime() + OTP_MAX_TOTAL_LIFETIME_MS : 0;
+
   if (
     !challenge ||
     challenge.consumedAt !== null ||
+    challenge.expiresAt.getTime() <= nowMs ||
+    nowMs >= maxLifetimeAt ||
     challenge.user.accountStatus === 'SUSPENDED'
   ) {
     throw new HttpError(
@@ -674,7 +756,18 @@ export async function resendAuthOtp(
     );
   }
 
-  const elapsedMs = Date.now() - challenge.lastSentAt.getTime();
+  const existingResend = otpResendCounts.get(challenge.id);
+  const resendCount =
+    existingResend && nowMs < existingResend.expiresAt ? existingResend.count : 0;
+  if (resendCount >= OTP_MAX_RESENDS) {
+    throw new HttpError(
+      429,
+      'Maximum verification code resend limit reached. Please start a new login or registration.',
+      'OTP_RESEND_LIMIT_EXCEEDED'
+    );
+  }
+
+  const elapsedMs = nowMs - challenge.lastSentAt.getTime();
   if (elapsedMs < OTP_RESEND_COOLDOWN_MS) {
     const waitSeconds = Math.max(1, Math.ceil((OTP_RESEND_COOLDOWN_MS - elapsedMs) / 1000));
     throw new HttpError(
@@ -685,17 +778,35 @@ export async function resendAuthOtp(
   }
 
   const otpCode = String(crypto.randomInt(100000, 1000000));
-  const now = new Date();
-  const expiresAt = new Date(now.getTime() + OTP_CHALLENGE_TTL_MS);
+  const now = new Date(nowMs);
+  const expiresAt = new Date(Math.min(nowMs + OTP_CHALLENGE_TTL_MS, maxLifetimeAt));
 
-  await prisma.authChallenge.update({
-    where: { id: challenge.id },
+  const updated = await prisma.authChallenge.updateMany({
+    where: {
+      id: challenge.id,
+      consumedAt: null,
+      expiresAt: { gt: now },
+      lastSentAt: challenge.lastSentAt
+    },
     data: {
       codeHash: sha256Hex(otpCode),
       attempts: 0,
       lastSentAt: now,
       expiresAt
     }
+  });
+
+  if (updated.count !== 1) {
+    throw new HttpError(
+      400,
+      'Verification challenge is invalid or has expired.',
+      'INVALID_OR_EXPIRED_CHALLENGE'
+    );
+  }
+
+  otpResendCounts.set(challenge.id, {
+    count: resendCount + 1,
+    expiresAt: maxLifetimeAt
   });
 
   if (challenge.user.email) {
@@ -720,15 +831,25 @@ export async function resendAuthOtp(
 }
 
 export async function beginTotpSetup(
-  userId: string
+  userId: string,
+  rawInput?: unknown
 ): Promise<{ secret: string; otpauthUri: string }> {
+  const input = BeginTotpSetupSchema.parse(rawInput ?? {});
+
   const user = await prisma.user.findUnique({
     where: { id: userId },
-    select: { id: true, email: true }
+    select: { id: true, email: true, passwordHash: true }
   });
 
   if (!user) {
     throw new HttpError(404, 'User not found.', 'USER_NOT_FOUND');
+  }
+
+  const validPassword = user.passwordHash
+    ? await verifyPassword(input.currentPassword, user.passwordHash)
+    : false;
+  if (!validPassword) {
+    throw new HttpError(401, 'Current password is incorrect.', 'INVALID_CURRENT_PASSWORD');
   }
 
   const secret = generateBase32Secret(20);
@@ -738,6 +859,8 @@ export async function beginTotpSetup(
     where: { id: user.id },
     data: { totpPendingSecretEncrypted: encrypted }
   });
+
+  totpSetupFailedAttempts.delete(user.id);
 
   return {
     secret,
@@ -751,7 +874,8 @@ export async function beginTotpSetup(
 
 export async function confirmTotpSetup(
   userId: string,
-  rawInput: unknown
+  rawInput: unknown,
+  currentSessionId?: string
 ): Promise<{ user: AuthUserView }> {
   const input = VerifyTotpSetupSchema.parse(rawInput);
 
@@ -770,6 +894,23 @@ export async function confirmTotpSetup(
     );
   }
 
+  const nowMs = Date.now();
+  const attemptEntry = totpSetupFailedAttempts.get(user.id);
+  const currentFails =
+    attemptEntry && nowMs < attemptEntry.expiresAt ? attemptEntry.count : 0;
+  if (currentFails >= TOTP_SETUP_MAX_ATTEMPTS) {
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { totpPendingSecretEncrypted: null }
+    });
+    totpSetupFailedAttempts.delete(user.id);
+    throw new HttpError(
+      429,
+      'Too many failed authenticator verification attempts. Please start setup again.',
+      'TOTP_SETUP_LOCKED'
+    );
+  }
+
   let secret = '';
   try {
     secret = decryptSecret(user.totpPendingSecretEncrypted);
@@ -782,18 +923,51 @@ export async function confirmTotpSetup(
   }
 
   if (!verifyTotpCode(secret, input.code)) {
+    const nextFails = currentFails + 1;
+    if (nextFails >= TOTP_SETUP_MAX_ATTEMPTS) {
+      await prisma.user.update({
+        where: { id: user.id },
+        data: { totpPendingSecretEncrypted: null }
+      });
+      totpSetupFailedAttempts.delete(user.id);
+      throw new HttpError(
+        429,
+        'Too many failed authenticator verification attempts. Please start setup again.',
+        'TOTP_SETUP_LOCKED'
+      );
+    }
+    totpSetupFailedAttempts.set(user.id, {
+      count: nextFails,
+      expiresAt: nowMs + TOTP_SETUP_ATTEMPT_TTL_MS
+    });
     throw new HttpError(400, 'Invalid authenticator code.', 'INVALID_TOTP_CODE');
   }
 
-  const updated = await prisma.user.update({
-    where: { id: user.id },
-    data: {
-      totpSecretEncrypted: encryptSecret(secret),
-      totpPendingSecretEncrypted: null,
-      twoFactorMethod: 'TOTP',
-      twoFactorEnabled: true
-    }
-  });
+  const updated = await prisma.$transaction(async (tx) => {
+    const row = await tx.user.update({
+      where: { id: user.id },
+      data: {
+        totpSecretEncrypted: encryptSecret(secret),
+        totpPendingSecretEncrypted: null,
+        twoFactorMethod: 'TOTP',
+        twoFactorEnabled: true
+      }
+    });
+
+    await tx.session.deleteMany({
+      where: currentSessionId
+        ? { userId: user.id, NOT: { id: currentSessionId } }
+        : { userId: user.id }
+    });
+
+    await tx.trustedDevice.deleteMany({
+      where: { userId: user.id }
+    });
+
+    return row;
+  }, TX_OPTIONS);
+
+  totpSetupFailedAttempts.delete(user.id);
 
   return { user: toAuthUserView(updated) };
 }
@@ -859,6 +1033,11 @@ export async function getSessionContext(rawToken: string): Promise<SessionContex
   if (!session) return null;
 
   if (session.expiresAt.getTime() <= Date.now()) {
+    await prisma.session.deleteMany({ where: { id: session.id } }).catch(() => undefined);
+    return null;
+  }
+
+  if (session.user.accountStatus === 'SUSPENDED') {
     await prisma.session.deleteMany({ where: { id: session.id } }).catch(() => undefined);
     return null;
   }
@@ -1107,16 +1286,25 @@ export async function resetPasswordWithToken(
   }
 
   const nextHash = await hashPassword(input.password);
+  const now = new Date();
 
   await prisma.$transaction(async (tx) => {
+    const claimed = await tx.passwordResetToken.updateMany({
+      where: {
+        id: record.id,
+        usedAt: null,
+        expiresAt: { gt: now }
+      },
+      data: { usedAt: now }
+    });
+
+    if (claimed.count !== 1) {
+      throw new HttpError(400, 'Reset link is invalid or has expired.', 'INVALID_OR_EXPIRED_TOKEN');
+    }
+
     await tx.user.update({
       where: { id: record.userId },
       data: { passwordHash: nextHash }
-    });
-
-    await tx.passwordResetToken.update({
-      where: { id: record.id },
-      data: { usedAt: new Date() }
     });
 
     await tx.session.deleteMany({

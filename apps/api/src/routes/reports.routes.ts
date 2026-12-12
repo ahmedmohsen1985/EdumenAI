@@ -1,7 +1,5 @@
-import path from 'node:path';
-import { Router, type NextFunction, type Request, type RequestHandler, type Response } from 'express';
+import { Router, type NextFunction, type Request, type Response } from 'express';
 import type { User } from '@prisma/client';
-import multer from 'multer';
 import {
   deleteReportById,
   getPaperAssetForReport,
@@ -15,30 +13,24 @@ import { isExplicitAdminAuthorized } from '../middleware/admin-auth.middleware.j
 
 const router = Router();
 
-function isAllowedPdf(file: Express.Multer.File | undefined): boolean {
-  if (!file) return false;
-  if (file.mimetype === 'application/pdf') return true;
-  return path.extname(file.originalname).toLowerCase() === '.pdf';
+function isActiveAdminUser(user: User | undefined): boolean {
+  return Boolean(user && user.role === 'ADMIN' && user.accountStatus === 'ACTIVE');
 }
 
-const upload = multer({
-  storage: multer.memoryStorage(),
-  limits: {
-    fileSize: 15 * 1024 * 1024 // 15 MB
-  },
-  fileFilter: (_req, file, cb) => {
-    if (isAllowedPdf(file)) {
-      cb(null, true);
-      return;
-    }
-    const err = new Error('Only PDF documents are allowed.') as Error & { statusCode?: number };
-    err.statusCode = 400;
-    cb(err);
-  }
-});
+function isActiveStaffUser(user: User | undefined): boolean {
+  return Boolean(
+    user &&
+      user.accountStatus === 'ACTIVE' &&
+      (user.role === 'ADMIN' || user.role === 'INSTRUCTOR')
+  );
+}
 
-function singleFileUpload(fieldName: string): RequestHandler {
-  return upload.single(fieldName) as unknown as RequestHandler;
+function sanitizeAsciiFileName(raw: string | null | undefined, fallback: string): string {
+  const cleaned = String(raw ?? '')
+    .replace(/[^A-Za-z0-9._-]+/g, '_')
+    .replace(/^[._]+/, '')
+    .slice(0, 120);
+  return cleaned || fallback;
 }
 
 function parseTargetIds(raw: unknown): string[] | undefined {
@@ -148,7 +140,7 @@ router.post('/:id/ai-detect', async (req: Request, res: Response, next: NextFunc
 
     const isAllowedStaff =
       authorizedAdmin ||
-      authUser?.role === 'ADMIN' ||
+      isActiveAdminUser(authUser) ||
       (authUser?.role === 'INSTRUCTOR' && authUser.accountStatus === 'ACTIVE');
 
     if (!isAllowedStaff) {
@@ -168,7 +160,7 @@ router.post('/:id/ai-detect', async (req: Request, res: Response, next: NextFunc
       isAdminOverride: authorizedAdmin
     });
 
-    const isAdminCaller = Boolean(authorizedAdmin || authUser?.role === 'ADMIN');
+    const isAdminCaller = Boolean(authorizedAdmin || isActiveAdminUser(authUser));
     const data = isAdminCaller
       ? rawData
       : {
@@ -204,9 +196,7 @@ router.get('/:id/marked-pdf', async (req: Request, res: Response, next: NextFunc
       return;
     }
 
-    const isStaff = Boolean(
-      authorizedAdmin || authUser?.role === 'ADMIN' || authUser?.role === 'INSTRUCTOR'
-    );
+    const isStaff = Boolean(authorizedAdmin || isActiveStaffUser(authUser));
     const pdf = await generateMarkedPaperPdfBuffer({
       report: asset.report,
       grading: asset.report.paperGradingResult,
@@ -216,8 +206,9 @@ router.get('/:id/marked-pdf', async (req: Request, res: Response, next: NextFunc
     });
 
     const disposition = req.query.inline === '1' ? 'inline' : 'attachment';
+    const safeFileName = sanitizeAsciiFileName(pdf.fileName, 'marked-paper.pdf');
     res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `${disposition}; filename="${pdf.fileName}"`);
+    res.setHeader('Content-Disposition', `${disposition}; filename="${safeFileName}"`);
     res.send(pdf.buffer);
   } catch (err) {
     next(err);
@@ -226,7 +217,6 @@ router.get('/:id/marked-pdf', async (req: Request, res: Response, next: NextFunc
 
 router.post(
   '/:id/send-telegram',
-  singleFileUpload('pdf'),
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const reportId = String(req.params.id || '');

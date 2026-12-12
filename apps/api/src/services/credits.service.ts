@@ -26,6 +26,37 @@ const DEFAULT_BILLING_CONFIG: PlatformBillingConfigView = {
   updatedAt: null
 };
 
+const INFLIGHT_RESERVATION_TTL_MS = 60_000;
+const MAX_CONCURRENT_USER_AI_CALLS = 3;
+const MAX_CONCURRENT_SPONSOR_AI_CALLS = 40;
+const pendingCreditReservations = new Map<string, number[]>();
+
+const reservationSweepTimer = setInterval(() => {
+  const now = Date.now();
+  for (const [userId, expiries] of pendingCreditReservations.entries()) {
+    const active = expiries.filter((ts) => ts > now);
+    if (active.length === 0) {
+      pendingCreditReservations.delete(userId);
+    } else if (active.length !== expiries.length) {
+      pendingCreditReservations.set(userId, active);
+    }
+  }
+}, 30_000);
+reservationSweepTimer.unref();
+
+export function releaseCreditReservation(billableUserId: string): void {
+  const existing = pendingCreditReservations.get(billableUserId);
+  if (!existing || existing.length === 0) return;
+  const now = Date.now();
+  const active = existing.filter((ts) => ts > now);
+  if (active.length <= 1) {
+    pendingCreditReservations.delete(billableUserId);
+    return;
+  }
+  active.shift();
+  pendingCreditReservations.set(billableUserId, active);
+}
+
 function toBillingConfigView(row: PlatformBillingConfig | null): PlatformBillingConfigView {
   if (!row) {
     return { ...DEFAULT_BILLING_CONFIG };
@@ -188,12 +219,43 @@ export async function checkCreditEligibility(
     return;
   }
 
-  if (config.enforceCredits && billableUser.creditBalance <= 0) {
-    throw new HttpError(
-      402,
-      'Insufficient credits remaining to run this AI assessment. Please top up your credits.',
-      'INSUFFICIENT_CREDITS'
+  if (config.enforceCredits) {
+    if (billableUser.creditBalance <= 0) {
+      throw new HttpError(
+        402,
+        'Insufficient credits remaining to run this AI assessment. Please top up your credits.',
+        'INSUFFICIENT_CREDITS'
+      );
+    }
+
+    const now = Date.now();
+    const active = (pendingCreditReservations.get(billableUser.id) ?? []).filter(
+      (ts) => ts > now
     );
+    const maxConcurrent = billableUser.sponsorStudentCredits
+      ? MAX_CONCURRENT_SPONSOR_AI_CALLS
+      : MAX_CONCURRENT_USER_AI_CALLS;
+
+    if (active.length >= billableUser.creditBalance) {
+      pendingCreditReservations.set(billableUser.id, active);
+      throw new HttpError(
+        402,
+        'Insufficient credits remaining for additional concurrent AI requests. Please wait for your in-progress request to complete or top up your credits.',
+        'INSUFFICIENT_CREDITS'
+      );
+    }
+
+    if (active.length >= maxConcurrent) {
+      pendingCreditReservations.set(billableUser.id, active);
+      throw new HttpError(
+        429,
+        'Too many AI requests are already in progress. Please wait a moment for them to finish.',
+        'TOO_MANY_INFLIGHT_AI_REQUESTS'
+      );
+    }
+
+    active.push(now + INFLIGHT_RESERVATION_TTL_MS);
+    pendingCreditReservations.set(billableUser.id, active);
   }
 }
 
@@ -293,6 +355,7 @@ export type CreditDeductionOperation =
   | 'evaluation'
   | 'ai_detection'
   | 'paper_preflight'
+  | 'mark_scheme_extract'
   | 'assistant_chat'
   | 'co_teacher_turn'
   | 'co_teacher_ocr'
@@ -312,6 +375,8 @@ function getCreditTransactionNote(operation: CreditDeductionOperation): string {
       return 'Academic Integrity AI Screening';
     case 'paper_preflight':
       return 'Full-Paper PDF Verification';
+    case 'mark_scheme_extract':
+      return 'Mark Scheme PDF Extraction';
     case 'assistant_chat':
       return 'Ask EdumenAI Writing Assistant';
     case 'co_teacher_turn':
@@ -380,6 +445,13 @@ export async function deductCreditsForAiUsage(params: {
   const txNote = getCreditTransactionNote(params.operation);
 
   const result = await prisma.$transaction(async (tx) => {
+    const lockedRows = await tx.$queryRaw<Array<{ creditBalance: number }>>`
+      SELECT "creditBalance" FROM "User" WHERE id = ${billableUser.id} FOR UPDATE
+    `;
+    if (lockedRows.length === 0) {
+      throw new HttpError(404, 'User not found.', 'USER_NOT_FOUND');
+    }
+
     const freshUser = await tx.user.findUniqueOrThrow({
       where: { id: billableUser.id },
       select: {
@@ -387,12 +459,11 @@ export async function deductCreditsForAiUsage(params: {
         name: true,
         role: true,
         telegramId: true,
-        sponsorStudentCredits: true,
-        creditBalance: true
+        sponsorStudentCredits: true
       }
     });
 
-    const current = freshUser.creditBalance;
+    const current = Number(lockedRows[0]!.creditBalance);
     const nextBalance = Math.max(0, current - cost);
 
     await tx.user.update({
@@ -473,6 +544,7 @@ export async function deductCreditsForAiUsage(params: {
     });
   }
 
+  releaseCreditReservation(result.billedUserId);
   appCache.delPrefix('metrics:');
   return {
     creditsDeducted: result.creditsDeducted,
@@ -487,6 +559,13 @@ export async function grantWelcomeBonusTx(
   tx: Prisma.TransactionClient,
   userId: string
 ): Promise<void> {
+  const lockedRows = await tx.$queryRaw<Array<{ creditBalance: number }>>`
+    SELECT "creditBalance" FROM "User" WHERE id = ${userId} FOR UPDATE
+  `;
+  if (lockedRows.length === 0) {
+    return;
+  }
+
   const existingBonus = await tx.creditTransaction.findFirst({
     where: {
       userId,
@@ -506,12 +585,12 @@ export async function grantWelcomeBonusTx(
     return;
   }
 
-  const updated = await tx.user.update({
+  const nextBalance = Number(lockedRows[0]!.creditBalance) + welcomeBonus;
+  await tx.user.update({
     where: { id: userId },
     data: {
-      creditBalance: { increment: welcomeBonus }
-    },
-    select: { creditBalance: true }
+      creditBalance: nextBalance
+    }
   });
 
   await tx.creditTransaction.create({
@@ -519,7 +598,7 @@ export async function grantWelcomeBonusTx(
       userId,
       type: 'WELCOME_BONUS',
       amount: welcomeBonus,
-      balanceAfter: updated.creditBalance,
+      balanceAfter: nextBalance,
       note: 'Welcome bonus credits'
     }
   });
@@ -538,23 +617,25 @@ export async function adjustUserCreditsAdmin(
   const config = await getBillingConfig();
 
   const result = await prisma.$transaction(async (tx) => {
-    const targetUser = await tx.user.findUnique({
+    const lockedRows = await tx.$queryRaw<Array<{ creditBalance: number }>>`
+      SELECT "creditBalance" FROM "User" WHERE id = ${targetUserId} FOR UPDATE
+    `;
+    if (lockedRows.length === 0) {
+      throw new HttpError(404, 'User not found.', 'USER_NOT_FOUND');
+    }
+
+    const targetUser = await tx.user.findUniqueOrThrow({
       where: { id: targetUserId },
       select: {
         id: true,
         name: true,
         role: true,
         telegramId: true,
-        sponsorStudentCredits: true,
-        creditBalance: true
+        sponsorStudentCredits: true
       }
     });
 
-    if (!targetUser) {
-      throw new HttpError(404, 'User not found.', 'USER_NOT_FOUND');
-    }
-
-    const current = targetUser.creditBalance;
+    const current = Number(lockedRows[0]!.creditBalance);
     const nextBalance = current + parsed.amount;
     if (nextBalance < 0) {
       throw new HttpError(

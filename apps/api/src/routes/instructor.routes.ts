@@ -314,7 +314,23 @@ router.delete('/telegram/targets/:id', async (req: Request, res: Response, next:
 
 router.post('/telegram/test', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
+    const reqUser = res.locals.authUser as User;
     const parsed = TelegramTestSchema.parse(req.body ?? {});
+
+    if (reqUser.role !== 'ADMIN') {
+      const ownedTargets = await listTelegramTargets({ ownerId: reqUser.id });
+      const requestedChatId = parsed.chatId.trim();
+      const ownsChat = ownedTargets.some((t) => t.chatId.trim() === requestedChatId);
+      if (!ownsChat) {
+        res.status(403).json({
+          success: false,
+          code: 'FORBIDDEN',
+          error: 'You can only send test messages to Telegram targets you have configured.'
+        });
+        return;
+      }
+    }
+
     const result = await sendTelegramTestMessage(parsed.chatId, parsed.message);
     res.json({ success: true, data: result });
   } catch (err) {

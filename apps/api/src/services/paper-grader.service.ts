@@ -50,7 +50,35 @@ const MAX_PAPER_PAGES = 40;
 const OCR_CHUNK_THRESHOLD = 8;
 const OCR_CHUNK_SIZE = 6;
 const AI_CONCURRENCY = 3;
+const MAX_CONCURRENT_PAPER_PIPELINES = 3;
+const MAX_QUEUED_PAPER_PIPELINES = 12;
 const PREFLIGHT_CACHE_TTL_MS = 15 * 60 * 1000;
+
+let activePaperPipelines = 0;
+const paperPipelineWaitQueue: Array<() => void> = [];
+
+async function withPaperPipelineSlot<T>(fn: () => Promise<T>): Promise<T> {
+  if (activePaperPipelines >= MAX_CONCURRENT_PAPER_PIPELINES) {
+    if (paperPipelineWaitQueue.length >= MAX_QUEUED_PAPER_PIPELINES) {
+      throw new HttpError(
+        503,
+        'The Full Paper Grader is currently at capacity. Please retry in a few moments.',
+        'PAPER_GRADER_BUSY'
+      );
+    }
+    await new Promise<void>((resolve) => {
+      paperPipelineWaitQueue.push(resolve);
+    });
+  }
+  activePaperPipelines += 1;
+  try {
+    return await fn();
+  } finally {
+    activePaperPipelines = Math.max(0, activePaperPipelines - 1);
+    const next = paperPipelineWaitQueue.shift();
+    if (next) next();
+  }
+}
 
 const PAPER_PREFLIGHT_JSON_SCHEMA: Record<string, unknown> = {
   type: 'object',
@@ -132,6 +160,10 @@ function createAccumulator(): TokenAccumulator {
     latencyMs: 0,
     hasUsage: false
   };
+}
+
+function hasBillableTokens(acc: TokenAccumulator): boolean {
+  return acc.totalTokens > 0 || acc.promptTokens > 0 || acc.completionTokens > 0;
 }
 
 function addUsage(
@@ -249,12 +281,14 @@ async function slicePdfPages(
     )
   ].sort((a, b) => a - b);
 
+  if (validIndices.length === 0) {
+    throw new HttpError(400, 'No valid PDF pages were selected for processing.', 'EMPTY_PDF_SLICE');
+  }
+
   const subDoc = await PDFDocument.create();
-  if (validIndices.length > 0) {
-    const copied = await subDoc.copyPages(srcDoc, validIndices);
-    for (const page of copied) {
-      subDoc.addPage(page);
-    }
+  const copied = await subDoc.copyPages(srcDoc, validIndices);
+  for (const page of copied) {
+    subDoc.addPage(page);
   }
   const bytes = await subDoc.save();
   return Buffer.from(bytes);
@@ -326,9 +360,24 @@ function extractSessionToken(
   examSession?: string | null,
   title?: string | null
 ): string | null {
-  const sessionRegex = /(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)(\d{2})/;
+  const spacedSessionRegex =
+    /(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[\s/_-]*(?:20)?(\d{2})(?!\d)/;
+  const compactSessionRegex =
+    /(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)(?:20)?(\d{2})(?!\d)/;
+  const compactCodeSessionRegex =
+    /(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)(?:20)?(\d{2})(?:9280|$|[A-Z])/;
+
+  for (const candidate of [rawCode, examSession, title]) {
+    if (!candidate || !candidate.trim()) continue;
+    const upper = candidate.toUpperCase();
+    const spaced = upper.match(spacedSessionRegex);
+    if (spaced) {
+      return `${spaced[1]}${spaced[2]}`;
+    }
+  }
+
   const norm = normalizePaperCode(rawCode);
-  const direct = norm.match(sessionRegex);
+  const direct = norm.match(compactSessionRegex) ?? norm.match(compactCodeSessionRegex);
   if (direct) {
     return `${direct[1]}${direct[2]}`;
   }
@@ -339,8 +388,9 @@ function extractSessionToken(
     if (/\b(?:SPECIMEN|SAMPLE)\b/.test(upper)) {
       return 'SPECIMEN';
     }
-    const yearMatch = upper.match(/20(\d{2})|\b(\d{2})\b/);
-    const yr = yearMatch?.[1] ?? yearMatch?.[2];
+    const year4 = upper.match(/\b20(\d{2})\b/);
+    const year2 = year4 ? null : upper.match(/\b(\d{2})\b/);
+    const yr = year4?.[1] ?? year2?.[1];
     if (yr) {
       for (const [monthWord, token] of MONTH_ENTRIES_ORDERED) {
         if (new RegExp(`\\b${monthWord}\\b`).test(upper)) {
@@ -465,25 +515,45 @@ function normalizeQNum(raw: unknown, fallback = '1'): string {
   return cleaned || fallback;
 }
 
-function parseQNumParts(raw: string): number[] {
-  return String(raw || '')
-    .trim()
-    .split(/[^0-9]+/)
-    .filter(Boolean)
-    .map((part) => parseInt(part, 10))
-    .filter((n) => Number.isFinite(n));
+function canonicalizeQNumKey(raw: string): string {
+  const cleaned = normalizeQNum(raw, '').toLowerCase();
+  if (!cleaned) return '';
+  return cleaned
+    .replace(/\s+/g, '')
+    .replace(/\d+/g, (digits) => String(parseInt(digits, 10)));
+}
+
+type QNumToken = { isNum: true; num: number } | { isNum: false; str: string };
+
+function parseQNumTokens(raw: string): QNumToken[] {
+  const cleaned = normalizeQNum(raw, '').toLowerCase();
+  const matches = cleaned.match(/\d+|[a-z]+/g);
+  if (!matches) return [];
+  return matches.map((part) =>
+    /^\d+$/.test(part)
+      ? { isNum: true as const, num: parseInt(part, 10) }
+      : { isNum: false as const, str: part }
+  );
 }
 
 function compareQNums(a: string, b: string): number {
-  const partsA = parseQNumParts(a);
-  const partsB = parseQNumParts(b);
-  const len = Math.max(partsA.length, partsB.length);
+  const tokA = parseQNumTokens(a);
+  const tokB = parseQNumTokens(b);
+  const len = Math.min(tokA.length, tokB.length);
   if (len > 0) {
     for (let i = 0; i < len; i += 1) {
-      const va = partsA[i] ?? 0;
-      const vb = partsB[i] ?? 0;
-      if (va !== vb) return va - vb;
+      const ta = tokA[i]!;
+      const tb = tokB[i]!;
+      if (ta.isNum && tb.isNum) {
+        if (ta.num !== tb.num) return ta.num - tb.num;
+      } else if (ta.isNum !== tb.isNum) {
+        return ta.isNum ? -1 : 1;
+      } else if (!ta.isNum && !tb.isNum) {
+        const cmp = ta.str.localeCompare(tb.str);
+        if (cmp !== 0) return cmp;
+      }
     }
+    if (tokA.length !== tokB.length) return tokA.length - tokB.length;
     return 0;
   }
   return a.localeCompare(b);
@@ -607,7 +677,9 @@ type InternalPaperPipelineResult =
 export async function gradeUniversalPaperSubmission(
   params: GradeUniversalPaperParams
 ): Promise<GradeUniversalPaperOutput> {
-  const result = await runPaperGradingPipeline({ ...params, ephemeral: false });
+  const result = await withPaperPipelineSlot(() =>
+    runPaperGradingPipeline({ ...params, ephemeral: false })
+  );
   if (result.kind !== 'persisted') {
     throw new HttpError(500, 'Expected persisted paper grading output.', 'INTERNAL_ERROR');
   }
@@ -617,7 +689,9 @@ export async function gradeUniversalPaperSubmission(
 export async function gradeUniversalPaperStateless(
   params: Omit<GradeUniversalPaperParams, 'ephemeral'>
 ): Promise<GradeUniversalPaperStatelessOutput> {
-  const result = await runPaperGradingPipeline({ ...params, ephemeral: true });
+  const result = await withPaperPipelineSlot(() =>
+    runPaperGradingPipeline({ ...params, ephemeral: true })
+  );
   if (result.kind !== 'ephemeral') {
     throw new HttpError(500, 'Expected stateless paper grading output.', 'INTERNAL_ERROR');
   }
@@ -642,6 +716,14 @@ async function loadValidatedPdfDoc(
       400,
       'Unable to read uploaded PDF. Ensure the file is a valid PDF document.',
       'INVALID_PDF'
+    );
+  }
+
+  if (srcDoc.isEncrypted) {
+    throw new HttpError(
+      400,
+      'Uploaded PDF is password-protected or encrypted. Please upload an unlocked PDF copy.',
+      'ENCRYPTED_PDF'
     );
   }
 
@@ -828,7 +910,9 @@ export async function preflightUniversalPaper(params: {
   isAdminOverride?: boolean;
 }): Promise<PaperPreflightOutput> {
   const { user, skill, pdfBuffer, fileName } = params;
-  const { srcDoc, pageCount } = await loadValidatedPdfDoc(pdfBuffer);
+  const loadedPdf = await loadValidatedPdfDoc(pdfBuffer);
+  let srcDoc: PDFDocument | null = loadedPdf.srcDoc;
+  const { pageCount } = loadedPdf;
   const resolvedInstructorId = await resolvePaperInstructorId({
     user,
     instructorId: params.instructorId,
@@ -852,6 +936,7 @@ export async function preflightUniversalPaper(params: {
     visionOverride,
     isEphemeral: false
   });
+  srcDoc = null;
 
   const { detectedPaperCode, detectedSkill } = identity;
   const effectiveSkill =
@@ -1007,7 +1092,9 @@ async function runPaperGradingPipeline(
   const { user, skill, pdfBuffer, fileName } = params;
   const isEphemeral = Boolean(params.ephemeral);
 
-  const { srcDoc, pageCount } = await loadValidatedPdfDoc(pdfBuffer);
+  const loadedPdf = await loadValidatedPdfDoc(pdfBuffer);
+  let srcDoc: PDFDocument | null = loadedPdf.srcDoc;
+  const { pageCount } = loadedPdf;
   const resolvedInstructorId = await resolvePaperInstructorId({
     user,
     instructorId: params.instructorId,
@@ -1167,13 +1254,23 @@ async function runPaperGradingPipeline(
     .join('\n\n');
 
   const ocrUsageAcc = createAccumulator();
+  const evalUsageAcc = createAccumulator();
+  let ocrBilled = false;
+  let evalBilled = false;
+
+  try {
   let detectedPaperCode: string | null = preflight.detectedPaperCode;
   let detectedOcrSkill: UniversalPaperSkill | 'UNKNOWN' = preflight.detectedSkill;
   let coverPageNumber: number | null = null;
 
+  const activeSrcDoc = srcDoc;
+  if (!activeSrcDoc) {
+    throw new HttpError(500, 'PDF document handle unavailable for slicing.', 'INTERNAL_ERROR');
+  }
+
   const chunkResults = await runWithConcurrency(ocrBatches, AI_CONCURRENCY, async (pageList) => {
     const chunkBuffer =
-      ocrBatches.length === 1 ? pdfBuffer : await slicePdfPages(srcDoc, pageList);
+      ocrBatches.length === 1 ? pdfBuffer : await slicePdfPages(activeSrcDoc, pageList);
 
     const paperCodeLabel =
       skill === 'WRITING'
@@ -1253,19 +1350,20 @@ async function runPaperGradingPipeline(
       },
       ocrUsageAcc
     );
+
+    let chunkPaperCode: string | null = null;
+    let chunkInferredSkill: UniversalPaperSkill | null = null;
     if (typeof parsed.detectedPaperCode === 'string' && parsed.detectedPaperCode.trim()) {
       const normalized = normalizeDetectedPaperCode(parsed.detectedPaperCode.trim());
-      if (!detectedPaperCode && normalized.detectedPaperCode) {
-        detectedPaperCode = normalized.detectedPaperCode;
-      }
-      if (normalized.inferredSkill && detectedOcrSkill === 'UNKNOWN') {
-        detectedOcrSkill = normalized.inferredSkill;
-      }
+      chunkPaperCode = normalized.detectedPaperCode;
+      chunkInferredSkill = normalized.inferredSkill;
     }
-    if (coverPageNumber === null && typeof parsed.coverPageInSlice === 'number') {
+
+    let chunkCoverPage: number | null = null;
+    if (typeof parsed.coverPageInSlice === 'number') {
       const idx = Math.trunc(parsed.coverPageInSlice) - 1;
       if (idx >= 0 && idx < pageList.length) {
-        coverPageNumber = pageList[idx]!;
+        chunkCoverPage = pageList[idx]!;
       }
     }
 
@@ -1312,14 +1410,33 @@ async function runPaperGradingPipeline(
         studentAnswer: String(r.studentAnswer ?? '').trim()
       });
     }
-    return mapped;
+    return {
+      items: mapped,
+      detectedPaperCode: chunkPaperCode,
+      inferredSkill: chunkInferredSkill,
+      coverPageNumber: chunkCoverPage
+    };
   });
 
-  // Merge OCR items across chunks (e.g. Writing Q03/Q04 spanning across a chunk boundary!)
+  // Deterministic OCR metadata reduction in chunk/page order
+  for (const chunk of chunkResults) {
+    if (!detectedPaperCode && chunk.detectedPaperCode) {
+      detectedPaperCode = chunk.detectedPaperCode;
+    }
+    if (detectedOcrSkill === 'UNKNOWN' && chunk.inferredSkill) {
+      detectedOcrSkill = chunk.inferredSkill;
+    }
+    if (coverPageNumber === null && chunk.coverPageNumber !== null) {
+      coverPageNumber = chunk.coverPageNumber;
+    }
+  }
+
+  // Merge OCR items across chunks using canonicalized keys (e.g. "03" === "3", "1a" !== "1b")
   const ocrItemMap = new Map<string, OcrExtractedQuestion>();
-  for (const list of chunkResults) {
-    for (const item of list) {
-      const key = `${item.exerciseCode}::${item.qNum}`;
+  for (const chunk of chunkResults) {
+    for (const item of chunk.items) {
+      const canonicalQ = canonicalizeQNumKey(item.qNum) || item.qNum.toLowerCase();
+      const key = `${item.exerciseCode}::${canonicalQ}`;
       const existing = ocrItemMap.get(key);
       if (!existing) {
         ocrItemMap.set(key, item);
@@ -1338,7 +1455,7 @@ async function runPaperGradingPipeline(
             .trim(),
           studentAnswer: [existing.studentAnswer, item.studentAnswer]
             .filter(Boolean)
-            .join('\n')
+            .join('\n\n')
             .trim()
         });
       }
@@ -1354,7 +1471,9 @@ async function runPaperGradingPipeline(
     skill
   });
   if (postOcrValidationError) {
-    if (ocrUsageAcc.hasUsage || ocrUsageAcc.totalTokens > 0) {
+    srcDoc = null;
+    if (hasBillableTokens(ocrUsageAcc)) {
+      ocrBilled = true;
       try {
         await deductCreditsForAiUsage({
           studentUser: user,
@@ -1381,39 +1500,49 @@ async function runPaperGradingPipeline(
   const paperMismatchWarning: string | null = null;
   const activeMarkScheme: ReadingMarkSchemeView | null = selectedMarkScheme;
 
-  // --- STAGE 2: Parallel Per-Exercise Targeted Evaluation ---
-  const evalUsageAcc = createAccumulator();
+  // Pre-slice any exercise PDFs needed by attachPdfToEvaluator, then drop srcDoc immediately to free memory!
+  const preSlicedExercisePdfs = new Map<string, string>();
+  for (const exercise of selectedExercises) {
+    if (!exercise.attachPdfToEvaluator) continue;
+    const exItems = allOcrItems.filter(
+      (it) => it.exerciseCode === exercise.code.toLowerCase()
+    );
+    const exPages = [...new Set(exItems.flatMap((it) => it.pageNumbers))].sort((a, b) => a - b);
+    if (exPages.length > 0 && srcDoc) {
+      const slicedBuf = await slicePdfPages(srcDoc, exPages);
+      preSlicedExercisePdfs.set(exercise.code.toLowerCase(), slicedBuf.toString('base64'));
+    }
+  }
+  srcDoc = null;
 
+  // --- STAGE 2: Parallel Per-Exercise Targeted Evaluation ---
   const perExerciseResults = await runWithConcurrency(
     selectedExercises,
     AI_CONCURRENCY,
     async (exercise: UniversalPromptExerciseView) => {
-      const exOcrItems = allOcrItems.filter(
-        (it) => it.exerciseCode === exercise.code.toLowerCase()
-      );
-      const exPages = [...new Set(exOcrItems.flatMap((it) => it.pageNumbers))].sort(
-        (a, b) => a - b
-      );
+      const exOcrItems = allOcrItems
+        .filter((it) => it.exerciseCode === exercise.code.toLowerCase())
+        .sort((a, b) => a.pageNumber - b.pageNumber || compareQNums(a.qNum, b.qNum));
 
       const promptInstructions = exercise.prompts
         .filter((p) => p.role !== 'ocr')
         .map((p) => `### ${p.label}\n${p.content}`)
         .join('\n\n');
 
-      const filesToAttach =
-        exercise.attachPdfToEvaluator && exPages.length > 0
-          ? [
-              {
-                base64: (await slicePdfPages(srcDoc, exPages)).toString('base64'),
-                mimeType: 'application/pdf',
-                filename: `${exercise.code}.pdf`
-              }
-            ]
-          : undefined;
+      const slicedBase64 = preSlicedExercisePdfs.get(exercise.code.toLowerCase());
+      const filesToAttach = slicedBase64
+        ? [
+            {
+              base64: slicedBase64,
+              mimeType: 'application/pdf',
+              filename: `${exercise.code}.pdf`
+            }
+          ]
+        : undefined;
 
       if (skill === 'WRITING') {
         const contentMax = exercise.contentMax ?? Math.round(exercise.totalMarks / 2);
-        const languageMax = exercise.languageMax ?? exercise.totalMarks - contentMax;
+        const languageMax = exercise.languageMax ?? Math.max(0, exercise.totalMarks - contentMax);
         const primaryItem = exOcrItems[0];
         const fallbackQNum =
           exercise.questionRange?.replace(/^Q/i, '').trim() ||
@@ -1424,6 +1553,44 @@ async function runPaperGradingPipeline(
           primaryItem?.pageNumber ??
           (coverPageNumber ? Math.min(pageCount, coverPageNumber + 1) : 1);
 
+        // Merge ALL OCR items for this WRITING exercise in page order so multi-page essays never truncate
+        const mergedPrintedPrompt = Array.from(
+          new Set(exOcrItems.map((it) => it.printedPrompt).filter(Boolean))
+        ).join('\n\n');
+        const mergedStudentAnswer = exOcrItems
+          .map((it) => it.studentAnswer)
+          .filter(Boolean)
+          .join('\n\n')
+          .trim();
+
+        if (!mergedStudentAnswer && !filesToAttach) {
+          const blankResult: PaperQuestionResult = {
+            qNum,
+            exerciseCode: exercise.code,
+            pageNumber,
+            yPercent: primaryItem?.yPercent ?? 35,
+            topic: normalizeConciseTopic('', exercise.title),
+            awardedMarks: 0,
+            maxMarks: exercise.totalMarks,
+            contentMarks: 0,
+            contentMax,
+            languageMarks: 0,
+            languageMax,
+            studentAnswer: '',
+            earnedPoints: [],
+            missedPoints: ['No written response detected on script.'],
+            examinerNote: 'Content: No written answer was detected for this task. Language: No written answer available to assess.',
+            revisionTip: 'Ensure you attempt every selected writing task within the exam time.',
+            errors: [],
+            contentFeedback: ['No handwritten response was detected for this exercise.'],
+            correctedVersion: ''
+          };
+          return {
+            questionResults: [blankResult],
+            rawOcrText: `[Q${blankResult.qNum} - ${exercise.title}]\n`
+          };
+        }
+
         const writingSystemPrompt = [
           `You are a Senior Oxford AQA International GCSE ESL (9280/W) Examiner grading ONLY ${exercise.title}.`,
           promptInstructions,
@@ -1432,8 +1599,8 @@ async function runPaperGradingPipeline(
 
         const writingUserPrompt = [
           `Grade Question Q${qNum} (Max Total: ${exercise.totalMarks} marks -> Content & Communication max ${contentMax}, Language max ${languageMax}).`,
-          `Printed Prompt Extracted:\n${primaryItem?.printedPrompt || exercise.title}`,
-          `Student Handwritten Response (Verbatim OCR):\n${primaryItem?.studentAnswer || '(No handwritten answer detected on script.)'}`,
+          `Printed Prompt Extracted:\n${mergedPrintedPrompt || exercise.title}`,
+          `Student Handwritten Response (Verbatim OCR):\n${mergedStudentAnswer || '(No handwritten answer detected on script.)'}`,
           '',
           'Return STRICT JSON:',
           '{',
@@ -1471,7 +1638,7 @@ async function runPaperGradingPipeline(
 
         const contentMarks = clampInt(parsed.contentMarks, 0, contentMax);
         const languageMarks = clampInt(parsed.languageMarks, 0, languageMax);
-        const awardedMarks = contentMarks + languageMarks;
+        const awardedMarks = Math.min(exercise.totalMarks, contentMarks + languageMarks);
 
         const errorsRaw = Array.isArray(parsed.errors) ? parsed.errors : [];
         const cleanErrors: ErrorItem[] = errorsRaw
@@ -1498,7 +1665,7 @@ async function runPaperGradingPipeline(
           languageMax,
           levelContent: typeof parsed.levelContent === 'string' ? parsed.levelContent : undefined,
           levelLanguage: typeof parsed.levelLanguage === 'string' ? parsed.levelLanguage : undefined,
-          studentAnswer: primaryItem?.studentAnswer ?? '',
+          studentAnswer: mergedStudentAnswer,
           earnedPoints: Array.isArray(parsed.earnedPoints)
             ? parsed.earnedPoints.map(String).filter(Boolean).slice(0, 8)
             : [],
@@ -1520,7 +1687,7 @@ async function runPaperGradingPipeline(
 
         return {
           questionResults: [qResult],
-          rawOcrText: `[Q${qResult.qNum} - ${exercise.title}]\n${primaryItem?.studentAnswer || ''}`
+          rawOcrText: `[Q${qResult.qNum} - ${exercise.title}]\n${mergedStudentAnswer}`
         };
       }
 
@@ -1608,10 +1775,15 @@ async function runPaperGradingPipeline(
       const rawItems = Array.isArray(parsed.items) ? parsed.items : [];
 
       const qResults: PaperQuestionResult[] = [];
+      const seenQKeys = new Set<string>();
       for (const raw of rawItems) {
         if (!raw || typeof raw !== 'object') continue;
         const r = raw as Record<string, unknown>;
         const qNum = normalizeQNum(r.qNum);
+        const qKey = canonicalizeQNumKey(qNum) || qNum.toLowerCase();
+        if (seenQKeys.has(qKey)) continue;
+        seenQKeys.add(qKey);
+
         const ocrMatch = exOcrItems.find((it) => compareQNums(it.qNum, qNum) === 0);
         const msQ = msSection?.questions.find((q) => compareQNums(q.qNum, qNum) === 0);
 
@@ -1648,6 +1820,39 @@ async function runPaperGradingPipeline(
         });
       }
 
+      // Backfill any official mark scheme questions omitted by the LLM as 0/max
+      if (msSection?.questions && msSection.questions.length > 0) {
+        const defaultSectionPage = exOcrItems[0]?.pageNumber ?? 1;
+        for (const msQ of msSection.questions) {
+          const msQNum = normalizeQNum(msQ.qNum);
+          const msQKey = canonicalizeQNumKey(msQNum) || msQNum.toLowerCase();
+          if (seenQKeys.has(msQKey)) continue;
+          seenQKeys.add(msQKey);
+
+          const ocrMatch = exOcrItems.find((it) => compareQNums(it.qNum, msQNum) === 0);
+          qResults.push({
+            qNum: msQNum,
+            exerciseCode: exercise.code,
+            pageNumber: clampInt(ocrMatch?.pageNumber ?? defaultSectionPage, 1, pageCount),
+            yPercent: ocrMatch?.yPercent ?? 40,
+            topic: normalizeConciseTopic(
+              msQ.topic,
+              isListening ? 'Listening Comprehension' : 'Reading Comprehension'
+            ),
+            awardedMarks: 0,
+            maxMarks: msQ.marks,
+            studentAnswer: String(ocrMatch?.studentAnswer ?? ''),
+            correctAnswer: msQ.acceptedAnswers?.[0],
+            earnedPoints: [],
+            missedPoints: msQ.acceptedAnswers?.slice(0, 3) ?? [],
+            examinerNote: ocrMatch?.studentAnswer
+              ? 'No credit awarded against the mark scheme.'
+              : 'Unanswered or omitted on the script.',
+            revisionTip: 'Attempt every question on the paper and check the mark scheme criteria.'
+          });
+        }
+      }
+
       qResults.sort((a, b) => compareQNums(a.qNum, b.qNum));
 
       const rawText = exOcrItems
@@ -1666,7 +1871,15 @@ async function runPaperGradingPipeline(
     .flatMap((r) => r.questionResults)
     .sort((a, b) => compareQNums(a.qNum, b.qNum));
 
-  const totalMax = selectedExercises.reduce((sum, ex) => sum + ex.totalMarks, 0);
+  const totalMax = selectedExercises.reduce((sum, ex) => {
+    if (skill === 'READING' || skill === 'LISTENING') {
+      const msSection = findMarkSchemeSection(activeMarkScheme?.sections, ex.code);
+      if (msSection && msSection.maxMarks > 0) {
+        return sum + msSection.maxMarks;
+      }
+    }
+    return sum + ex.totalMarks;
+  }, 0);
   const rawAwarded = allQuestions.reduce((sum, q) => sum + q.awardedMarks, 0);
   const totalAwarded = Math.min(rawAwarded, totalMax);
   const percentage = totalMax > 0 ? Math.round((totalAwarded / totalMax) * 100) : 0;
@@ -1758,7 +1971,10 @@ async function runPaperGradingPipeline(
       : totalAwarded;
   const sumContentMax =
     skill === 'WRITING'
-      ? selectedExercises.reduce((s, ex) => s + (ex.contentMax ?? 0), 0)
+      ? selectedExercises.reduce(
+          (s, ex) => s + (ex.contentMax ?? Math.round(ex.totalMarks / 2)),
+          0
+        )
       : totalMax;
   const sumLang =
     skill === 'WRITING'
@@ -1807,6 +2023,19 @@ async function runPaperGradingPipeline(
     corrected_version: combinedCorrectedVersion || combinedText.slice(0, 4000)
   };
 
+  const combinedPromptTokens =
+    ocrUsageAcc.hasUsage || evalUsageAcc.hasUsage
+      ? ocrUsageAcc.promptTokens + evalUsageAcc.promptTokens
+      : null;
+  const combinedCompletionTokens =
+    ocrUsageAcc.hasUsage || evalUsageAcc.hasUsage
+      ? ocrUsageAcc.completionTokens + evalUsageAcc.completionTokens
+      : null;
+  const combinedTotalTokens =
+    ocrUsageAcc.hasUsage || evalUsageAcc.hasUsage
+      ? ocrUsageAcc.totalTokens + evalUsageAcc.totalTokens
+      : null;
+
   if (isEphemeral) {
     let totalCreditsDeducted = 0;
     let latestBalance = user.creditBalance;
@@ -1814,7 +2043,8 @@ async function runPaperGradingPipeline(
     let aiDetection: AiDetectionReportView | null | undefined = undefined;
 
     try {
-      if (ocrUsageAcc.hasUsage || ocrUsageAcc.totalTokens > 0) {
+      if (hasBillableTokens(ocrUsageAcc)) {
+        ocrBilled = true;
         const ocrBill = await deductCreditsForAiUsage({
           studentUser: user,
           directBilledUserId: user.id,
@@ -1831,20 +2061,23 @@ async function runPaperGradingPipeline(
         isLowCredit = isLowCredit || ocrBill.isLowCredit;
       }
 
-      const evalBill = await deductCreditsForAiUsage({
-        studentUser: user,
-        directBilledUserId: user.id,
-        submissionId: null,
-        provider: evalUsageAcc.provider || ocrUsageAcc.provider,
-        model: evalUsageAcc.model || ocrUsageAcc.model,
-        promptTokens: evalUsageAcc.hasUsage ? evalUsageAcc.promptTokens : null,
-        completionTokens: evalUsageAcc.hasUsage ? evalUsageAcc.completionTokens : null,
-        tokensUsed: evalUsageAcc.totalTokens,
-        operation: 'partner_api:grade_paper'
-      });
-      totalCreditsDeducted += evalBill.creditsDeducted;
-      latestBalance = evalBill.balanceAfter;
-      isLowCredit = isLowCredit || evalBill.isLowCredit;
+      if (hasBillableTokens(evalUsageAcc)) {
+        evalBilled = true;
+        const evalBill = await deductCreditsForAiUsage({
+          studentUser: user,
+          directBilledUserId: user.id,
+          submissionId: null,
+          provider: evalUsageAcc.provider || ocrUsageAcc.provider,
+          model: evalUsageAcc.model || ocrUsageAcc.model,
+          promptTokens: evalUsageAcc.hasUsage ? evalUsageAcc.promptTokens : null,
+          completionTokens: evalUsageAcc.hasUsage ? evalUsageAcc.completionTokens : null,
+          tokensUsed: evalUsageAcc.totalTokens,
+          operation: 'partner_api:grade_paper'
+        });
+        totalCreditsDeducted += evalBill.creditsDeducted;
+        latestBalance = evalBill.balanceAfter;
+        isLowCredit = isLowCredit || evalBill.isLowCredit;
+      }
     } catch (billingErr: unknown) {
       logger.warn({ err: billingErr, userId: user.id }, 'Partner stateless paper grader credit deduction failed');
     }
@@ -1861,19 +2094,6 @@ async function runPaperGradingPipeline(
       latestBalance = statelessAi.balanceAfter;
       isLowCredit = isLowCredit || statelessAi.isLowCredit;
     }
-
-    const combinedPromptTokens =
-      ocrUsageAcc.hasUsage || evalUsageAcc.hasUsage
-        ? ocrUsageAcc.promptTokens + evalUsageAcc.promptTokens
-        : null;
-    const combinedCompletionTokens =
-      ocrUsageAcc.hasUsage || evalUsageAcc.hasUsage
-        ? ocrUsageAcc.completionTokens + evalUsageAcc.completionTokens
-        : null;
-    const combinedTotalTokens =
-      ocrUsageAcc.hasUsage || evalUsageAcc.hasUsage
-        ? ocrUsageAcc.totalTokens + evalUsageAcc.totalTokens
-        : null;
 
     return {
       kind: 'ephemeral',
@@ -1931,26 +2151,29 @@ async function runPaperGradingPipeline(
       provider: evalUsageAcc.provider || ocrUsageAcc.provider || 'openrouter',
       model: evalUsageAcc.model || ocrUsageAcc.model || 'unknown',
       usage: {
-        promptTokens: evalUsageAcc.hasUsage ? evalUsageAcc.promptTokens : null,
-        completionTokens: evalUsageAcc.hasUsage ? evalUsageAcc.completionTokens : null,
-        totalTokens: evalUsageAcc.hasUsage ? evalUsageAcc.totalTokens : null,
+        promptTokens: combinedPromptTokens,
+        completionTokens: combinedCompletionTokens,
+        totalTokens: combinedTotalTokens,
         latencyMs: evalUsageAcc.latencyMs + ocrUsageAcc.latencyMs
       }
     }
   });
 
-  // Bill OCR + Evaluation credits separately so Finance & Metrics breaks down both operations accurately!
+  // Bill OCR + Evaluation credits separately so Finance & Metrics breaks down both operations accurately
+  // without double-counting OCR in EvaluationReport (OCR is already logged in its 'ocr' CreditTransaction).
   let creditsSummary:
     | { creditsDeducted: number; balanceAfter: number; isLowCredit: boolean }
     | undefined;
 
   try {
     let totalCreditsDeducted = 0;
-    let totalCostUsd = 0;
+    let evalCreditsDeducted = 0;
+    let evalCostUsd: number | null = null;
     let latestBalance = user.creditBalance;
     let isLowCredit = false;
 
-    if (ocrUsageAcc.hasUsage || ocrUsageAcc.totalTokens > 0) {
+    if (hasBillableTokens(ocrUsageAcc)) {
+      ocrBilled = true;
       const ocrBill = await deductCreditsForAiUsage({
         studentUser: user,
         instructorId: resolvedInstructorId,
@@ -1963,32 +2186,36 @@ async function runPaperGradingPipeline(
         operation: 'ocr'
       });
       totalCreditsDeducted += ocrBill.creditsDeducted;
-      totalCostUsd += ocrBill.estimatedCostUsd ?? 0;
       latestBalance = ocrBill.balanceAfter;
       isLowCredit = isLowCredit || ocrBill.isLowCredit;
     }
 
-    const evalBill = await deductCreditsForAiUsage({
-      studentUser: user,
-      instructorId: resolvedInstructorId,
-      submissionId: persisted.submissionId,
-      provider: evalUsageAcc.provider || ocrUsageAcc.provider,
-      model: evalUsageAcc.model || ocrUsageAcc.model,
-      promptTokens: evalUsageAcc.promptTokens,
-      completionTokens: evalUsageAcc.completionTokens,
-      tokensUsed: evalUsageAcc.totalTokens,
-      operation: 'evaluation'
-    });
-    totalCreditsDeducted += evalBill.creditsDeducted;
-    totalCostUsd += evalBill.estimatedCostUsd ?? 0;
-    latestBalance = evalBill.balanceAfter;
-    isLowCredit = isLowCredit || evalBill.isLowCredit;
+    if (hasBillableTokens(evalUsageAcc)) {
+      evalBilled = true;
+      const evalBill = await deductCreditsForAiUsage({
+        studentUser: user,
+        instructorId: resolvedInstructorId,
+        submissionId: persisted.submissionId,
+        provider: evalUsageAcc.provider || ocrUsageAcc.provider,
+        model: evalUsageAcc.model || ocrUsageAcc.model,
+        promptTokens: evalUsageAcc.promptTokens,
+        completionTokens: evalUsageAcc.completionTokens,
+        tokensUsed: evalUsageAcc.totalTokens,
+        operation: 'evaluation'
+      });
+      totalCreditsDeducted += evalBill.creditsDeducted;
+      evalCreditsDeducted = evalBill.creditsDeducted;
+      evalCostUsd =
+        typeof evalBill.estimatedCostUsd === 'number' && evalBill.estimatedCostUsd > 0
+          ? Number(evalBill.estimatedCostUsd.toFixed(6))
+          : null;
+      latestBalance = evalBill.balanceAfter;
+      isLowCredit = isLowCredit || evalBill.isLowCredit;
+    }
 
-    await recordReportCreditCharge(
-      persisted.reportId,
-      totalCreditsDeducted,
-      totalCostUsd > 0 ? Number(totalCostUsd.toFixed(6)) : null
-    );
+    if (evalCreditsDeducted > 0 || evalCostUsd !== null) {
+      await recordReportCreditCharge(persisted.reportId, evalCreditsDeducted, evalCostUsd);
+    }
 
     creditsSummary = {
       creditsDeducted: totalCreditsDeducted,
@@ -2028,4 +2255,45 @@ async function runPaperGradingPipeline(
       ...(creditsSummary ? { credits: creditsSummary } : {})
     }
   };
+  } finally {
+    srcDoc = null;
+    if (!ocrBilled && hasBillableTokens(ocrUsageAcc)) {
+      ocrBilled = true;
+      try {
+        await deductCreditsForAiUsage({
+          studentUser: user,
+          instructorId: isEphemeral ? null : resolvedInstructorId,
+          ...(isEphemeral ? { directBilledUserId: user.id } : {}),
+          submissionId: null,
+          provider: ocrUsageAcc.provider,
+          model: ocrUsageAcc.model,
+          promptTokens: ocrUsageAcc.hasUsage ? ocrUsageAcc.promptTokens : null,
+          completionTokens: ocrUsageAcc.hasUsage ? ocrUsageAcc.completionTokens : null,
+          tokensUsed: ocrUsageAcc.totalTokens,
+          operation: isEphemeral ? 'partner_api:ocr' : 'ocr'
+        });
+      } catch (billingErr: unknown) {
+        logger.warn({ err: billingErr, userId: user.id, skill }, '[PaperGrader] Finally OCR billing failed');
+      }
+    }
+    if (!evalBilled && hasBillableTokens(evalUsageAcc)) {
+      evalBilled = true;
+      try {
+        await deductCreditsForAiUsage({
+          studentUser: user,
+          instructorId: isEphemeral ? null : resolvedInstructorId,
+          ...(isEphemeral ? { directBilledUserId: user.id } : {}),
+          submissionId: null,
+          provider: evalUsageAcc.provider || ocrUsageAcc.provider,
+          model: evalUsageAcc.model || ocrUsageAcc.model,
+          promptTokens: evalUsageAcc.hasUsage ? evalUsageAcc.promptTokens : null,
+          completionTokens: evalUsageAcc.hasUsage ? evalUsageAcc.completionTokens : null,
+          tokensUsed: evalUsageAcc.totalTokens,
+          operation: isEphemeral ? 'partner_api:grade_paper' : 'evaluation'
+        });
+      } catch (billingErr: unknown) {
+        logger.warn({ err: billingErr, userId: user.id, skill }, '[PaperGrader] Finally eval billing failed');
+      }
+    }
+  }
 }

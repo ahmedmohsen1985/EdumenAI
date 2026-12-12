@@ -1,4 +1,5 @@
 import type { Prisma, User } from '@prisma/client';
+import { PDFDocument } from 'pdf-lib';
 import {
   ReorderMarkSchemesSchema,
   UpsertReadingMarkSchemeSchema,
@@ -12,10 +13,11 @@ import {
   type UpsertUniversalPromptExercise
 } from '@edumenai/shared';
 import { extractAndParseJson } from '../ai-gateway/evaluation.pipeline.js';
-import { invokeAiModel } from '../ai-gateway/index.js';
+import { AiServiceError, invokeAiModel } from '../ai-gateway/index.js';
 import { appCache } from '../lib/cache.js';
 import { logger } from '../lib/logger.js';
 import { prisma, TX_OPTIONS } from '../lib/prisma.js';
+import { checkCreditEligibility, deductCreditsForAiUsage } from './credits.service.js';
 import { HttpError } from './exercise.service.js';
 
 export const SYSTEM_PAPER_EXERCISE_CODES: Record<UniversalPaperSkill, string> = {
@@ -1042,17 +1044,28 @@ type UniversalSeedResult = {
   listeningExercise: { exerciseId: string; promptVersionId: string; integrityEnabled: boolean; title: string; code: string };
 };
 
+let cachedSeedResult: UniversalSeedResult | null = null;
 let pendingSeedPromise: Promise<UniversalSeedResult> | null = null;
 
 /**
  * Idempotently ensure Writing/Reading/Listening system exercises, official Universal Prompt slots,
  * and the official June 2026 Reading Mark Scheme are ready in PostgreSQL.
+ * Result is cached in memory after first successful run so requests avoid redundant DB queries
+ * and admin-deleted official items are not resurrected on subsequent requests.
  */
 export async function ensureUniversalPaperSeeded(): Promise<UniversalSeedResult> {
+  if (cachedSeedResult) {
+    return cachedSeedResult;
+  }
   if (!pendingSeedPromise) {
-    pendingSeedPromise = runEnsureUniversalPaperSeeded().finally(() => {
-      pendingSeedPromise = null;
-    });
+    pendingSeedPromise = runEnsureUniversalPaperSeeded()
+      .then((result) => {
+        cachedSeedResult = result;
+        return result;
+      })
+      .finally(() => {
+        pendingSeedPromise = null;
+      });
   }
   return pendingSeedPromise;
 }
@@ -1186,9 +1199,10 @@ async function runEnsureUniversalPaperSeeded(): Promise<UniversalSeedResult> {
 
 export async function listUniversalPromptExercises(
   skill?: UniversalPaperSkill,
-  options?: { onlyActive?: boolean }
+  options?: { onlyActive?: boolean; includePrompts?: boolean }
 ): Promise<UniversalPromptExerciseView[]> {
   await ensureUniversalPaperSeeded();
+  const includePrompts = options?.includePrompts !== false;
   const rows = await prisma.universalPromptExercise.findMany({
     where: {
       ...(skill ? { skill } : {}),
@@ -1196,7 +1210,10 @@ export async function listUniversalPromptExercises(
     },
     orderBy: [{ skill: 'asc' }, { sortOrder: 'asc' }, { createdAt: 'asc' }]
   });
-  return rows.map(toPromptExerciseView);
+  return rows.map((row) => {
+    const view = toPromptExerciseView(row);
+    return includePrompts ? view : { ...view, prompts: [] };
+  });
 }
 
 export async function createUniversalPromptExercise(
@@ -1225,34 +1242,52 @@ export async function createUniversalPromptExercise(
   return toPromptExerciseView(created);
 }
 
+function isPrismaRecordNotFound(err: unknown): boolean {
+  return Boolean(err && typeof err === 'object' && (err as { code?: unknown }).code === 'P2025');
+}
+
 export async function updateUniversalPromptExercise(
   id: string,
   rawInput: unknown
 ): Promise<UniversalPromptExerciseView> {
   const parsed = UpsertUniversalPromptExerciseSchema.parse(rawInput);
-  const updated = await prisma.universalPromptExercise.update({
-    where: { id },
-    data: {
-      skill: parsed.skill,
-      code: parsed.code.toLowerCase(),
-      title: parsed.title,
-      subtitle: parsed.subtitle ?? null,
-      sortOrder: parsed.sortOrder,
-      isActive: parsed.isActive,
-      totalMarks: parsed.totalMarks,
-      contentMax: parsed.contentMax ?? null,
-      languageMax: parsed.languageMax ?? null,
-      questionRange: parsed.questionRange ?? null,
-      attachPdfToEvaluator: parsed.attachPdfToEvaluator,
-      prompts: parsed.prompts as unknown as Prisma.InputJsonValue
+  try {
+    const updated = await prisma.universalPromptExercise.update({
+      where: { id },
+      data: {
+        skill: parsed.skill,
+        code: parsed.code.toLowerCase(),
+        title: parsed.title,
+        subtitle: parsed.subtitle ?? null,
+        sortOrder: parsed.sortOrder,
+        isActive: parsed.isActive,
+        totalMarks: parsed.totalMarks,
+        contentMax: parsed.contentMax ?? null,
+        languageMax: parsed.languageMax ?? null,
+        questionRange: parsed.questionRange ?? null,
+        attachPdfToEvaluator: parsed.attachPdfToEvaluator,
+        prompts: parsed.prompts as unknown as Prisma.InputJsonValue
+      }
+    });
+    appCache.delPrefix('paper-grader:');
+    return toPromptExerciseView(updated);
+  } catch (err) {
+    if (isPrismaRecordNotFound(err)) {
+      throw new HttpError(404, 'Universal prompt exercise not found.', 'NOT_FOUND');
     }
-  });
-  appCache.delPrefix('paper-grader:');
-  return toPromptExerciseView(updated);
+    throw err;
+  }
 }
 
 export async function deleteUniversalPromptExercise(id: string): Promise<{ deleted: true; id: string }> {
-  await prisma.universalPromptExercise.delete({ where: { id } });
+  try {
+    await prisma.universalPromptExercise.delete({ where: { id } });
+  } catch (err) {
+    if (isPrismaRecordNotFound(err)) {
+      throw new HttpError(404, 'Universal prompt exercise not found.', 'NOT_FOUND');
+    }
+    throw err;
+  }
   appCache.delPrefix('paper-grader:');
   return { deleted: true, id };
 }
@@ -1262,8 +1297,10 @@ export async function listReadingMarkSchemes(params: {
   isAdmin?: boolean;
   instructorId?: string | null;
   onlyActive?: boolean;
+  includeSections?: boolean;
 }): Promise<ReadingMarkSchemeView[]> {
   await ensureUniversalPaperSeeded();
+  const includeSections = params.includeSections !== false;
 
   let where: Prisma.ReadingMarkSchemeWhereInput = {};
   const activeFilter = params.onlyActive ? { isActive: true } : {};
@@ -1303,7 +1340,22 @@ export async function listReadingMarkSchemes(params: {
     orderBy: [{ ownerId: 'asc' }, { sortOrder: 'asc' }, { createdAt: 'desc' }]
   });
 
-  return rows.map(toMarkSchemeView);
+  return rows.map((row) => {
+    const view = toMarkSchemeView(row);
+    if (includeSections) return view;
+    // Public/student view: keep only non-sensitive section shells (code/title/max marks) so clients can
+    // still classify Reading vs Listening schemes; NEVER expose questions, acceptedAnswers or markingGuidance.
+    return {
+      ...view,
+      sections: view.sections.map((sec) => ({
+        exerciseCode: sec.exerciseCode,
+        title: sec.title,
+        textTitle: sec.textTitle,
+        maxMarks: sec.maxMarks,
+        questions: []
+      }))
+    };
+  });
 }
 
 export async function getReadingMarkSchemeById(id: string): Promise<ReadingMarkSchemeView | null> {
@@ -1446,14 +1498,56 @@ export async function deleteReadingMarkScheme(
   return { deleted: true, id };
 }
 
+const MAX_MARK_SCHEME_PDF_BYTES = 20 * 1024 * 1024;
+const MAX_MARK_SCHEME_PDF_PAGES = 40;
+
 /**
  * Use the Vision AI model to parse an uploaded Oxford AQA 9280/R (Reading) or
  * 9280/L (Listening) Mark Scheme PDF into structured sections & questions.
  */
 export async function extractReadingMarkSchemeFromPdf(
   pdfBuffer: Buffer,
-  fileName: string
+  fileName: string,
+  options?: { actorUser?: User | null }
 ): Promise<UpsertReadingMarkScheme> {
+  if (!pdfBuffer || pdfBuffer.byteLength === 0) {
+    throw new HttpError(400, 'Please upload a non-empty Mark Scheme PDF.', 'EMPTY_PDF');
+  }
+  if (pdfBuffer.byteLength > MAX_MARK_SCHEME_PDF_BYTES) {
+    throw new HttpError(400, 'Uploaded PDF exceeds the 20 MB size limit.', 'PDF_TOO_LARGE');
+  }
+
+  let pdfDoc: PDFDocument;
+  try {
+    pdfDoc = await PDFDocument.load(pdfBuffer, { ignoreEncryption: true });
+  } catch {
+    throw new HttpError(
+      400,
+      'Unable to read uploaded PDF. Ensure the file is a valid PDF document.',
+      'INVALID_PDF'
+    );
+  }
+  if (pdfDoc.isEncrypted) {
+    throw new HttpError(
+      400,
+      'Uploaded PDF is password-protected or encrypted. Please upload an unlocked PDF copy.',
+      'ENCRYPTED_PDF'
+    );
+  }
+  const pageCount = pdfDoc.getPageCount();
+  if (pageCount < 1 || pageCount > MAX_MARK_SCHEME_PDF_PAGES) {
+    throw new HttpError(
+      400,
+      `Uploaded PDF has ${pageCount} pages. Supported range is 1 to ${MAX_MARK_SCHEME_PDF_PAGES} pages.`,
+      'INVALID_PAGE_COUNT'
+    );
+  }
+
+  const actorUser = options?.actorUser ?? null;
+  if (actorUser) {
+    await checkCreditEligibility(actorUser, null);
+  }
+
   const prompt = [
     'You are an Oxford AQA International GCSE ESL (9280/R Reading and 9280/L Listening) Mark Scheme parser.',
     'Detect whether the PDF is a Listening paper (9280/L -> Tasks 1–5, exerciseCode "task1".."task5", ~40 marks, including sub-questions like "01.1") OR a Reading paper (9280/R -> Texts 1–4, exerciseCode "ex1".."ex4", ~60 marks).',
@@ -1486,24 +1580,80 @@ export async function extractReadingMarkSchemeFromPdf(
     '}'
   ].join('\n');
 
-  const response = await invokeAiModel({
-    taskType: 'vision',
-    operationName: 'Extract Paper Mark Scheme',
-    systemPrompt:
-      'Extract Reading (9280/R) and Listening (9280/L) Mark Schemes accurately into clean JSON. Preserve every accepted answer option, phonetic spelling note, synonym, and partial-mark instruction.',
-    userPrompt: prompt,
-    files: [
-      {
-        base64: pdfBuffer.toString('base64'),
-        mimeType: 'application/pdf',
-        filename: fileName || 'mark-scheme.pdf'
-      }
-    ],
-    temperature: 0.1,
-    maxOutputTokens: 8192
-  });
+  let provider = '';
+  let model = '';
+  let promptTokens = 0;
+  let completionTokens = 0;
+  let totalTokens = 0;
+  let parsedJson: Record<string, unknown> | null = null;
 
-  const parsedJson = extractAndParseJson(response.text, response.provider, response.model);
+  try {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const response = await invokeAiModel({
+        taskType: 'vision',
+        operationName: 'Extract Paper Mark Scheme',
+        systemPrompt:
+          'Extract Reading (9280/R) and Listening (9280/L) Mark Schemes accurately into clean JSON. Preserve every accepted answer option, phonetic spelling note, synonym, and partial-mark instruction.',
+        userPrompt:
+          attempt === 0
+            ? prompt
+            : `${prompt}\n\nCRITICAL: Return ONLY one valid RFC-8259 JSON object with properly escaped strings and no markdown code fences.`,
+        files: [
+          {
+            base64: pdfBuffer.toString('base64'),
+            mimeType: 'application/pdf',
+            filename: fileName || 'mark-scheme.pdf'
+          }
+        ],
+        temperature: attempt === 0 ? 0.1 : 0,
+        maxOutputTokens: 8192
+      });
+
+      provider = response.provider;
+      model = response.model;
+      promptTokens += response.usage.promptTokens ?? 0;
+      completionTokens += response.usage.completionTokens ?? 0;
+      totalTokens += response.usage.totalTokens ?? 0;
+
+      try {
+        parsedJson = extractAndParseJson(response.text, response.provider, response.model);
+        break;
+      } catch (parseErr) {
+        const isRetryable =
+          parseErr instanceof AiServiceError &&
+          (parseErr.code === 'INVALID_AI_JSON' || parseErr.code === 'EMPTY_AI_RESPONSE');
+        if (!isRetryable || attempt === 1) {
+          throw parseErr;
+        }
+        logger.warn(
+          { provider: response.provider, model: response.model },
+          '[MarkSchemeExtract] Invalid AI JSON on first attempt; retrying once'
+        );
+      }
+    }
+  } finally {
+    if (actorUser && (totalTokens > 0 || promptTokens > 0 || completionTokens > 0)) {
+      try {
+        await deductCreditsForAiUsage({
+          studentUser: actorUser,
+          directBilledUserId: actorUser.id,
+          submissionId: null,
+          provider: provider || 'openrouter',
+          model: model || 'unknown',
+          promptTokens: promptTokens > 0 ? promptTokens : null,
+          completionTokens: completionTokens > 0 ? completionTokens : null,
+          tokensUsed: totalTokens > 0 ? totalTokens : promptTokens + completionTokens,
+          operation: 'mark_scheme_extract'
+        });
+      } catch (billingErr) {
+        logger.warn(
+          { err: billingErr, userId: actorUser.id },
+          '[MarkSchemeExtract] Credit deduction failed'
+        );
+      }
+    }
+  }
+
   const validated = UpsertReadingMarkSchemeSchema.safeParse(parsedJson);
   if (!validated.success) {
     logger.warn({ issues: validated.error.issues }, 'Mark scheme extraction schema mismatch');

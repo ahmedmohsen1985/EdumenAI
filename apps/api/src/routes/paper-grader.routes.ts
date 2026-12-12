@@ -97,13 +97,14 @@ router.get('/config/:skill', async (req: Request, res: Response, next: NextFunct
         : null;
 
     const [exercises, markSchemes] = await Promise.all([
-      listUniversalPromptExercises(skill, { onlyActive: true }),
+      listUniversalPromptExercises(skill, { onlyActive: true, includePrompts: false }),
       skill === 'READING' || skill === 'LISTENING'
         ? listReadingMarkSchemes({
             viewerUser: authUser ?? null,
             isAdmin,
             instructorId,
-            onlyActive: true
+            onlyActive: true,
+            includeSections: false
           })
         : Promise.resolve([])
     ]);
@@ -112,7 +113,7 @@ router.get('/config/:skill', async (req: Request, res: Response, next: NextFunct
       success: true,
       data: {
         skill,
-        exercises,
+        exercises: exercises.map((ex) => ({ ...ex, prompts: [] })),
         markSchemes
       }
     });
@@ -467,12 +468,14 @@ router.post(
   singlePdfUpload('pdf'),
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
+      const authUser = res.locals.authUser as User;
       if (!req.file?.buffer) {
         throw new HttpError(400, 'Please upload a Reading or Listening Mark Scheme PDF.', 'PDF_REQUIRED');
       }
       const data = await extractReadingMarkSchemeFromPdf(
         req.file.buffer,
-        req.file.originalname || 'mark-scheme.pdf'
+        req.file.originalname || 'mark-scheme.pdf',
+        { actorUser: authUser }
       );
       res.json({ success: true, data });
     } catch (err) {

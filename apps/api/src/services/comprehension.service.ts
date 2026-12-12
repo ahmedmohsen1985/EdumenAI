@@ -14,6 +14,7 @@ import {
   type PromptEntry,
   type TemplateConfig
 } from '@edumenai/shared';
+import { extractAndParseJson } from '../ai-gateway/evaluation.pipeline.js';
 import { invokeAiModel, type AiUsageMetrics } from '../ai-gateway/index.js';
 import { logger } from '../lib/logger.js';
 import { prisma, TX_OPTIONS } from '../lib/prisma.js';
@@ -24,6 +25,9 @@ import { recordReportCreditCharge } from './submission.service.js';
 import { dispatchReportToTelegramById } from './report-telegram-dispatch.service.js';
 
 export const MAX_INFERENCE_TRIES = 2;
+
+/** In-flight guard per (submissionId, questionId) so double-clicks cannot double-charge or bypass MAX tries. */
+const inflightRetryKeys = new Set<string>();
 
 export const EXAMINER_FRAMEWORK = `# EDUMENAI — OXFORD AQA IGCSE ESL (9280) EXAMINER FRAMEWORK
 
@@ -90,12 +94,8 @@ export function scrubExplain(fb: string, ban: string, studentAns: string): strin
   const stu = String(studentAns || '').toLowerCase();
   const sentences = fb.match(/[^.?!]+[.?!]+["'’]?\s*|[^.?!]+$/g) || [fb];
   const kept = sentences.filter((sentence) => {
-    const quoteMatches = [...sentence.matchAll(/['"‘“]([^'"’”]+)['"’”]/g)].map((m) =>
-      (m[1] ?? '').toLowerCase().replace(/[.,!?]+$/, '').trim()
-    );
-    if (quoteMatches.some((q) => q.length > 2 && stu.includes(q))) {
-      return true;
-    }
+    // Always run the leak ban on the text OUTSIDE quotation marks, regardless of whether the
+    // feedback quotes the student's own words (quoted student words are legitimately allowed).
     const stripped = sentence.replace(/['"‘“]([^'"’”]+)['"’”]/g, ' ');
     const match = stripped.match(rx);
     if (!match) {
@@ -197,6 +197,11 @@ export function extractComprehensionSections(
     if (parsed.success) {
       sections.push(parsed.data);
       fallbackNumber += 1;
+    } else {
+      logger.warn(
+        { blockId: block.id, issues: parsed.error.issues.slice(0, 5) },
+        '[Comprehension] comprehension_section block failed schema validation and was skipped'
+      );
     }
   }
 
@@ -420,26 +425,57 @@ function buildRetryUserMessage(
   return lines.join('\n');
 }
 
-function extractExaminerItemsMap(rawText: string): Record<string, RawExaminerItem> | null {
-  const cleaned = String(rawText || '').replace(/```json|```/gi, '');
-  const start = cleaned.indexOf('{');
-  const end = cleaned.lastIndexOf('}');
-  if (start < 0 || end < start) return null;
+function normalizeItemId(id: unknown): string {
+  return String(id ?? '').trim().toLowerCase();
+}
 
+/** Case-insensitive examiner item lookup (the map keys are stored lower-cased). */
+function getExaminerItem(
+  byId: Record<string, RawExaminerItem>,
+  id: string
+): RawExaminerItem | undefined {
+  return byId[normalizeItemId(id)];
+}
+
+function extractExaminerItemsMap(
+  rawText: string,
+  provider = 'unknown',
+  model = 'unknown'
+): Record<string, RawExaminerItem> | null {
   try {
-    const parsed = JSON.parse(cleaned.slice(start, end + 1)) as { items?: unknown };
+    const parsed = extractAndParseJson(rawText, provider, model) as { items?: unknown };
     if (!parsed || !Array.isArray(parsed.items)) return null;
     const byId: Record<string, RawExaminerItem> = {};
     for (const item of parsed.items) {
       if (item && typeof item === 'object' && 'id' in item && typeof (item as RawExaminerItem).id === 'string') {
         const typed = item as RawExaminerItem;
-        byId[String(typed.id)] = typed;
+        byId[normalizeItemId(typed.id)] = typed;
       }
     }
     return byId;
   } catch {
     return null;
   }
+}
+
+function normalizeChoiceLabel(value: unknown): string {
+  return String(value ?? '').trim().toUpperCase();
+}
+
+function normalizePickSelection(raw: unknown): string[] {
+  const list = Array.isArray(raw)
+    ? raw.map((s) => normalizeChoiceLabel(s))
+    : typeof raw === 'string'
+      ? raw.split(',').map((s) => normalizeChoiceLabel(s))
+      : [];
+  return [...new Set(list.filter(Boolean))].sort();
+}
+
+function findWhyReason(why: Record<string, string> | undefined, label: string): string | undefined {
+  if (!why) return undefined;
+  if (why[label]) return why[label];
+  const key = Object.keys(why).find((k) => normalizeChoiceLabel(k) === label);
+  return key ? why[key] : undefined;
 }
 
 function computeBoxMark(q: ComprehensionQuestion, item: RawExaminerItem | undefined): number | null {
@@ -477,7 +513,7 @@ function applyInitialBoxes(
       continue;
     }
 
-    const item = byId[boxId];
+    const item = getExaminerItem(byId, boxId);
     const mk = computeBoxMark(q, item);
     if (mk === null) {
       boxes.push({
@@ -713,7 +749,7 @@ function buildMarkingReportForStorage(params: {
       content: Math.min(params.examMark, safeTotal),
       content_max: safeTotal,
       language: 0,
-      language_max: 1,
+      language_max: 0,
       total: Math.min(params.examMark, safeTotal),
       total_max: safeTotal
     },
@@ -802,6 +838,20 @@ export async function submitInteractiveComprehension(params: {
     resolvedInstructorId = params.explicitInstructorId.trim();
   }
 
+  // Validate deterministic pick limits BEFORE any AI call so invalid payloads never burn tokens.
+  for (const { question: q } of allEntries) {
+    if (q.type !== 'pick') continue;
+    const chosen = normalizePickSelection(params.answers[q.id]);
+    const maxNeed = q.need ?? q.marks;
+    if (chosen.length > maxNeed) {
+      throw new HttpError(
+        400,
+        `Question ${q.num} allows at most ${maxNeed} selection${maxNeed === 1 ? '' : 's'}.`,
+        'TOO_MANY_SELECTIONS'
+      );
+    }
+  }
+
   const { userMessage, aiBoxCount } = buildInitialUserMessage(sections, params.answers);
   const hasNonEmptyAiAnswer = allEntries.some(({ question: q }) => {
     if (q.type !== 'explain' && q.type !== 'written') return false;
@@ -866,7 +916,7 @@ export async function submitInteractiveComprehension(params: {
           latencyMs: (aiUsage.latencyMs ?? 0) + (aiResult.usage.latencyMs ?? 0)
         };
 
-        const extracted = extractExaminerItemsMap(aiResult.text);
+        const extracted = extractExaminerItemsMap(aiResult.text, aiResult.provider, aiResult.model);
         if (extracted) {
           parsedItems = extracted;
         } else {
@@ -914,37 +964,25 @@ export async function submitInteractiveComprehension(params: {
 
     if (q.type === 'mcq') {
       const raw = params.answers[q.id];
-      const rawAns = typeof raw === 'string' ? raw.trim() : '';
-      const expected = typeof q.answer === 'string' ? q.answer.trim() : '';
+      const rawAns = normalizeChoiceLabel(typeof raw === 'string' ? raw : '');
+      const expected = normalizeChoiceLabel(typeof q.answer === 'string' ? q.answer : '');
       history = [rawAns];
       deterministicEarned = expected && rawAns === expected ? q.marks : 0;
-      why = q.why && rawAns && q.why[rawAns] ? [`${rawAns}: ${q.why[rawAns]}`] : [];
+      const whyReason = rawAns ? findWhyReason(q.why, rawAns) : undefined;
+      why = whyReason ? [`${rawAns}: ${whyReason}`] : [];
       reveal = q.reveal ?? '';
     } else if (q.type === 'pick') {
-      const raw = params.answers[q.id];
-      const chosen = Array.isArray(raw)
-        ? [...new Set(raw.map((s) => String(s).trim()).filter(Boolean))].sort()
-        : typeof raw === 'string'
-          ? [...new Set(raw.split(',').map((s) => s.trim()).filter(Boolean))].sort()
-          : [];
-      const maxNeed = q.need ?? q.marks;
-      if (chosen.length > maxNeed) {
-        throw new HttpError(
-          400,
-          `Question ${q.num} allows at most ${maxNeed} selection${maxNeed === 1 ? '' : 's'}.`,
-          'TOO_MANY_SELECTIONS'
-        );
-      }
+      const chosen = normalizePickSelection(params.answers[q.id]);
       const expectedList = Array.isArray(q.answer)
-        ? q.answer.map((s) => s.trim())
+        ? q.answer.map((s) => normalizeChoiceLabel(s))
         : typeof q.answer === 'string'
-          ? [q.answer.trim()]
+          ? [normalizeChoiceLabel(q.answer)]
           : [];
       history = [chosen.join(',')];
       deterministicEarned = Math.min(q.marks, chosen.filter((l) => expectedList.includes(l)).length);
       why = chosen
-        .filter((l) => !expectedList.includes(l) && q.why && q.why[l])
-        .map((l) => `${l}: ${q.why![l]}`);
+        .filter((l) => !expectedList.includes(l) && findWhyReason(q.why, l))
+        .map((l) => `${l}: ${findWhyReason(q.why, l)}`);
       reveal = q.reveal ?? '';
     } else {
       boxes = applyInitialBoxes(q, aiItemsById, params.answers);
@@ -1204,6 +1242,30 @@ export async function retryInteractiveInference(params: {
   user: User | null;
   isAdminAuthorized: boolean;
 }): Promise<InteractiveAttemptResponse> {
+  const inflightKey = `${params.submissionId}:${params.questionId}`;
+  if (inflightRetryKeys.has(inflightKey)) {
+    throw new HttpError(
+      409,
+      'A correction for this question is already being checked. Please wait for the result.',
+      'RETRY_IN_PROGRESS'
+    );
+  }
+  inflightRetryKeys.add(inflightKey);
+  try {
+    return await retryInteractiveInferenceLocked(params);
+  } finally {
+    inflightRetryKeys.delete(inflightKey);
+  }
+}
+
+async function retryInteractiveInferenceLocked(params: {
+  exerciseCode: string;
+  submissionId: string;
+  questionId: string;
+  answer: string;
+  user: User | null;
+  isAdminAuthorized: boolean;
+}): Promise<InteractiveAttemptResponse> {
   const ctx = await loadInteractiveSubmissionContext({
     exerciseCode: params.exerciseCode,
     submissionId: params.submissionId,
@@ -1274,19 +1336,83 @@ export async function retryInteractiveInference(params: {
     'evaluation'
   );
 
-  const aiResult = await invokeAiModel({
-    taskType: 'evaluation',
-    operationName: `InteractiveComprehensionRetry:${params.exerciseCode}:${params.questionId}`,
-    systemPrompt,
-    userPrompt: retryMessage,
-    temperature: 0,
-    maxOutputTokens: 1500,
-    routeOverride
-  });
+  const aiUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
+  let aiProvider = '';
+  let aiModel = '';
+  let item: RawExaminerItem | undefined;
+  let rawMark: number | null = null;
 
-  const parsedMap = extractExaminerItemsMap(aiResult.text);
-  const item = parsedMap ? (parsedMap[q.id] ?? Object.values(parsedMap)[0]) : undefined;
-  const rawMark = computeBoxMark(q, item);
+  try {
+    for (let attempt = 0; attempt < 2 && rawMark === null; attempt += 1) {
+      const aiResult = await invokeAiModel({
+        taskType: 'evaluation',
+        operationName: `InteractiveComprehensionRetry:${params.exerciseCode}:${params.questionId}`,
+        systemPrompt,
+        userPrompt: retryMessage,
+        temperature: 0,
+        maxOutputTokens: attempt === 0 ? 1500 : 3000,
+        routeOverride
+      });
+
+      aiProvider = aiResult.provider;
+      aiModel = aiResult.model;
+      aiUsage.promptTokens += aiResult.usage.promptTokens ?? 0;
+      aiUsage.completionTokens += aiResult.usage.completionTokens ?? 0;
+      aiUsage.totalTokens += aiResult.usage.totalTokens ?? 0;
+
+      const parsedMap = extractExaminerItemsMap(aiResult.text, aiResult.provider, aiResult.model);
+      const candidate = parsedMap
+        ? (getExaminerItem(parsedMap, q.id) ?? Object.values(parsedMap)[0])
+        : undefined;
+      const candidateMark = computeBoxMark(q, candidate);
+      if (candidateMark !== null) {
+        item = candidate;
+        rawMark = candidateMark;
+      } else {
+        logger.warn(
+          { submissionId: params.submissionId, questionId: params.questionId, attempt },
+          '[Comprehension] Retry examiner response unreadable; retrying once if attempts remain'
+        );
+      }
+    }
+  } finally {
+    // Bill all consumed tokens (including failed/unreadable attempts) and add them to the report's running total.
+    if (
+      !ctx.submission.isPreview &&
+      params.user &&
+      aiProvider &&
+      (aiUsage.totalTokens > 0 || aiUsage.promptTokens > 0 || aiUsage.completionTokens > 0)
+    ) {
+      try {
+        const deduction = await deductCreditsForAiUsage({
+          studentUser: params.user,
+          instructorId: ctx.submission.instructorId ?? ctx.submission.exercise.ownerId,
+          submissionId: ctx.submission.id,
+          provider: aiProvider,
+          model: aiModel,
+          promptTokens: aiUsage.promptTokens,
+          completionTokens: aiUsage.completionTokens,
+          tokensUsed: aiUsage.totalTokens,
+          operation: 'evaluation'
+        });
+        if (ctx.submission.report?.id) {
+          const priorCredits = Number(ctx.submission.report.creditsCharged ?? 0);
+          const priorCost = Number(ctx.submission.report.estimatedCostUsd ?? 0);
+          const nextCost = priorCost + (deduction.estimatedCostUsd ?? 0);
+          await recordReportCreditCharge(
+            ctx.submission.report.id,
+            priorCredits + deduction.creditsDeducted,
+            nextCost > 0 ? Number(nextCost.toFixed(6)) : null
+          );
+        }
+      } catch (billingErr: unknown) {
+        logger.warn(
+          { err: billingErr, submissionId: ctx.submission.id, questionId: params.questionId },
+          'Failed to deduct credits for interactive retry'
+        );
+      }
+    }
+  }
 
   if (rawMark === null) {
     throw new HttpError(
@@ -1359,29 +1485,64 @@ export async function retryInteractiveInference(params: {
     ...(shouldRevealAnswers && q.model ? { modelAnswer: q.model } : {})
   };
 
-  const nextQuestionStates: Record<string, InteractiveQuestionState> = {
-    ...ctx.questionStates,
-    [q.id]: updatedQuestionState
-  };
+  const commitResult = await prisma.$transaction(async (tx) => {
+    // Serialize concurrent retries / finish on the same attempt row.
+    await tx.$queryRaw`SELECT id FROM "InteractiveAttemptState" WHERE "submissionId" = ${params.submissionId} FOR UPDATE`;
 
-  const { openInferenceCount } = computeSummaryCounts(nextQuestionStates);
-  const nextStage: 'correcting' | 'finished' = openInferenceCount === 0 ? 'finished' : 'correcting';
+    const fresh = await tx.interactiveAttemptState.findUnique({
+      where: { id: ctx.interactiveState.id }
+    });
+    if (!fresh) {
+      throw new HttpError(404, 'Interactive attempt not found.', 'INTERACTIVE_ATTEMPT_NOT_FOUND');
+    }
+    if (fresh.stage !== 'correcting') {
+      throw new HttpError(400, 'This attempt is already finished.', 'ATTEMPT_ALREADY_FINISHED');
+    }
 
-  const updatedReportData = buildMarkingReportForStorage({
-    examMark: ctx.interactiveState.examMark,
-    totalMarks: ctx.interactiveState.totalMarks,
-    sectionScores: ctx.sectionScores,
-    questionStates: nextQuestionStates,
-    sections: ctx.sections,
-    skill: ctx.interactiveState.skill
-  });
+    const freshStates = (fresh.questionStates ?? {}) as unknown as Record<
+      string,
+      InteractiveQuestionState
+    >;
+    const freshQ = freshStates[q.id];
+    if (
+      !freshQ ||
+      freshQ.status !== 'open' ||
+      freshQ.tries >= freshQ.maxTries ||
+      freshQ.tries !== qState.tries
+    ) {
+      throw new HttpError(
+        409,
+        'This question changed while your correction was being checked. Please refresh and try again.',
+        'RETRY_STATE_CONFLICT'
+      );
+    }
 
-  await prisma.$transaction(async (tx) => {
+    // Merge ONLY this question into the freshly locked row so concurrent retries on other questions survive.
+    const mergedQuestionStates: Record<string, InteractiveQuestionState> = {
+      ...freshStates,
+      [q.id]: updatedQuestionState
+    };
+    const freshSectionScores = (fresh.sectionScores ?? {}) as unknown as Record<
+      string,
+      InteractiveSectionScore
+    >;
+    const mergedOpenCount = computeSummaryCounts(mergedQuestionStates).openInferenceCount;
+    const mergedStage: 'correcting' | 'finished' = mergedOpenCount === 0 ? 'finished' : 'correcting';
+
+    const mergedReportData = buildMarkingReportForStorage({
+      examMark: fresh.examMark,
+      totalMarks: fresh.totalMarks,
+      sectionScores: freshSectionScores,
+      questionStates: mergedQuestionStates,
+      sections: ctx.sections,
+      skill: fresh.skill
+    });
+
     await tx.interactiveAttemptState.update({
-      where: { id: ctx.interactiveState.id },
+      where: { id: fresh.id },
       data: {
-        stage: nextStage,
-        questionStates: nextQuestionStates as unknown as Prisma.InputJsonValue
+        stage: mergedStage,
+        questionStates: mergedQuestionStates as unknown as Prisma.InputJsonValue
       }
     });
 
@@ -1389,34 +1550,23 @@ export async function retryInteractiveInference(params: {
       await tx.evaluationReport.update({
         where: { id: ctx.submission.report.id },
         data: {
-          justification: updatedReportData.justification as unknown as Prisma.InputJsonValue,
-          contentFeedback: updatedReportData.content_feedback as unknown as Prisma.InputJsonValue,
-          correctedVersion: updatedReportData.corrected_version
+          justification: mergedReportData.justification as unknown as Prisma.InputJsonValue,
+          contentFeedback: mergedReportData.content_feedback as unknown as Prisma.InputJsonValue,
+          correctedVersion: mergedReportData.corrected_version
         }
       });
     }
+
+    return {
+      stage: mergedStage,
+      questionStates: mergedQuestionStates,
+      sectionScores: freshSectionScores,
+      examMark: fresh.examMark,
+      totalMarks: fresh.totalMarks
+    };
   }, TX_OPTIONS);
 
-  if (!ctx.submission.isPreview && params.user) {
-    try {
-      await deductCreditsForAiUsage({
-        studentUser: params.user,
-        instructorId: ctx.submission.instructorId ?? ctx.submission.exercise.ownerId,
-        submissionId: ctx.submission.id,
-        provider: aiResult.provider,
-        model: aiResult.model,
-        promptTokens: aiResult.usage.promptTokens,
-        completionTokens: aiResult.usage.completionTokens,
-        tokensUsed: aiResult.usage.totalTokens ?? 0,
-        operation: 'evaluation'
-      });
-    } catch (billingErr: unknown) {
-      logger.warn(
-        { err: billingErr, submissionId: ctx.submission.id, questionId: params.questionId },
-        'Failed to deduct credits for interactive retry'
-      );
-    }
-  }
+  const nextStage = commitResult.stage;
 
   if (nextStage === 'finished' && !ctx.submission.isPreview && examinerConfig.enableTelegramSend && ctx.submission.report?.id) {
     triggerInteractiveTelegramPdfDispatch(ctx.submission.report.id);
@@ -1427,10 +1577,10 @@ export async function retryInteractiveInference(params: {
     reportId: ctx.submission.report?.id ?? null,
     stage: nextStage,
     skill: ctx.interactiveState.skill,
-    examMark: ctx.interactiveState.examMark,
-    totalMarks: ctx.interactiveState.totalMarks,
-    sectionScores: ctx.sectionScores,
-    questionStates: nextQuestionStates,
+    examMark: commitResult.examMark,
+    totalMarks: commitResult.totalMarks,
+    sectionScores: commitResult.sectionScores,
+    questionStates: commitResult.questionStates,
     sections: ctx.sections
   });
 }

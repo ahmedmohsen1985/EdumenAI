@@ -52,6 +52,18 @@ export const UpsertUniversalPromptExerciseSchema = z.object({
   questionRange: z.string().trim().max(64).nullable().optional(),
   attachPdfToEvaluator: z.boolean().default(false),
   prompts: z.array(UniversalPromptSlotSchema).min(1)
+}).superRefine((data, ctx) => {
+  if (
+    typeof data.contentMax === 'number' &&
+    typeof data.languageMax === 'number' &&
+    data.contentMax + data.languageMax > data.totalMarks
+  ) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['totalMarks'],
+      message: 'contentMax + languageMax cannot exceed totalMarks.'
+    });
+  }
 });
 export type UpsertUniversalPromptExercise = z.infer<typeof UpsertUniversalPromptExerciseSchema>;
 

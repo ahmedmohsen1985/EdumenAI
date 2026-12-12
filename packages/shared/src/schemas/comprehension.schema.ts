@@ -146,7 +146,14 @@ export const InteractiveSectionScoreSchema = z.object({
 export type InteractiveSectionScore = z.infer<typeof InteractiveSectionScoreSchema>;
 
 export const SubmitInteractiveRequestSchema = z.object({
-  answers: z.record(z.union([z.string(), z.array(z.string())])),
+  answers: z
+    .record(
+      z.string().max(120),
+      z.union([z.string().max(2000), z.array(z.string().max(2000)).max(20)])
+    )
+    .refine((obj) => Object.keys(obj).length <= 100, {
+      message: 'Too many answer entries submitted (maximum 100).'
+    }),
   instructorId: z.string().min(1).nullable().optional(),
   integrityLog: IntegrityLogSchema.optional(),
   isPreview: z.boolean().optional()
@@ -154,9 +161,9 @@ export const SubmitInteractiveRequestSchema = z.object({
 export type SubmitInteractiveRequest = z.infer<typeof SubmitInteractiveRequestSchema>;
 
 export const RetryInteractiveRequestSchema = z.object({
-  submissionId: z.string().min(1),
-  questionId: z.string().min(1),
-  answer: z.string()
+  submissionId: z.string().min(1).max(128),
+  questionId: z.string().min(1).max(128),
+  answer: z.string().max(2000)
 });
 export type RetryInteractiveRequest = z.infer<typeof RetryInteractiveRequestSchema>;
 

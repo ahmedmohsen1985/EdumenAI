@@ -17,6 +17,23 @@ import { prisma, TX_OPTIONS } from '../lib/prisma.js';
 import { HttpError } from './exercise.service.js';
 
 const KB_CACHE_PREFIX = 'assistant:kb:';
+const KB_COMPILED_CACHE_PREFIX = 'assistant:kb:compiled:';
+
+interface CompiledKeywordMatcher {
+  kw: string;
+  isMultiWord: boolean;
+  regex: RegExp;
+}
+
+interface CompiledKnowledgeEntry {
+  entry: AssistantKnowledgeEntry;
+  isWritingEntry: boolean;
+  codeRegex: RegExp | null;
+  entrySessionCodeLower: string;
+  keywordsLowerSet: Set<string>;
+  titleRegex: RegExp | null;
+  compiledKeywords: CompiledKeywordMatcher[];
+}
 
 const GENERIC_STOP_KEYWORDS = new Set([
   'reading',
@@ -81,11 +98,50 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function containsWholePhrase(haystack: string, phrase: string): boolean {
+function buildWholePhraseRegex(phrase: string): RegExp | null {
   const clean = phrase.trim().toLowerCase();
-  if (!clean) return false;
-  const pattern = new RegExp(`(^|[^a-z0-9])${escapeRegExp(clean)}(?=$|[^a-z0-9])`, 'i');
-  return pattern.test(haystack);
+  if (!clean) return null;
+  return new RegExp(`(^|[^a-z0-9])${escapeRegExp(clean)}(?=$|[^a-z0-9])`, 'i');
+}
+
+function compileKnowledgeEntry(entry: AssistantKnowledgeEntry): CompiledKnowledgeEntry {
+  const isWritingEntry = entry.category.startsWith('writing_');
+  const codeRegex = buildWholePhraseRegex(entry.code);
+  const entrySessionCodeLower = entry.code.replace(/^(?:R-|L-|INF-)/i, '').toLowerCase();
+  const keywordsLowerSet = new Set(entry.keywords.map((kw) => kw.trim().toLowerCase()).filter(Boolean));
+
+  const cleanTitle = entry.title.replace(/\[[^\]]+\]/g, '').trim().toLowerCase();
+  const titleRegex =
+    cleanTitle.length >= 6 && cleanTitle.includes(' ') ? buildWholePhraseRegex(cleanTitle) : null;
+
+  const minKwLen = isWritingEntry ? 3 : 4;
+  const compiledKeywords: CompiledKeywordMatcher[] = [];
+  for (const rawKw of entry.keywords) {
+    const kw = rawKw.trim().toLowerCase();
+    if (kw.length < minKwLen) continue;
+    if (GENERIC_STOP_KEYWORDS.has(kw) && !(isWritingEntry && kw === 'email')) continue;
+    // Skip bare session aliases here since step 2 handles skill-aware session scoring
+    if (/^(?:spec(?:imen)?|may|jun(?:e)?|nov(?:ember)?)\s*(?:18|19|20|21|22|23|24|25|26|20\d{2})$/i.test(kw)) {
+      continue;
+    }
+    if (/^(?:[rl]-)?(?:spec|may|jun|nov)\d{2}$/i.test(kw)) {
+      continue;
+    }
+    const regex = buildWholePhraseRegex(kw);
+    if (regex) {
+      compiledKeywords.push({ kw, isMultiWord: kw.includes(' '), regex });
+    }
+  }
+
+  return {
+    entry,
+    isWritingEntry,
+    codeRegex,
+    entrySessionCodeLower,
+    keywordsLowerSet,
+    titleRegex,
+    compiledKeywords
+  };
 }
 
 function extractSessionCodes(text: string): string[] {
@@ -186,6 +242,15 @@ async function getRawEntriesCached(profileId: string): Promise<AssistantKnowledg
       orderBy: [{ sortOrder: 'asc' }, { code: 'asc' }]
     });
     return rows.map(toKnowledgeView);
+  });
+}
+
+async function getCompiledEnabledEntriesCached(
+  profileId: string
+): Promise<CompiledKnowledgeEntry[]> {
+  return appCache.getOrSet(`${KB_COMPILED_CACHE_PREFIX}${profileId}`, async () => {
+    const entries = await getRawEntriesCached(profileId);
+    return entries.filter((e) => e.isEnabled).map(compileKnowledgeEntry);
   });
 }
 
@@ -362,16 +427,15 @@ export async function retrieveAssistantKnowledge(
   profileId: string,
   messages: readonly AssistantChatMessage[]
 ): Promise<RetrievedKnowledgeResult> {
-  let entries: AssistantKnowledgeEntry[];
+  let compiledEntries: CompiledKnowledgeEntry[];
   try {
-    entries = await getRawEntriesCached(profileId);
+    compiledEntries = await getCompiledEnabledEntriesCached(profileId);
   } catch (err) {
     logger.warn({ err, profileId }, '[AssistantKB] Failed loading knowledge entries; skipping retrieval');
     return { contextText: null, matchedCodes: [] };
   }
 
-  const enabled = entries.filter((e) => e.isEnabled);
-  if (enabled.length === 0) {
+  if (compiledEntries.length === 0) {
     return { contextText: null, matchedCodes: [] };
   }
 
@@ -399,27 +463,26 @@ export async function retrieveAssistantKnowledge(
       latestText
     ) || /"[^"]{15,}"/.test(latestUserMsg);
 
-  const scored = enabled
-    .map((entry) => {
+  const scored = compiledEntries
+    .map((compiled) => {
+      const { entry, isWritingEntry, codeRegex, entrySessionCodeLower, keywordsLowerSet, titleRegex, compiledKeywords } = compiled;
       let score = 0;
-      const codeLower = entry.code.toLowerCase();
-      const isWritingEntry = entry.category.startsWith('writing_');
 
       // 1. Direct entry code match (e.g. R-Jun22, L-Nov25, W-PILAR, INF-EMOL-SETS)
-      if (containsWholePhrase(latestText, codeLower)) {
-        score += 220;
-      } else if (containsWholePhrase(historyText, codeLower)) {
-        score += 120;
+      if (codeRegex) {
+        if (codeRegex.test(latestText)) {
+          score += 220;
+        } else if (codeRegex.test(historyText)) {
+          score += 120;
+        }
       }
 
       // 2. Exam session matching
       if (sessions.length > 0 && !isWritingEntry) {
-        const entrySessionCode = entry.code.replace(/^(?:R-|L-|INF-)/i, '');
-        const matchedSession = sessions.find(
-          (s) =>
-            s.shortCode.toLowerCase() === entrySessionCode.toLowerCase() ||
-            entry.keywords.some((kw) => kw.toLowerCase() === s.shortCode.toLowerCase())
-        );
+        const matchedSession = sessions.find((s) => {
+          const shortLower = s.shortCode.toLowerCase();
+          return shortLower === entrySessionCodeLower || keywordsLowerSet.has(shortLower);
+        });
 
         if (matchedSession) {
           const base = matchedSession.fromLatest ? 120 : 75;
@@ -452,29 +515,15 @@ export async function retrieveAssistantKnowledge(
       }
 
       // 4. Title phrase match (strip bracket code)
-      const cleanTitle = entry.title.replace(/\[[^\]]+\]/g, '').trim().toLowerCase();
-      if (cleanTitle.length >= 6 && cleanTitle.includes(' ') && containsWholePhrase(latestText, cleanTitle)) {
+      if (titleRegex && titleRegex.test(latestText)) {
         score += 90;
       }
 
-      // 5. Tested words / text titles / topic keywords matching
-      const minKwLen = isWritingEntry ? 3 : 4;
-      for (const rawKw of entry.keywords) {
-        const kw = rawKw.trim().toLowerCase();
-        if (kw.length < minKwLen) continue;
-        if (GENERIC_STOP_KEYWORDS.has(kw) && !(isWritingEntry && kw === 'email')) continue;
-        // Skip bare session aliases here since step 2 handles skill-aware session scoring
-        if (/^(?:spec(?:imen)?|may|jun(?:e)?|nov(?:ember)?)\s*(?:18|19|20|21|22|23|24|25|26|20\d{2})$/i.test(kw)) {
-          continue;
-        }
-        if (/^(?:[rl]-)?(?:spec|may|jun|nov)\d{2}$/i.test(kw)) {
-          continue;
-        }
-
-        const isMultiWord = kw.includes(' ');
-        if (containsWholePhrase(latestText, kw)) {
+      // 5. Tested words / text titles / topic keywords matching (precompiled RegExp)
+      for (const { isMultiWord, regex } of compiledKeywords) {
+        if (regex.test(latestText)) {
           score += isMultiWord ? 95 : 55;
-        } else if ((isMultiWord || isWritingEntry) && containsWholePhrase(historyText, kw)) {
+        } else if ((isMultiWord || isWritingEntry) && regex.test(historyText)) {
           score += isMultiWord ? 35 : 25;
         }
       }
@@ -490,21 +539,30 @@ export async function retrieveAssistantKnowledge(
 
   const MAX_ENTRIES = 3;
   const MAX_CHARS = 42_000;
-  const selected: AssistantKnowledgeEntry[] = [];
+  const ENTRY_HEADER_OVERHEAD = 120;
+  const selected: Array<{ entry: AssistantKnowledgeEntry; content: string }> = [];
   let usedChars = 0;
 
   for (const item of scored) {
     if (selected.length >= MAX_ENTRIES) break;
-    const blockLen = item.entry.content.length + 120;
-    if (selected.length > 0 && usedChars + blockLen > MAX_CHARS) {
-      continue;
+    const remainingBudget = MAX_CHARS - usedChars - ENTRY_HEADER_OVERHEAD;
+    if (remainingBudget <= 0) break;
+
+    if (item.entry.content.length <= remainingBudget) {
+      selected.push({ entry: item.entry, content: item.entry.content });
+      usedChars += item.entry.content.length + ENTRY_HEADER_OVERHEAD;
+    } else if (selected.length === 0) {
+      const truncateNotice = '\n[...truncated to fit context budget]';
+      const maxBody = Math.max(0, remainingBudget - truncateNotice.length);
+      const clampedContent = `${item.entry.content.slice(0, maxBody).trimEnd()}${truncateNotice}`;
+      selected.push({ entry: item.entry, content: clampedContent });
+      usedChars = MAX_CHARS;
+      break;
     }
-    selected.push(item.entry);
-    usedChars += blockLen;
   }
 
   const sections = selected.map(
-    (entry) => `### ${entry.title} [${entry.code}]\n${entry.content}`
+    ({ entry, content }) => `### ${entry.title} [${entry.code}]\n${content}`
   );
 
   const contextText = [
@@ -516,6 +574,6 @@ export async function retrieveAssistantKnowledge(
 
   return {
     contextText,
-    matchedCodes: selected.map((e) => e.code)
+    matchedCodes: selected.map((s) => s.entry.code)
   };
 }

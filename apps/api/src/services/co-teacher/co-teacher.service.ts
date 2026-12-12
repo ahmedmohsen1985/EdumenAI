@@ -12,8 +12,10 @@ import {
   type User
 } from '@prisma/client';
 import {
+  AiProviderIdSchema,
   CO_TEACHER_EXERCISE_META,
   CO_TEACHER_RL_CONCERNS,
+  type AiProviderId,
   type CoTeacherAdminConfigView,
   type CoTeacherExerciseType,
   type CoTeacherExtractView,
@@ -34,6 +36,7 @@ import {
 } from '@edumenai/shared';
 import {
   invokeAiModel,
+  isLengthTruncated,
   type AiChatTurn,
   type AiFilePayload
 } from '../../ai-gateway/index.js';
@@ -41,7 +44,6 @@ import { clampText, sanitizeAssistantReply } from '../../lib/ai-reply-guard.js';
 import { appCache } from '../../lib/cache.js';
 import { logger } from '../../lib/logger.js';
 import { prisma } from '../../lib/prisma.js';
-import { getAudioAssetById } from '../audio-asset.service.js';
 import { checkCreditEligibility, deductCreditsForAiUsage } from '../credits.service.js';
 import { HttpError } from '../exercise.service.js';
 import { createNotification } from '../notification.service.js';
@@ -50,7 +52,10 @@ import {
   sendTelegramDocument,
   sendTelegramMessage
 } from '../telegram.service.js';
-import { retrieveGroundedExtractsBlock } from './co-teacher.bank.js';
+import {
+  CO_TEACHER_EXTRACTS_CACHE_KEY,
+  retrieveGroundedExtractsBlock
+} from './co-teacher.bank.js';
 import {
   buildCoTeacherPdfBuffer,
   buildCoTeacherStructuredPdf,
@@ -86,6 +91,39 @@ import {
 
 const CO_TEACHER_CONFIG_CACHE_KEY = 'co-teacher:config';
 const DEFAULT_SUBJECT_LABEL = 'English as a Second Language - Oxford AQA IGCSE';
+const inFlightSessionLocks = new Set<string>();
+
+async function withSessionLock<T>(sessionId: string, fn: () => Promise<T>): Promise<T> {
+  if (inFlightSessionLocks.has(sessionId)) {
+    throw new HttpError(
+      409,
+      'Another request is already being processed for this session. Please wait a moment.',
+      'SESSION_BUSY'
+    );
+  }
+  inFlightSessionLocks.add(sessionId);
+  try {
+    return await fn();
+  } finally {
+    inFlightSessionLocks.delete(sessionId);
+  }
+}
+
+function parseProviderOverride(raw: string | null | undefined): AiProviderId | null {
+  if (!raw || !raw.trim()) return null;
+  const parsed = AiProviderIdSchema.safeParse(raw.trim().toLowerCase());
+  return parsed.success ? parsed.data : null;
+}
+
+function resolveRouteOverride(
+  providerRaw: string | null | undefined,
+  modelRaw: string | null | undefined
+): { provider: AiProviderId; model: string } | null {
+  const provider = parseProviderOverride(providerRaw);
+  const model = modelRaw?.trim();
+  if (!provider || !model) return null;
+  return { provider, model };
+}
 
 function todayUtcDay(): string {
   const now = new Date();
@@ -193,12 +231,12 @@ function toAdminConfigView(row: CoTeacherConfig | null): CoTeacherAdminConfigVie
     audioTranscriptionPrompt: row.audioTranscriptionPrompt ?? null,
     closingPromptTemplate: row.closingPromptTemplate ?? null,
     writingModuleOverrides: normalizeWritingModuleOverrides(row.writingModuleOverrides),
-    ocrProviderOverride: null,
-    ocrModelOverride: null,
+    ocrProviderOverride: parseProviderOverride(row.ocrProviderOverride),
+    ocrModelOverride: row.ocrModelOverride?.trim() || null,
     rlSystemPromptCore: row.rlSystemPromptCore ?? null,
     rlSummaryPrompt: row.rlSummaryPrompt ?? null,
-    rlProviderOverride: null,
-    rlModelOverride: null,
+    rlProviderOverride: parseProviderOverride(row.rlProviderOverride),
+    rlModelOverride: row.rlModelOverride?.trim() || null,
     rlTelegramTargetIds: normalizeStringArray(row.rlTelegramTargetIds),
     usingDefaultSystemPrompt: !row.systemPromptCore?.trim(),
     usingDefaultTranscriptionPrompt: !row.transcriptionPrompt?.trim(),
@@ -211,22 +249,22 @@ function toAdminConfigView(row: CoTeacherConfig | null): CoTeacherAdminConfigVie
 }
 
 export async function getCoTeacherAdminConfig(): Promise<CoTeacherAdminConfigView> {
-  return appCache.getOrSet(CO_TEACHER_CONFIG_CACHE_KEY, async () => {
-    try {
+  try {
+    return await appCache.getOrSet(CO_TEACHER_CONFIG_CACHE_KEY, async () => {
       const row = await prisma.coTeacherConfig.findUnique({ where: { key: 'default' } });
       return toAdminConfigView(row);
-    } catch (err: unknown) {
-      const code = (err as { code?: string })?.code;
-      if (code === 'P2022' || code === 'P2021') {
-        logger.warn(
-          { code },
-          '[CoTeacher] RL migration columns not yet applied in DB; falling back to default config'
-        );
-        return toAdminConfigView(null);
-      }
-      throw err;
+    });
+  } catch (err: unknown) {
+    const code = (err as { code?: string })?.code;
+    if (code === 'P2022' || code === 'P2021') {
+      logger.warn(
+        { code },
+        '[CoTeacher] RL migration columns not yet applied in DB; using uncached default config'
+      );
+      return toAdminConfigView(null);
     }
-  });
+    throw err;
+  }
 }
 
 export async function getCoTeacherPublicConfig(): Promise<CoTeacherPublicConfigView> {
@@ -256,6 +294,15 @@ export async function updateCoTeacherConfig(
       ? (normalizedModuleOverrides as unknown as Prisma.InputJsonValue)
       : Prisma.JsonNull;
 
+  const ocrProviderOverride =
+    input.ocrProviderOverride !== undefined ? input.ocrProviderOverride ?? null : undefined;
+  const ocrModelOverride =
+    input.ocrModelOverride !== undefined ? input.ocrModelOverride?.trim() || null : undefined;
+  const rlProviderOverride =
+    input.rlProviderOverride !== undefined ? input.rlProviderOverride ?? null : undefined;
+  const rlModelOverride =
+    input.rlModelOverride !== undefined ? input.rlModelOverride?.trim() || null : undefined;
+
   const updated = await prisma.coTeacherConfig.upsert({
     where: { key: 'default' },
     create: {
@@ -275,14 +322,14 @@ export async function updateCoTeacherConfig(
       closingPromptTemplate: input.closingPromptTemplate ?? null,
       writingModuleOverrides:
         normalizedModuleOverrides !== undefined ? moduleOverridesJson : Prisma.JsonNull,
-      ocrProviderOverride: null,
-      ocrModelOverride: null,
+      ocrProviderOverride: ocrProviderOverride ?? null,
+      ocrModelOverride: ocrProviderOverride ? ocrModelOverride ?? null : null,
       rlMaxMessagesPerQuestion: null,
       rlMaxMessagesPerDay: null,
       rlSystemPromptCore: input.rlSystemPromptCore ?? null,
       rlSummaryPrompt: input.rlSummaryPrompt ?? null,
-      rlProviderOverride: null,
-      rlModelOverride: null,
+      rlProviderOverride: rlProviderOverride ?? null,
+      rlModelOverride: rlProviderOverride ? rlModelOverride ?? null : null,
       rlTelegramTargetIds:
         input.rlTelegramTargetIds && input.rlTelegramTargetIds.length > 0
           ? (input.rlTelegramTargetIds as unknown as Prisma.InputJsonValue)
@@ -315,8 +362,10 @@ export async function updateCoTeacherConfig(
       ...(normalizedModuleOverrides !== undefined
         ? { writingModuleOverrides: moduleOverridesJson }
         : {}),
-      ocrProviderOverride: null,
-      ocrModelOverride: null,
+      ...(ocrProviderOverride !== undefined ? { ocrProviderOverride } : {}),
+      ...(ocrModelOverride !== undefined || ocrProviderOverride === null
+        ? { ocrModelOverride: ocrProviderOverride === null ? null : ocrModelOverride ?? null }
+        : {}),
       rlMaxMessagesPerQuestion: null,
       rlMaxMessagesPerDay: null,
       ...(input.rlSystemPromptCore !== undefined
@@ -325,8 +374,10 @@ export async function updateCoTeacherConfig(
       ...(input.rlSummaryPrompt !== undefined
         ? { rlSummaryPrompt: input.rlSummaryPrompt || null }
         : {}),
-      rlProviderOverride: null,
-      rlModelOverride: null,
+      ...(rlProviderOverride !== undefined ? { rlProviderOverride } : {}),
+      ...(rlModelOverride !== undefined || rlProviderOverride === null
+        ? { rlModelOverride: rlProviderOverride === null ? null : rlModelOverride ?? null }
+        : {}),
       ...(input.rlTelegramTargetIds !== undefined
         ? {
             rlTelegramTargetIds: (input.rlTelegramTargetIds ?? []) as unknown as Prisma.InputJsonValue
@@ -513,11 +564,59 @@ function toSessionSummaryView(
   };
 }
 
+const TEACHER_DELIMITER_RE =
+  /(?:^|\n)\s*(?:[-*_]{2,}\s*)?(?:\*\*|__)?={2,}\s*(?:PART\s*2\s*[:\-]?\s*)?TEACHER(?:\s+REPORT|\s+PART)?\s*={2,}(?:\*\*|__)?(?:\s*[-*_]{2,})?\s*(?:\n|$)/i;
+const TEACHER_INLINE_DELIMITER_RE = /={2,}\s*TEACHER\s*={2,}/i;
+const TEACHER_FALLBACK_START_RE =
+  /(?:^|\n)\s*(?:(?:\*\*|__)?PART\s*2\b[^\n]*\n\s*)?(?:[-*•#]+\s*)?(?:\*\*|__)?CLASSIFICATION(?:\*\*|__)?\s*:/i;
+
+function splitClosingSummaryParts(cleaned: string): {
+  studentSummary: string;
+  teacherReportRaw: string;
+} {
+  const blockMatch = TEACHER_DELIMITER_RE.exec(cleaned);
+  if (blockMatch) {
+    return {
+      studentSummary: cleaned.slice(0, blockMatch.index).trim(),
+      teacherReportRaw: cleaned.slice(blockMatch.index + blockMatch[0].length).trim()
+    };
+  }
+
+  const inlineMatch = TEACHER_INLINE_DELIMITER_RE.exec(cleaned);
+  if (inlineMatch) {
+    return {
+      studentSummary: cleaned.slice(0, inlineMatch.index).trim(),
+      teacherReportRaw: cleaned.slice(inlineMatch.index + inlineMatch[0].length).trim()
+    };
+  }
+
+  // Safe fallback: if the delimiter was omitted, detect the teacher report block so it NEVER leaks into studentSummary
+  const fallbackMatch = TEACHER_FALLBACK_START_RE.exec(cleaned);
+  if (fallbackMatch) {
+    const teacherSection = cleaned.slice(fallbackMatch.index).trim();
+    const studentSection = cleaned.slice(0, fallbackMatch.index).trim();
+    return {
+      studentSummary:
+        studentSection ||
+        'Your writing session is complete. Please check with your teacher for your full feedback.',
+      teacherReportRaw: teacherSection
+    };
+  }
+
+  return {
+    studentSummary: cleaned.trim(),
+    teacherReportRaw: ''
+  };
+}
+
 function parseTeacherReportText(raw: string): CoTeacherTeacherReportParsed {
   const getField = (label: string): string => {
-    const re = new RegExp(`^\\s*${label}\\s*:\\s*(.+)$`, 'im');
+    const re = new RegExp(
+      `^\\s*(?:[-*•#]+\\s*)?(?:\\*\\*|__)?${label}(?:\\*\\*|__)?\\s*:\\s*(.+)$`,
+      'im'
+    );
     const m = raw.match(re);
-    return m ? m[1].trim() : '';
+    return m ? m[1].replace(/^\*{1,2}|\*{1,2}$/g, '').trim() : '';
   };
 
   const clsRaw = getField('CLASSIFICATION').toUpperCase();
@@ -610,19 +709,25 @@ async function sendAlertToTeacherChannels(params: {
 
   const chatIds = await resolveTeacherTelegramChatIds(params.instructorId, params.taskTargetIds);
   for (const chatId of chatIds) {
-    await sendTelegramMessage(chatId, params.telegramHtml, 'HTML').catch(() => null);
+    await sendTelegramMessage(chatId, params.telegramHtml, 'HTML').catch((err) => {
+      logger.warn({ err, chatId }, '[CoTeacher] Telegram alert message failed');
+    });
     if (params.pdfBuffer && params.pdfFilename) {
       await sendTelegramDocument(
         chatId,
         params.pdfBuffer,
         params.pdfFilename,
         params.pdfCaption || ''
-      ).catch(() => null);
+      ).catch((err) => {
+        logger.warn({ err, chatId, filename: params.pdfFilename }, '[CoTeacher] Telegram PDF send failed');
+      });
     }
   }
 }
 
-function buildStimulusFilePayload(task: CoTeacherTask): AiFilePayload | null {
+function buildStimulusFilePayload(
+  task: Pick<CoTeacherTask, 'stimulusImageBytes' | 'stimulusImageMime' | 'stimulusKind'>
+): AiFilePayload | null {
   if (!task.stimulusImageBytes || !task.stimulusImageMime) return null;
   return {
     base64: Buffer.from(task.stimulusImageBytes).toString('base64'),
@@ -634,9 +739,22 @@ function buildStimulusFilePayload(task: CoTeacherTask): AiFilePayload | null {
 const MAX_WRITING_HISTORY_TURNS = 24;
 const MAX_WRITING_TURN_CHARS = 12_000;
 
+function appendMergedTurn(turns: AiChatTurn[], next: AiChatTurn): void {
+  const prev = turns[turns.length - 1];
+  if (prev && prev.role === next.role) {
+    prev.content = clampText(`${prev.content}\n\n${next.content}`, MAX_WRITING_TURN_CHARS);
+    if (next.files && next.files.length > 0) {
+      prev.files = [...(prev.files ?? []), ...next.files];
+    }
+    return;
+  }
+  turns.push(next);
+}
+
 function buildConversationTurns(
-  task: CoTeacherTask,
-  messages: CoTeacherMessage[]
+  task: Pick<CoTeacherTask, 'stimulusImageBytes' | 'stimulusImageMime' | 'stimulusKind'>,
+  messages: CoTeacherMessage[],
+  trailingUserContent?: string
 ): AiChatTurn[] {
   const stimulusFile = buildStimulusFilePayload(task);
   const windowed =
@@ -650,14 +768,29 @@ function buildConversationTurns(
     const role: 'user' | 'assistant' = m.role === 'assistant' ? 'assistant' : 'user';
     const content = clampText(m.modelContent || m.content, MAX_WRITING_TURN_CHARS);
     if (!content) continue;
+    if (turns.length === 0 && role === 'assistant') continue;
     const attachNow = Boolean(stimulusFile && !attachedStimulus && role === 'user');
     if (attachNow) attachedStimulus = true;
-    turns.push({
+    appendMergedTurn(turns, {
       role,
       content,
       ...(attachNow && stimulusFile ? { files: [stimulusFile] } : {})
     });
   }
+
+  if (trailingUserContent) {
+    const content = clampText(trailingUserContent, MAX_WRITING_TURN_CHARS);
+    if (content) {
+      const attachNow = Boolean(stimulusFile && !attachedStimulus);
+      if (attachNow) attachedStimulus = true;
+      appendMergedTurn(turns, {
+        role: 'user',
+        content,
+        ...(attachNow && stimulusFile ? { files: [stimulusFile] } : {})
+      });
+    }
+  }
+
   return turns;
 }
 
@@ -842,7 +975,10 @@ export async function createAdminPlatformTask(
   });
 }
 
-async function assertCanAccessCoTeacherTask(user: User, task: CoTeacherTask): Promise<void> {
+async function assertCanAccessCoTeacherTask(
+  user: User,
+  task: Pick<CoTeacherTask, 'ownerId' | 'createdByRole' | 'isPublished'>
+): Promise<void> {
   if (user.role === 'ADMIN') return;
   if (task.ownerId === user.id) return;
   if (task.createdByRole === 'ADMIN' && task.isPublished) return;
@@ -860,15 +996,25 @@ async function assertCanAccessCoTeacherTask(user: User, task: CoTeacherTask): Pr
   throw new HttpError(403, 'You do not have access to this Co-Teacher task.', 'FORBIDDEN');
 }
 
-export async function getCoTeacherTaskAudioAsset(user: User, shareCode: string) {
+export async function getCoTeacherTaskAudioAsset(
+  user: User,
+  shareCode: string
+): Promise<{ id: string }> {
   const task = await prisma.coTeacherTask.findUnique({
-    where: { shareCode }
+    where: { shareCode },
+    select: {
+      isActive: true,
+      audioAssetId: true,
+      ownerId: true,
+      createdByRole: true,
+      isPublished: true
+    }
   });
   if (!task || !task.isActive || !task.audioAssetId) {
     throw new HttpError(404, 'Audio recording not found for this task.', 'AUDIO_NOT_FOUND');
   }
   await assertCanAccessCoTeacherTask(user, task);
-  return getAudioAssetById(task.audioAssetId);
+  return { id: task.audioAssetId };
 }
 
 export async function getCoTeacherTaskByShareCode(
@@ -982,7 +1128,10 @@ export async function listInstructorCoTeacherTasks(user: User): Promise<CoTeache
 }
 
 export async function deleteCoTeacherTask(user: User, taskId: string): Promise<void> {
-  const task = await prisma.coTeacherTask.findUnique({ where: { id: taskId } });
+  const task = await prisma.coTeacherTask.findUnique({
+    where: { id: taskId },
+    select: { id: true, ownerId: true }
+  });
   if (!task) {
     throw new HttpError(404, 'Co-Teacher task not found.', 'TASK_NOT_FOUND');
   }
@@ -996,7 +1145,10 @@ export async function deleteCoTeacherTask(user: User, taskId: string): Promise<v
 }
 
 export async function deleteAdminPlatformTask(taskId: string): Promise<void> {
-  const task = await prisma.coTeacherTask.findUnique({ where: { id: taskId } });
+  const task = await prisma.coTeacherTask.findUnique({
+    where: { id: taskId },
+    select: { id: true, createdByRole: true }
+  });
   if (!task) {
     throw new HttpError(404, 'Co-Teacher task not found.', 'TASK_NOT_FOUND');
   }
@@ -1015,16 +1167,12 @@ export async function deleteAdminPlatformTask(taskId: string): Promise<void> {
 
 async function buildSessionDetail(
   session: CoTeacherSession & {
-    task:
-      | (CoTeacherTask & {
-          owner?: { name: string | null } | null;
-          preset?: CoTeacherPreset | null;
-        })
-      | null;
+    task: TaskRowForView | null;
     messages: CoTeacherMessage[];
   },
   viewerRole: User['role'],
-  resumed: boolean
+  resumed: boolean,
+  includeImageDataUrl = true
 ): Promise<CoTeacherSessionDetailView> {
   if (!session.task) {
     throw new HttpError(404, 'Co-Teacher task not found for this session.', 'TASK_NOT_FOUND');
@@ -1039,7 +1187,7 @@ async function buildSessionDetail(
 
   return {
     ...summary,
-    task: toTaskView(session.task, true, includeTeacherReport),
+    task: toTaskView(session.task, includeImageDataUrl, includeTeacherReport),
     rlQuestion: null,
     rlInitialAnswer: null,
     rlInitialMark: null,
@@ -1104,7 +1252,6 @@ export async function startOrResumeCoTeacherSession(
       },
       orderBy: { createdAt: 'desc' },
       include: {
-        task: { include: { owner: { select: { name: true } }, preset: true } },
         messages: { orderBy: { createdAt: 'asc' } }
       }
     });
@@ -1120,7 +1267,7 @@ export async function startOrResumeCoTeacherSession(
 
     const activeToday = todaysSessions.find((s) => s.status === 'ACTIVE');
     if (activeToday) {
-      return buildSessionDetail(activeToday, user.role, true);
+      return buildSessionDetail({ ...activeToday, task }, user.role, true, true);
     }
   }
 
@@ -1172,6 +1319,11 @@ export async function startOrResumeCoTeacherSession(
     ...(stimulusFile ? { files: [stimulusFile] } : {})
   };
 
+  const routeOverride = resolveRouteOverride(
+    task.preset?.providerOverride,
+    task.preset?.modelOverride
+  );
+
   // Invoke AI BEFORE creating DB session rows to prevent orphan sessions on provider failure
   const aiResult = await invokeAiModel({
     taskType: 'co_teacher',
@@ -1181,7 +1333,7 @@ export async function startOrResumeCoTeacherSession(
     messages: [openingTurn],
     temperature: 0.4,
     maxOutputTokens: 900,
-    routeOverride: null,
+    routeOverride,
     usePromptCache: cfg.usePromptCache
   });
 
@@ -1210,7 +1362,7 @@ export async function startOrResumeCoTeacherSession(
     estimatedCostUsd = deduction.estimatedCostUsd ?? 0;
   }
 
-  const createdSessionId = await prisma.$transaction(async (tx) => {
+  const createdResult = await prisma.$transaction(async (tx) => {
     const session = await tx.coTeacherSession.create({
       data: {
         taskId: task.id,
@@ -1234,7 +1386,7 @@ export async function startOrResumeCoTeacherSession(
         creditsCharged
       }
     });
-    await tx.coTeacherMessage.create({
+    const openingMsg = await tx.coTeacherMessage.create({
       data: {
         sessionId: session.id,
         role: 'user',
@@ -1243,7 +1395,7 @@ export async function startOrResumeCoTeacherSession(
         modelContent: openingUserText
       }
     });
-    await tx.coTeacherMessage.create({
+    const greetingMsg = await tx.coTeacherMessage.create({
       data: {
         sessionId: session.id,
         role: 'assistant',
@@ -1256,32 +1408,41 @@ export async function startOrResumeCoTeacherSession(
         latencyMs: aiResult.latencyMs
       }
     });
-    return session.id;
+    return { session, messages: [openingMsg, greetingMsg] };
   });
 
-  const fullSession = await prisma.coTeacherSession.findUniqueOrThrow({
-    where: { id: createdSessionId },
-    include: {
-      task: { include: { owner: { select: { name: true } }, preset: true } },
-      messages: { orderBy: { createdAt: 'asc' } }
-    }
-  });
-
-  return buildSessionDetail(fullSession, user.role, false);
+  return buildSessionDetail(
+    { ...createdResult.session, task, messages: createdResult.messages },
+    user.role,
+    false,
+    true
+  );
 }
 
 export async function getCoTeacherSessionById(
   user: User,
-  sessionId: string
+  sessionId: string,
+  options?: { includeStimulusImage?: boolean }
 ): Promise<CoTeacherSessionDetailView> {
-  const session = await prisma.coTeacherSession.findUnique({
-    where: { id: sessionId },
-    include: {
-      task: { include: { owner: { select: { name: true } }, preset: true } },
-      paperQuestion: { include: { paper: true } },
-      messages: { orderBy: { createdAt: 'asc' } }
-    }
-  });
+  const includeImage = options?.includeStimulusImage !== false;
+  // When the stimulus image is not needed (chat turns), never load the up-to-10 MB blob from PostgreSQL.
+  const session = includeImage
+    ? await prisma.coTeacherSession.findUnique({
+        where: { id: sessionId },
+        include: {
+          task: { include: { owner: { select: { name: true } }, preset: true } },
+          paperQuestion: { include: { paper: true } },
+          messages: { orderBy: { createdAt: 'asc' } }
+        }
+      })
+    : await prisma.coTeacherSession.findUnique({
+        where: { id: sessionId },
+        include: {
+          task: { select: TASK_LIST_SELECT },
+          paperQuestion: { include: { paper: true } },
+          messages: { orderBy: { createdAt: 'asc' } }
+        }
+      });
   if (!session) {
     throw new HttpError(404, 'Co-Teacher session not found.', 'SESSION_NOT_FOUND');
   }
@@ -1307,7 +1468,7 @@ export async function getCoTeacherSessionById(
   if (!session.task) {
     throw new HttpError(404, 'Co-Teacher task not found for this session.', 'TASK_NOT_FOUND');
   }
-  return buildSessionDetail({ ...session, task: session.task }, user.role, false);
+  return buildSessionDetail({ ...session, task: session.task }, user.role, false, includeImage);
 }
 
 export async function listStudentCoTeacherSessions(
@@ -1377,6 +1538,17 @@ export async function listInstructorCoTeacherSessions(
 // ============================================================================
 
 export async function sendCoTeacherMessage(
+  user: User,
+  sessionId: string,
+  input: SendCoTeacherMessageInput
+): Promise<{
+  session: CoTeacherSessionDetailView;
+  autoFinished: boolean;
+}> {
+  return withSessionLock(sessionId, () => sendCoTeacherMessageUnlocked(user, sessionId, input));
+}
+
+async function sendCoTeacherMessageUnlocked(
   user: User,
   sessionId: string,
   input: SendCoTeacherMessageInput
@@ -1497,16 +1669,20 @@ export async function sendCoTeacherMessage(
     ]);
 
     if (!session.isPreview) {
-      await dispatchConductIncident(
+      void dispatchConductIncident(
         { ...session, task: session.task },
         cfg,
         'An inappropriate message was sent.',
         text,
         profanityTerms
-      );
+      ).catch((err: unknown) => {
+        logger.warn({ err, sessionId: session.id }, '[CoTeacher] Conduct incident dispatch failed');
+      });
     }
 
-    const updated = await getCoTeacherSessionById(user, session.id);
+    const updated = await getCoTeacherSessionById(user, session.id, {
+      includeStimulusImage: false
+    });
     return { session: updated, autoFinished: false };
   }
 
@@ -1556,8 +1732,15 @@ export async function sendCoTeacherMessage(
     .filter(Boolean)
     .join('\n\n');
 
-  const turns = buildConversationTurns(session.task, session.messages);
-  turns.push({ role: 'user', content: clampText(modelPayload, MAX_WRITING_TURN_CHARS) });
+  const turns = buildConversationTurns(
+    session.task,
+    session.messages,
+    clampText(modelPayload, MAX_WRITING_TURN_CHARS)
+  );
+  const routeOverride = resolveRouteOverride(
+    session.task.preset?.providerOverride,
+    session.task.preset?.modelOverride
+  );
 
   let aiResult = await invokeAiModel({
     taskType: 'co_teacher',
@@ -1567,7 +1750,7 @@ export async function sendCoTeacherMessage(
     messages: turns,
     temperature: 0.4,
     maxOutputTokens: 900,
-    routeOverride: null,
+    routeOverride,
     usePromptCache: cfg.usePromptCache
   });
 
@@ -1589,7 +1772,7 @@ export async function sendCoTeacherMessage(
         messages: turns,
         temperature: 0.6,
         maxOutputTokens: 900,
-        routeOverride: null,
+        routeOverride,
         usePromptCache: cfg.usePromptCache
       });
       totalPromptTok += retryRes.usage.promptTokens ?? 0;
@@ -1727,18 +1910,21 @@ export async function sendCoTeacherMessage(
   ]);
 
   if (endedByModel && !session.isPreview) {
-    await dispatchConductIncident(
+    void dispatchConductIncident(
       { ...session, task: session.task },
       cfg,
       `An inappropriate request ended this ${meta.label} session.`,
       text,
       null
-    );
-    const updated = await getCoTeacherSessionById(user, session.id);
-    return { session: updated, autoFinished: false };
+    ).catch((err: unknown) => {
+      logger.warn({ err, sessionId: session.id }, '[CoTeacher] Conduct incident dispatch failed');
+    });
   }
 
-  const updated = await getCoTeacherSessionById(user, session.id);
+  // Never re-send the (up to 10 MB) stimulus image back to the client on every chat turn.
+  const updated = await getCoTeacherSessionById(user, session.id, {
+    includeStimulusImage: false
+  });
   return { session: updated, autoFinished: false };
 }
 
@@ -1873,6 +2059,12 @@ export async function transcribeCoTeacherHandwriting(
     cfg.transcriptionPrompt?.trim() ||
     getDefaultCoTeacherTranscriptionPrompt();
 
+  const ocrRouteOverride =
+    resolveRouteOverride(
+      session.task?.preset?.ocrProviderOverride,
+      session.task?.preset?.ocrModelOverride
+    ) ?? resolveRouteOverride(cfg.ocrProviderOverride, cfg.ocrModelOverride);
+
   const aiResult = await invokeAiModel({
     taskType: 'vision',
     operationName: 'CoTeacherHandwritingOCR',
@@ -1881,7 +2073,7 @@ export async function transcribeCoTeacherHandwriting(
     files,
     temperature: 0.0,
     maxOutputTokens: 2600,
-    routeOverride: null,
+    routeOverride: ocrRouteOverride,
     usePromptCache: cfg.usePromptCache
   });
 
@@ -1894,7 +2086,10 @@ export async function transcribeCoTeacherHandwriting(
     completionTokens: aiResult.usage.completionTokens,
     tokensUsed: aiResult.usage.totalTokens,
     operation: 'co_teacher_ocr'
-  }).catch(() => null);
+  }).catch((err: unknown) => {
+    logger.warn({ err, sessionId: session.id }, '[CoTeacher] Credit deduction failed on OCR');
+    return null;
+  });
 
   await prisma.coTeacherSession.update({
     where: { id: session.id },
@@ -1913,10 +2108,12 @@ export async function transcribeCoTeacherHandwriting(
   const raw = aiResult.text.trim();
   let pageType: CoTeacherTranscribeResult['pageType'] = 'HANDWRITING_ONLY';
   let marked = raw;
-  const tagMatch = raw.match(/^\s*PAGE_TYPE\s*:\s*(HANDWRITING_ONLY|MIXED_PAGE|TYPED_ONLY|FAKE_HANDWRITING)/);
+  const tagMatch = raw.match(
+    /^[\s`*_>#-]*PAGE[_ ]TYPE\s*[:=]\s*[`*_]*\s*(HANDWRITING_ONLY|MIXED_PAGE|TYPED_ONLY|FAKE_HANDWRITING)[`*_]*/i
+  );
   if (tagMatch) {
-    pageType = tagMatch[1] as CoTeacherTranscribeResult['pageType'];
-    marked = raw.slice(raw.indexOf(tagMatch[0]) + tagMatch[0].length).trim();
+    pageType = tagMatch[1].toUpperCase() as CoTeacherTranscribeResult['pageType'];
+    marked = raw.slice(raw.indexOf(tagMatch[0]) + tagMatch[0].length).replace(/^[\s`*_]+/, '').trim();
   }
 
   if (pageType === 'TYPED_ONLY') {
@@ -1986,6 +2183,92 @@ export async function finishCoTeacherSession(
   user: User,
   sessionId: string
 ): Promise<CoTeacherSessionDetailView> {
+  return withSessionLock(sessionId, () => finishCoTeacherSessionUnlocked(user, sessionId));
+}
+
+async function deliverWritingSessionReport(params: {
+  session: CoTeacherSession & { task: CoTeacherTask };
+  cfg: CoTeacherAdminConfigView;
+  parsedTeacher: CoTeacherTeacherReportParsed;
+  teacherReportRaw: string;
+  studentSummary: string;
+  billingUser: User;
+}): Promise<void> {
+  const { session, cfg, parsedTeacher, teacherReportRaw, studentSummary, billingUser } = params;
+  const meta = CO_TEACHER_EXERCISE_META[session.task.exerciseType];
+  const dot =
+    parsedTeacher.classification === 'EXCELLENT'
+      ? '🟢'
+      : parsedTeacher.classification === 'NEEDS_SUPPORT'
+        ? '🔴'
+        : '🟡';
+  const line = '━━━━━━━━━━━━━━━━━━━━';
+  const wellbeingBanner = session.wellbeingFlagged
+    ? `💛 <b>WELLBEING: please check on this student in person.</b>\n${line}\n\n`
+    : '';
+  const reportHtml =
+    `${wellbeingBanner}${dot} <b>CLASSIFICATION: ${parsedTeacher.classification.replace('_', ' ')}</b>\n${line}\n` +
+    `🎓 <b>EdumenAI CO-TEACHER - Session Report</b>\n` +
+    `${escapeTelegramHtml(cfg.subjectLabel)}\n` +
+    `Task: ${escapeTelegramHtml(meta.label)}\n` +
+    `Student: ${escapeTelegramHtml(session.studentName)} · Class: ${escapeTelegramHtml(session.studentClass || 'General')}\n` +
+    `Conduct incidents: ${session.conductCount}\n` +
+    `Time: ${escapeTelegramHtml(nowStamp())}\n${line}\n\n` +
+    escapeTelegramHtml(teacherReportRaw);
+
+  const teacherPdf = await generateSessionPdfBuffer(session.id, 'teacher').catch((err: unknown) => {
+    logger.warn({ err, sessionId: session.id }, '[CoTeacher] Teacher PDF generation failed');
+    return null;
+  });
+  const taskTargetIds = normalizeStringArray(session.task.telegramTargetIds);
+
+  await sendAlertToTeacherChannels({
+    instructorId: session.instructorId,
+    taskTargetIds,
+    telegramHtml: reportHtml,
+    pdfBuffer: teacherPdf?.buffer ?? null,
+    pdfFilename: teacherPdf?.filename,
+    pdfCaption: `📄 <b>Full Co-Teacher session report</b> for ${escapeTelegramHtml(session.studentName)}`,
+    notification: {
+      type: 'CO_TEACHER_REPORT',
+      title: `Co-Teacher report: ${session.studentName} (${parsedTeacher.classification.replace('_', ' ')})`,
+      body: parsedTeacher.overallPerformance || `${meta.label} session completed.`,
+      link: '/instructor/co-teacher',
+      metadata: { sessionId: session.id, classification: parsedTeacher.classification }
+    }
+  });
+
+  // Send student copy to student's Telegram if linked
+  const studentTelegramId = billingUser.telegramId?.trim();
+  if (studentTelegramId) {
+    const studentPdf = await generateSessionPdfBuffer(session.id, 'student').catch((err: unknown) => {
+      logger.warn({ err, sessionId: session.id }, '[CoTeacher] Student PDF generation failed');
+      return null;
+    });
+    await sendTelegramMessage(
+      studentTelegramId,
+      `🎓 <b>EdumenAI CO-TEACHER - your writing summary</b>\n\n${escapeTelegramHtml(stripCoTeacherMarks(studentSummary).slice(0, 3500))}`,
+      'HTML'
+    ).catch((err: unknown) => {
+      logger.warn({ err, sessionId: session.id }, '[CoTeacher] Student Telegram summary failed');
+    });
+    if (studentPdf) {
+      await sendTelegramDocument(
+        studentTelegramId,
+        studentPdf.buffer,
+        studentPdf.filename,
+        '📄 Keep this copy of your work and feedback.'
+      ).catch((err: unknown) => {
+        logger.warn({ err, sessionId: session.id }, '[CoTeacher] Student Telegram PDF failed');
+      });
+    }
+  }
+}
+
+async function finishCoTeacherSessionUnlocked(
+  user: User,
+  sessionId: string
+): Promise<CoTeacherSessionDetailView> {
   const cfg = await getCoTeacherAdminConfig();
   const session = await prisma.coTeacherSession.findUnique({
     where: { id: sessionId },
@@ -2026,8 +2309,8 @@ export async function finishCoTeacherSession(
     );
   }
 
+  // Finishing is never blocked by a 0 credit balance, so ACTIVE sessions can never be permanently trapped.
   const billingUser = session.student ?? user;
-  await checkCreditEligibility(billingUser, session.instructorId);
 
   const studentFirst = session.studentName.split(/\s+/)[0] || 'Student';
   const closingControl = buildClosingControlPrompt({
@@ -2060,8 +2343,11 @@ export async function finishCoTeacherSession(
     wordTarget: session.task.wordTarget
   });
 
-  const turns = buildConversationTurns(session.task, session.messages);
-  turns.push({ role: 'user', content: closingControl });
+  const turns = buildConversationTurns(session.task, session.messages, closingControl);
+  const routeOverride = resolveRouteOverride(
+    session.task.preset?.providerOverride,
+    session.task.preset?.modelOverride
+  );
 
   const aiResult = await invokeAiModel({
     taskType: 'co_teacher',
@@ -2071,7 +2357,7 @@ export async function finishCoTeacherSession(
     messages: turns,
     temperature: 0.3,
     maxOutputTokens: 3200,
-    routeOverride: null,
+    routeOverride,
     usePromptCache: cfg.usePromptCache
   });
 
@@ -2080,9 +2366,9 @@ export async function finishCoTeacherSession(
     .replace(/\[\[EDUMENAI_WB\]\]/g, '')
     .trim();
 
-  const parts = cleaned.split(/===TEACHER===/i);
-  const studentSummary = (parts[0] || cleaned).trim();
-  let teacherReportRaw = (parts[1] || '').trim();
+  const splitParts = splitClosingSummaryParts(cleaned);
+  const studentSummary = splitParts.studentSummary;
+  let teacherReportRaw = splitParts.teacherReportRaw;
 
   let totalIn = aiResult.usage.promptTokens ?? 0;
   let totalOut = aiResult.usage.completionTokens ?? 0;
@@ -2100,15 +2386,21 @@ export async function finishCoTeacherSession(
     completionTokens: aiResult.usage.completionTokens,
     tokensUsed: aiResult.usage.totalTokens,
     operation: 'co_teacher_summary'
-  }).catch(() => null);
+  }).catch((err: unknown) => {
+    logger.warn({ err, sessionId }, '[CoTeacher] Summary credit deduction failed (part 1)');
+    return null;
+  });
   if (part1Deduction) {
     creditsCharged += part1Deduction.creditsDeducted;
     estimatedCostUsd += part1Deduction.estimatedCostUsd ?? 0;
   }
 
-  // Automatic retry for Part 2 if truncated before ===TEACHER===
+  // Automatic retry for Part 2 if missing or truncated before the teacher report
   if (!teacherReportRaw) {
-    logger.warn({ sessionId }, '[CoTeacher] Part 2 missing from closing reply; requesting Part 2 separately.');
+    logger.warn(
+      { sessionId, truncated: isLengthTruncated(aiResult.finishReason) },
+      '[CoTeacher] Part 2 missing from closing reply; requesting Part 2 separately.'
+    );
     try {
       const retryTurns: AiChatTurn[] = [
         ...turns,
@@ -2123,10 +2415,11 @@ export async function finishCoTeacherSession(
         messages: retryTurns,
         temperature: 0.2,
         maxOutputTokens: 1200,
-        routeOverride: null,
+        routeOverride,
         usePromptCache: cfg.usePromptCache
       });
-      teacherReportRaw = part2Res.text.split(/===TEACHER===/i).pop()?.trim() || '';
+      const part2Parts = splitClosingSummaryParts(part2Res.text.trim());
+      teacherReportRaw = (part2Parts.teacherReportRaw || part2Parts.studentSummary).trim();
       totalIn += part2Res.usage.promptTokens ?? 0;
       totalOut += part2Res.usage.completionTokens ?? 0;
       totalCacheRead += part2Res.usage.cacheReadTokens ?? 0;
@@ -2141,7 +2434,10 @@ export async function finishCoTeacherSession(
         completionTokens: part2Res.usage.completionTokens,
         tokensUsed: part2Res.usage.totalTokens,
         operation: 'co_teacher_summary'
-      }).catch(() => null);
+      }).catch((err: unknown) => {
+        logger.warn({ err, sessionId }, '[CoTeacher] Summary credit deduction failed (part 2)');
+        return null;
+      });
       if (part2Deduction) {
         creditsCharged += part2Deduction.creditsDeducted;
         estimatedCostUsd += part2Deduction.estimatedCostUsd ?? 0;
@@ -2202,66 +2498,19 @@ export async function finishCoTeacherSession(
     })
   ]);
 
-  // Deliver Teacher Report + Student Copy via Telegram (non-blocking)
+  // Deliver Teacher Report + Student Copy via Telegram + PDFs in the background so the
+  // HTTP request returns fast (no proxy 504s). Failures are logged, never thrown.
   if (!session.isPreview && parsedTeacher) {
-    const meta = CO_TEACHER_EXERCISE_META[session.task.exerciseType];
-    const dot =
-      parsedTeacher.classification === 'EXCELLENT'
-        ? '🟢'
-        : parsedTeacher.classification === 'NEEDS_SUPPORT'
-          ? '🔴'
-          : '🟡';
-    const line = '━━━━━━━━━━━━━━━━━━━━';
-    const wellbeingBanner = session.wellbeingFlagged
-      ? `💛 <b>WELLBEING: please check on this student in person.</b>\n${line}\n\n`
-      : '';
-    const reportHtml =
-      `${wellbeingBanner}${dot} <b>CLASSIFICATION: ${parsedTeacher.classification.replace('_', ' ')}</b>\n${line}\n` +
-      `🎓 <b>EdumenAI CO-TEACHER - Session Report</b>\n` +
-      `${escapeTelegramHtml(cfg.subjectLabel)}\n` +
-      `Task: ${escapeTelegramHtml(meta.label)}\n` +
-      `Student: ${escapeTelegramHtml(session.studentName)} · Class: ${escapeTelegramHtml(session.studentClass || 'General')}\n` +
-      `Conduct incidents: ${session.conductCount}\n` +
-      `Time: ${escapeTelegramHtml(nowStamp())}\n${line}\n\n` +
-      escapeTelegramHtml(teacherReportRaw);
-
-    const teacherPdf = await generateSessionPdfBuffer(session.id, 'teacher').catch(() => null);
-    const taskTargetIds = normalizeStringArray(session.task.telegramTargetIds);
-
-    await sendAlertToTeacherChannels({
-      instructorId: session.instructorId,
-      taskTargetIds,
-      telegramHtml: reportHtml,
-      pdfBuffer: teacherPdf?.buffer ?? null,
-      pdfFilename: teacherPdf?.filename,
-      pdfCaption: `📄 <b>Full Co-Teacher session report</b> for ${escapeTelegramHtml(session.studentName)}`,
-      notification: {
-        type: 'CO_TEACHER_REPORT',
-        title: `Co-Teacher report: ${session.studentName} (${parsedTeacher.classification.replace('_', ' ')})`,
-        body: parsedTeacher.overallPerformance || `${meta.label} session completed.`,
-        link: '/instructor/co-teacher',
-        metadata: { sessionId: session.id, classification: parsedTeacher.classification }
-      }
+    void deliverWritingSessionReport({
+      session: { ...session, task: session.task },
+      cfg,
+      parsedTeacher,
+      teacherReportRaw,
+      studentSummary,
+      billingUser
+    }).catch((err: unknown) => {
+      logger.warn({ err, sessionId: session.id }, '[CoTeacher] Background report delivery failed');
     });
-
-    // Send student copy to student's Telegram if linked
-    const studentTelegramId = billingUser.telegramId?.trim();
-    if (studentTelegramId) {
-      const studentPdf = await generateSessionPdfBuffer(session.id, 'student').catch(() => null);
-      await sendTelegramMessage(
-        studentTelegramId,
-        `🎓 <b>EdumenAI CO-TEACHER - your writing summary</b>\n\n${escapeTelegramHtml(stripCoTeacherMarks(studentSummary).slice(0, 3500))}`,
-        'HTML'
-      ).catch(() => null);
-      if (studentPdf) {
-        await sendTelegramDocument(
-          studentTelegramId,
-          studentPdf.buffer,
-          studentPdf.filename,
-          '📄 Keep this copy of your work and feedback.'
-        ).catch(() => null);
-      }
-    }
   }
 
   return getCoTeacherSessionById(user, session.id);
@@ -2355,7 +2604,7 @@ export async function generateSessionPdfBuffer(
   const session = await prisma.coTeacherSession.findUnique({
     where: { id: sessionId },
     include: {
-      task: { include: { owner: { select: { name: true } }, preset: true } },
+      task: { select: TASK_LIST_SELECT },
       paperQuestion: { include: { paper: true } },
       messages: { orderBy: { createdAt: 'asc' } }
     }
@@ -2521,6 +2770,7 @@ export async function createCoTeacherExtract(
       isActive: input.isActive
     }
   });
+  appCache.del(CO_TEACHER_EXTRACTS_CACHE_KEY);
   return {
     id: created.id,
     externalKey: created.externalKey,
@@ -2534,4 +2784,5 @@ export async function createCoTeacherExtract(
 
 export async function deleteCoTeacherExtract(id: string): Promise<void> {
   await prisma.coTeacherPastPaperExtract.delete({ where: { id } });
+  appCache.del(CO_TEACHER_EXTRACTS_CACHE_KEY);
 }

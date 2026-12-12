@@ -248,12 +248,98 @@ function escapeRegExp(s: string): string {
 }
 
 function isSafeLeakBanPattern(pattern: string): boolean {
-  if (pattern.length > 300) return false;
-  // Reject nested quantifiers / catastrophic backtracking patterns
-  if (/(\([^)]*[+*][^)]*\)[+*])|(\.\*){2,}|(\.\+){2,}/.test(pattern)) {
+  if (!pattern || pattern.length > 300) return false;
+  // Reject backreferences and lookarounds
+  if (/\\[1-9]|\(\?[=!<]/.test(pattern)) return false;
+  // Reject chained quantifiers (e.g. a++, a*+, a?*) or oversized {m,n} bounds
+  if (/[+*?]\s*[+*]|\{\s*\d{3,}|\{\s*\d+\s*,\s*\d{3,}/.test(pattern)) return false;
+  // Reject multiple unbounded wildcards in the same branch (e.g. .*.*a)
+  if (/(\.\*|\.\+)[^|]*(\.\*|\.\+)/.test(pattern)) return false;
+  // Reject quantified groups containing quantifiers or alternations (e.g. (a+)+, (a|aa)+, (a|b){2,})
+  if (/\([^)]*(?:[+*?{|])[^)]*\)\s*(?:[+*]|\{\s*\d+\s*,)/.test(pattern)) {
     return false;
   }
-  return true;
+
+  // Track parenthesis nesting depth and reject nested groups or any group with nesting followed by a quantifier
+  let depth = 0;
+  let escaped = false;
+  let inCharClass = false;
+  const groupHadNested: boolean[] = [];
+
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern[i]!;
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (ch === '\\') {
+      escaped = true;
+      continue;
+    }
+    if (inCharClass) {
+      if (ch === ']') inCharClass = false;
+      continue;
+    }
+    if (ch === '[') {
+      inCharClass = true;
+      continue;
+    }
+    if (ch === '(') {
+      if (depth > 0) {
+        groupHadNested[depth - 1] = true;
+      }
+      depth++;
+      if (depth > 2) return false;
+      groupHadNested.push(false);
+    } else if (ch === ')') {
+      if (depth === 0) return false;
+      depth--;
+      const hadNested = groupHadNested.pop() ?? false;
+      const next = pattern[i + 1] ?? '';
+      if (hadNested && (next === '+' || next === '*' || next === '{')) {
+        return false;
+      }
+    }
+  }
+
+  return depth === 0 && !inCharClass;
+}
+
+function studentSelectedOptionLetter(studentMessagesText: string, rawLetter: string): boolean {
+  const letter = rawLetter.trim().toUpperCase();
+  if (!letter) return false;
+  const escaped = escapeRegExp(letter);
+
+  // 1. Standalone option-letter line or "My answer: A" / "My answer: A and C"
+  for (const line of studentMessagesText.split(/\r?\n/)) {
+    const stripped = line.replace(/^\s*my\s+answer\s*:\s*/i, '').trim();
+    if (/^[A-H](?:\s*(?:,|&|\band\b)\s*[A-H])*\s*[.!?]?$/i.test(stripped)) {
+      const tokens: string[] = stripped
+        .toUpperCase()
+        .split(/\s*(?:,|&|\bAND\b)\s*/)
+        .map((t) => t.replace(/[.!?\s]/g, ''))
+        .filter(Boolean);
+      if (tokens.includes(letter)) return true;
+    }
+  }
+
+  // 2. Explicit option-choice phrasing ("option A", "letter A", "answer is A", "picked A", "chose A")
+  const explicitRe = new RegExp(
+    `\\b(?:option|choice|letter|statement|answer(?:\\s+is)?|chose|choose|picked|pick|selected|select)\\s+['"(]?${escaped}['")]?(?=$|[^A-Za-z])`,
+    'i'
+  );
+  if (explicitRe.test(studentMessagesText)) return true;
+
+  // 3. For single-letter English words ("A", "I"), do not match ordinary prose like "A bit confused";
+  // only match uppercase standalone when followed by end/punctuation or "and/or <option letter>".
+  if (letter === 'A' || letter === 'I') {
+    const nonArticleRe = new RegExp(
+      `(^|[^A-Za-z])${escaped}(?=$|[.,;:!?)]|\\s+(?:and|or)\\s+[A-H](?=$|[^A-Za-z]))`
+    );
+    return nonArticleRe.test(studentMessagesText);
+  }
+
+  return new RegExp(`(^|[^A-Za-z])${escaped}([^A-Za-z]|$)`).test(studentMessagesText);
 }
 
 export function checkRLAntiLeak(params: {
@@ -341,7 +427,7 @@ export function checkRLAntiLeak(params: {
   ) {
     const correctLetters = Array.isArray(secret.answer) ? secret.answer : [secret.answer];
     const studentAlreadyChoseAll = correctLetters.every((L) =>
-      new RegExp(`(^|[^A-Za-z])${escapeRegExp(L)}([^A-Za-z]|$)`).test(studentMessagesText)
+      studentSelectedOptionLetter(studentMessagesText, L)
     );
 
     if (!studentAlreadyChoseAll) {

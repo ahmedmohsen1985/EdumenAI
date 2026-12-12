@@ -1,4 +1,8 @@
+import { appCache } from '../../lib/cache.js';
+import { logger } from '../../lib/logger.js';
 import { prisma } from '../../lib/prisma.js';
+
+export const CO_TEACHER_EXTRACTS_CACHE_KEY = 'co-teacher:extracts:active';
 
 const TOPIC_MAP: Record<string, readonly string[]> = {
   technology: [
@@ -29,15 +33,48 @@ const STOP_WORDS = new Set(
   )
 );
 
+const COMPILED_TOPIC_PATTERNS: ReadonlyArray<{ topic: string; patterns: RegExp[] }> =
+  Object.entries(TOPIC_MAP).map(([topic, keywords]) => ({
+    topic,
+    patterns: keywords.map(
+      (k) => new RegExp(`\\b${k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i')
+    )
+  }));
+
 function detectTopics(text: string): string[] {
-  const lower = ` ${(text || '').toLowerCase()} `;
+  const source = text || '';
   const found: string[] = [];
-  for (const [topic, keywords] of Object.entries(TOPIC_MAP)) {
-    if (keywords.some((k) => lower.includes(k))) {
+  for (const { topic, patterns } of COMPILED_TOPIC_PATTERNS) {
+    if (patterns.some((re) => re.test(source))) {
       found.push(topic);
     }
   }
   return found;
+}
+
+interface CachedExtractRow {
+  id: string;
+  externalKey: string;
+  source: string;
+  topics: unknown;
+  text: string;
+}
+
+async function getActiveExtractsCached(): Promise<CachedExtractRow[]> {
+  try {
+    return await appCache.getOrSet(
+      CO_TEACHER_EXTRACTS_CACHE_KEY,
+      () =>
+        prisma.coTeacherPastPaperExtract.findMany({
+          where: { isActive: true },
+          select: { id: true, externalKey: true, source: true, topics: true, text: true }
+        }),
+      5 * 60_000
+    );
+  } catch (err) {
+    logger.warn({ err }, '[CoTeacherBank] Failed loading active extracts; skipping bank');
+    return [];
+  }
 }
 
 function contentWords(text: string): string[] {
@@ -82,12 +119,7 @@ export async function retrieveGroundedExtractsBlock(params: {
   }
 
   if (qTopics.size > 0) {
-    const records = await prisma.coTeacherPastPaperExtract
-      .findMany({
-        where: { isActive: true },
-        select: { id: true, externalKey: true, source: true, topics: true, text: true }
-      })
-      .catch(() => []);
+    const records = await getActiveExtractsCached();
 
     if (records.length > 0) {
       const qWords = new Set(contentWords(query));

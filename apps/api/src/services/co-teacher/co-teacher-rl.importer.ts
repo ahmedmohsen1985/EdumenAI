@@ -6,9 +6,10 @@ import type {
   CoTeacherRLSkill,
   ImportCoTeacherRLBankInput
 } from '@edumenai/shared';
+import { logger } from '../../lib/logger.js';
 import { parseJsDataLiteral } from '../../lib/safe-js-literal.js';
-import { prisma } from '../../lib/prisma.js';
-import { saveAudioAsset } from '../audio-asset.service.js';
+import { prisma, TX_OPTIONS } from '../../lib/prisma.js';
+import { MAX_AUDIO_BYTES, saveAudioAsset } from '../audio-asset.service.js';
 import { HttpError } from '../exercise.service.js';
 
 interface RawBankQuestion {
@@ -115,10 +116,23 @@ function extractBalancedJsLiteral(
   let inSingle = false;
   let inDouble = false;
   let inTemplate = false;
+  let inLineComment = false;
+  let inBlockComment = false;
   let escaped = false;
 
   for (let i = startIndex; i < source.length; i++) {
     const ch = source[i];
+    if (inLineComment) {
+      if (ch === '\n' || ch === '\r') inLineComment = false;
+      continue;
+    }
+    if (inBlockComment) {
+      if (ch === '*' && source[i + 1] === '/') {
+        inBlockComment = false;
+        i++;
+      }
+      continue;
+    }
     if (escaped) {
       escaped = false;
       continue;
@@ -139,6 +153,16 @@ function extractBalancedJsLiteral(
       continue;
     }
 
+    if (ch === '/' && source[i + 1] === '/') {
+      inLineComment = true;
+      i++;
+      continue;
+    }
+    if (ch === '/' && source[i + 1] === '*') {
+      inBlockComment = true;
+      i++;
+      continue;
+    }
     if (ch === "'") inSingle = true;
     else if (ch === '"') inDouble = true;
     else if (ch === '`') inTemplate = true;
@@ -436,6 +460,15 @@ export async function importRLPapersIntoDb(
       continue;
     }
 
+    const maxBase64Chars = Math.ceil((MAX_AUDIO_BYTES * 4) / 3) + 16;
+    if (paper.audioBase64 && paper.audioBase64.length > maxBase64Chars) {
+      throw new HttpError(
+        413,
+        `Embedded audio for "${series}" exceeds the 20 MB maximum size limit.`,
+        'AUDIO_TOO_LARGE'
+      );
+    }
+
     const audioBuffer =
       paper.audioBase64 && paper.audioBase64.length > 32
         ? Buffer.from(paper.audioBase64, 'base64')
@@ -455,52 +488,29 @@ export async function importRLPapersIntoDb(
       savedAudioAssetId = savedAsset.assetId;
     }
 
-    const savedPaper = existing
-      ? await prisma.coTeacherPaper.update({
-          where: { id: existing.id },
-          data: {
-            skill: skill as ExerciseSkill,
-            series,
-            subject,
-            sortOrder,
-            ...(savedAudioAssetId ? { audioAssetId: savedAudioAssetId } : {}),
-            ...(audioCues
-              ? { audioCuesJson: audioCues as unknown as Prisma.InputJsonValue }
-              : {}),
-            ...(audioNote ? { audioNote } : {})
-          },
-          select: { id: true }
-        })
-      : await prisma.coTeacherPaper.create({
-          data: {
-            skill: skill as ExerciseSkill,
-            series,
-            fileKey,
-            subject,
-            sortOrder,
-            isActive: true,
-            ...(savedAudioAssetId ? { audioAssetId: savedAudioAssetId } : {}),
-            ...(audioCues
-              ? { audioCuesJson: audioCues as unknown as Prisma.InputJsonValue }
-              : {}),
-            ...(audioNote ? { audioNote } : {})
-          },
-          select: { id: true }
-        });
-
-    if (existing?.audioAssetId && savedAudioAssetId && existing.audioAssetId !== savedAudioAssetId) {
-      await prisma.exerciseAudioAsset
-        .delete({ where: { id: existing.audioAssetId } })
-        .catch(() => null);
-    }
-
-    if (existing) papersUpdated++;
-    else papersImported++;
+    const texts = Array.isArray(paper.texts) ? paper.texts : [];
+    const preparedQuestions: Array<{
+      externalId: string;
+      num: string;
+      textIndex: number;
+      textNumber: number;
+      textTitle: string;
+      textName: string;
+      partIndex: number;
+      partIntro: string | null;
+      parasJson: Prisma.InputJsonValue;
+      questionOrder: number;
+      type: CoTeacherRLQuestionType;
+      marks: number;
+      stem: string;
+      optionsJson: Prisma.InputJsonValue | undefined;
+      boxes: number;
+      boxLabelsJson: Prisma.InputJsonValue | undefined;
+      need: number | null;
+      secretJson: Prisma.InputJsonValue;
+    }> = [];
 
     let qOrder = 0;
-    let paperQuestionsCount = 0;
-    const texts = Array.isArray(paper.texts) ? paper.texts : [];
-
     for (let ti = 0; ti < texts.length; ti++) {
       const textObj = texts[ti];
       const textNumber = typeof textObj.n === 'number' ? textObj.n : ti + 1;
@@ -568,66 +578,166 @@ export async function importRLPapersIntoDb(
               ? Math.round(q.boxes)
               : 1;
 
-          const currentOrder = qOrder++;
-          await prisma.coTeacherPaperQuestion.upsert({
+          preparedQuestions.push({
+            externalId,
+            num,
+            textIndex: ti,
+            textNumber,
+            textTitle,
+            textName,
+            partIndex: pi,
+            partIntro,
+            parasJson: allTextParas as unknown as Prisma.InputJsonValue,
+            questionOrder: qOrder++,
+            type,
+            marks,
+            stem,
+            optionsJson: (options ?? undefined) as unknown as Prisma.InputJsonValue | undefined,
+            boxes: resolvedBoxes,
+            boxLabelsJson: Array.isArray(q.boxLabels)
+              ? (q.boxLabels.map(String) as unknown as Prisma.InputJsonValue)
+              : undefined,
+            need: typeof q.need === 'number' && q.need > 0 ? Math.round(q.need) : null,
+            secretJson: secret as unknown as Prisma.InputJsonValue
+          });
+        }
+      }
+    }
+
+    try {
+      await prisma.$transaction(async (tx) => {
+        const savedPaper = existing
+          ? await tx.coTeacherPaper.update({
+              where: { id: existing.id },
+              data: {
+                skill: skill as ExerciseSkill,
+                series,
+                subject,
+                sortOrder,
+                isActive: true,
+                ...(savedAudioAssetId ? { audioAssetId: savedAudioAssetId } : {}),
+                ...(audioCues
+                  ? { audioCuesJson: audioCues as unknown as Prisma.InputJsonValue }
+                  : {}),
+                ...(audioNote ? { audioNote } : {})
+              },
+              select: { id: true }
+            })
+          : await tx.coTeacherPaper.create({
+              data: {
+                skill: skill as ExerciseSkill,
+                series,
+                fileKey,
+                subject,
+                sortOrder,
+                isActive: true,
+                ...(savedAudioAssetId ? { audioAssetId: savedAudioAssetId } : {}),
+                ...(audioCues
+                  ? { audioCuesJson: audioCues as unknown as Prisma.InputJsonValue }
+                  : {}),
+                ...(audioNote ? { audioNote } : {})
+              },
+              select: { id: true }
+            });
+
+        const importedExternalIds: string[] = [];
+        for (const pq of preparedQuestions) {
+          importedExternalIds.push(pq.externalId);
+          await tx.coTeacherPaperQuestion.upsert({
             where: {
               paperId_externalId: {
                 paperId: savedPaper.id,
-                externalId
+                externalId: pq.externalId
               }
             },
             create: {
               paperId: savedPaper.id,
-              externalId,
-              num,
-              textIndex: ti,
-              textNumber,
-              textTitle,
-              textName,
-              partIndex: pi,
-              partIntro,
-              parasJson: allTextParas as unknown as Prisma.InputJsonValue,
-              questionOrder: currentOrder,
-              type,
-              marks,
-              stem,
-              optionsJson: (options ?? undefined) as unknown as Prisma.InputJsonValue | undefined,
-              boxes: resolvedBoxes,
-              boxLabelsJson: Array.isArray(q.boxLabels)
-                ? (q.boxLabels.map(String) as unknown as Prisma.InputJsonValue)
-                : undefined,
-              need: typeof q.need === 'number' && q.need > 0 ? Math.round(q.need) : null,
-              secretJson: secret as unknown as Prisma.InputJsonValue,
+              externalId: pq.externalId,
+              num: pq.num,
+              textIndex: pq.textIndex,
+              textNumber: pq.textNumber,
+              textTitle: pq.textTitle,
+              textName: pq.textName,
+              partIndex: pq.partIndex,
+              partIntro: pq.partIntro,
+              parasJson: pq.parasJson,
+              questionOrder: pq.questionOrder,
+              type: pq.type,
+              marks: pq.marks,
+              stem: pq.stem,
+              optionsJson: pq.optionsJson,
+              boxes: pq.boxes,
+              boxLabelsJson: pq.boxLabelsJson,
+              need: pq.need,
+              secretJson: pq.secretJson,
               isActive: true
             },
             update: {
-              num,
-              textIndex: ti,
-              textNumber,
-              textTitle,
-              textName,
-              partIndex: pi,
-              partIntro,
-              parasJson: allTextParas as unknown as Prisma.InputJsonValue,
-              questionOrder: currentOrder,
-              type,
-              marks,
-              stem,
-              optionsJson: (options ?? undefined) as unknown as Prisma.InputJsonValue | undefined,
-              boxes: resolvedBoxes,
-              boxLabelsJson: Array.isArray(q.boxLabels)
-                ? (q.boxLabels.map(String) as unknown as Prisma.InputJsonValue)
-                : undefined,
-              need: typeof q.need === 'number' && q.need > 0 ? Math.round(q.need) : null,
-              secretJson: secret as unknown as Prisma.InputJsonValue
+              num: pq.num,
+              textIndex: pq.textIndex,
+              textNumber: pq.textNumber,
+              textTitle: pq.textTitle,
+              textName: pq.textName,
+              partIndex: pq.partIndex,
+              partIntro: pq.partIntro,
+              parasJson: pq.parasJson,
+              questionOrder: pq.questionOrder,
+              type: pq.type,
+              marks: pq.marks,
+              stem: pq.stem,
+              optionsJson: pq.optionsJson,
+              boxes: pq.boxes,
+              boxLabelsJson: pq.boxLabelsJson,
+              need: pq.need,
+              secretJson: pq.secretJson,
+              isActive: true
             }
           });
-
-          questionsUpserted++;
-          paperQuestionsCount++;
         }
+
+        if (existing) {
+          await tx.coTeacherPaperQuestion.updateMany({
+            where: {
+              paperId: savedPaper.id,
+              isActive: true,
+              ...(importedExternalIds.length > 0
+                ? { externalId: { notIn: importedExternalIds } }
+                : {})
+            },
+            data: { isActive: false }
+          });
+        }
+      }, TX_OPTIONS);
+    } catch (err) {
+      if (savedAudioAssetId) {
+        await prisma.exerciseAudioAsset
+          .delete({ where: { id: savedAudioAssetId } })
+          .catch((cleanupErr: unknown) => {
+            logger.warn(
+              { err: cleanupErr, assetId: savedAudioAssetId },
+              '[CoTeacher RL Importer] Failed cleaning up orphaned audio asset after import error'
+            );
+          });
       }
+      throw err;
     }
+
+    if (existing?.audioAssetId && savedAudioAssetId && existing.audioAssetId !== savedAudioAssetId) {
+      await prisma.exerciseAudioAsset
+        .delete({ where: { id: existing.audioAssetId } })
+        .catch((cleanupErr: unknown) => {
+          logger.warn(
+            { err: cleanupErr, assetId: existing.audioAssetId },
+            '[CoTeacher RL Importer] Failed deleting replaced audio asset'
+          );
+        });
+    }
+
+    if (existing) papersUpdated++;
+    else papersImported++;
+
+    const paperQuestionsCount = preparedQuestions.length;
+    questionsUpserted += paperQuestionsCount;
 
     const cueCount = audioCues
       ? audioCues.reduce((sum, g) => sum + g.items.length, 0)

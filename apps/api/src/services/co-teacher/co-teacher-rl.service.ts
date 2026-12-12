@@ -1,4 +1,5 @@
 import type {
+  CoTeacherClassification,
   CoTeacherMessage,
   CoTeacherPaper,
   CoTeacherPaperQuestion,
@@ -30,7 +31,7 @@ import { invokeAiModel, type AiChatTurn } from '../../ai-gateway/index.js';
 import { clampText, sanitizeAssistantReply } from '../../lib/ai-reply-guard.js';
 import { logger } from '../../lib/logger.js';
 import { prisma } from '../../lib/prisma.js';
-import { getAudioAssetById, saveAudioAsset } from '../audio-asset.service.js';
+import { saveAudioAsset } from '../audio-asset.service.js';
 import { checkCreditEligibility, deductCreditsForAiUsage } from '../credits.service.js';
 import { HttpError } from '../exercise.service.js';
 import { createNotification } from '../notification.service.js';
@@ -270,7 +271,7 @@ export async function getPublicRLPaperDetail(
 export async function getRLPaperAudioAsset(
   paperIdOrKey: string,
   allowInactive = false
-) {
+): Promise<{ id: string }> {
   const paper = await prisma.coTeacherPaper.findFirst({
     where: {
       OR: [{ id: paperIdOrKey }, { fileKey: paperIdOrKey }]
@@ -283,7 +284,7 @@ export async function getRLPaperAudioAsset(
   if (!paper || (!allowInactive && !paper.isActive) || !paper.audioAssetId) {
     throw new HttpError(404, 'No audio recording attached to this paper.', 'RL_AUDIO_NOT_FOUND');
   }
-  return getAudioAssetById(paper.audioAssetId);
+  return { id: paper.audioAssetId };
 }
 
 /* ---------- Admin Bank CRUD ---------- */
@@ -486,22 +487,34 @@ export async function uploadAdminRLPaperAudio(
     mimeType: params.mimeType || 'audio/mpeg'
   });
 
-  const updated = await prisma.coTeacherPaper.update({
-    where: { id: paperId },
-    data: {
-      audioAssetId: savedAsset.assetId,
-      ...(params.audioCues !== undefined
-        ? { audioCuesJson: params.audioCues as unknown as Prisma.InputJsonValue }
-        : {}),
-      ...(params.audioNote !== undefined ? { audioNote: params.audioNote } : {})
-    },
-    include: { _count: { select: { questions: true } } }
-  });
+  let updated;
+  try {
+    updated = await prisma.coTeacherPaper.update({
+      where: { id: paperId },
+      data: {
+        audioAssetId: savedAsset.assetId,
+        ...(params.audioCues !== undefined
+          ? { audioCuesJson: params.audioCues as unknown as Prisma.InputJsonValue }
+          : {}),
+        ...(params.audioNote !== undefined ? { audioNote: params.audioNote } : {})
+      },
+      include: { _count: { select: { questions: true } } }
+    });
+  } catch (err) {
+    await prisma.exerciseAudioAsset
+      .delete({ where: { id: savedAsset.assetId } })
+      .catch((cleanupErr: unknown) => {
+        logger.warn({ err: cleanupErr, assetId: savedAsset.assetId }, '[CoTeacher RL] Failed cleaning up orphaned uploaded audio');
+      });
+    throw err;
+  }
 
   if (existing.audioAssetId && existing.audioAssetId !== savedAsset.assetId) {
     await prisma.exerciseAudioAsset
       .delete({ where: { id: existing.audioAssetId } })
-      .catch(() => null);
+      .catch((cleanupErr: unknown) => {
+        logger.warn({ err: cleanupErr, assetId: existing.audioAssetId }, '[CoTeacher RL] Failed deleting replaced audio asset');
+      });
   }
 
   return toPaperSummaryView(updated);
@@ -641,6 +654,9 @@ function buildRLChatTurns(history: ReadonlyArray<{ role: string; content: string
     const role: 'user' | 'assistant' = m.role === 'assistant' ? 'assistant' : 'user';
     const content = clampText(m.content, RL_MAX_TURN_CHARS);
     if (!content) continue;
+    if (chatTurns.length === 0 && role === 'assistant') {
+      continue;
+    }
     if (chatTurns.length > 0 && chatTurns[chatTurns.length - 1]!.role === role) {
       chatTurns[chatTurns.length - 1]!.content = clampText(
         `${chatTurns[chatTurns.length - 1]!.content}\n\n${content}`,
@@ -652,6 +668,26 @@ function buildRLChatTurns(history: ReadonlyArray<{ role: string; content: string
   }
   return chatTurns;
 }
+
+function resolveRLRouteOverride(config: CoTeacherAdminConfigView) {
+  return config.rlProviderOverride && config.rlModelOverride?.trim()
+    ? {
+        provider: config.rlProviderOverride,
+        model: config.rlModelOverride.trim()
+      }
+    : null;
+}
+
+const RL_SUMMARY_JSON_SCHEMA: Record<string, unknown> = {
+  type: 'object',
+  properties: {
+    outcome: { type: 'string', enum: ['reached', 'partly', 'stuck'] },
+    summary: { type: 'string' },
+    reteach: { type: 'string' }
+  },
+  required: ['outcome', 'summary', 'reteach'],
+  additionalProperties: false
+};
 
 async function runRLTutorTurn(params: {
   user: User;
@@ -690,6 +726,8 @@ async function runRLTutorTurn(params: {
     session
   );
   const chatTurns = buildRLChatTurns(history);
+  const routeOverride = resolveRLRouteOverride(config);
+  const promptQuestionInput = toPromptQuestionInput(question, paper);
 
   let aiRes = await invokeAiModel({
     taskType: 'co_teacher',
@@ -699,7 +737,7 @@ async function runRLTutorTurn(params: {
     messages: chatTurns,
     temperature: 0.25,
     maxOutputTokens: 500,
-    routeOverride: null,
+    routeOverride,
     usePromptCache: config.usePromptCache
   });
 
@@ -717,7 +755,7 @@ async function runRLTutorTurn(params: {
   const concern = (session.rlConcern || 'hint') as CoTeacherRLConcern;
   const leaked = checkRLAntiLeak({
     reply: aiRes.text,
-    question: toPromptQuestionInput(question, paper),
+    question: promptQuestionInput,
     concern,
     studentMessagesText
   });
@@ -736,7 +774,7 @@ async function runRLTutorTurn(params: {
       messages: chatTurns,
       temperature: 0.2,
       maxOutputTokens: 500,
-      routeOverride: null,
+      routeOverride,
       usePromptCache: config.usePromptCache
     });
     if (retryRes.text.trim()) {
@@ -761,7 +799,7 @@ async function runRLTutorTurn(params: {
         messages: chatTurns,
         temperature: 0.55,
         maxOutputTokens: 500,
-        routeOverride: null,
+        routeOverride,
         usePromptCache: config.usePromptCache
       });
       totalIn += retryRes.usage.promptTokens ?? 0;
@@ -771,8 +809,25 @@ async function runRLTutorTurn(params: {
       totalLatency += retryRes.latencyMs;
       const retryGuard = sanitizeAssistantReply(retryRes.text);
       if (retryGuard.reply && (!retryGuard.hadRepetitionLoop || retryGuard.reply.length >= 40)) {
-        aiRes = retryRes;
-        loopGuard = retryGuard;
+        const postLoopLeaked = checkRLAntiLeak({
+          reply: retryGuard.reply,
+          question: promptQuestionInput,
+          concern,
+          studentMessagesText
+        });
+        if (postLoopLeaked.length > 0) {
+          logger.warn(
+            { sessionId: session.id, leaked: postLoopLeaked },
+            '[CoTeacher RL] Loop retry leaked hidden answer; substituting safe Socratic prompt'
+          );
+          loopGuard = {
+            reply: 'Let us look closely at the evidence in the text. Which exact words in the passage connect to your idea?',
+            hadRepetitionLoop: true
+          };
+        } else {
+          aiRes = retryRes;
+          loopGuard = retryGuard;
+        }
       } else {
         loopGuard = {
           reply: 'Let us focus on one small part of this question. Which sentence in the text connects to your idea?',
@@ -865,6 +920,27 @@ export async function startOrResumeRLSession(
   const isStaff = user.role === 'ADMIN' || user.role === 'INSTRUCTOR';
   const sessionDay = todayUtcDay();
 
+  // Enforce daily conduct termination check (non-preview)
+  if (!isPreview) {
+    const terminatedToday = await prisma.coTeacherSession.findFirst({
+      where: {
+        studentId: user.id,
+        sessionMode: 'RL_QUESTION',
+        sessionDay,
+        status: 'TERMINATED_CONDUCT',
+        isPreview: false
+      },
+      select: { id: true }
+    });
+    if (terminatedToday) {
+      throw new HttpError(
+        403,
+        'Your Co-Teacher session was closed for conduct today. Please speak to your teacher.',
+        'SESSION_TERMINATED_TODAY'
+      );
+    }
+  }
+
   // Check if an active session already exists for this student + question + concern + answer
   const existing = await prisma.coTeacherSession.findFirst({
     where: {
@@ -911,6 +987,7 @@ export async function startOrResumeRLSession(
   if (note) firstMsg += `\n${note}`;
 
   const studentName = user.name?.trim() || user.email?.split('@')[0] || 'Student';
+  const studentClass = user.className?.trim() || null;
 
   // Zero-token deterministic check: if student asks CHECK on MCQ/PICK and their letter(s) match the official answer
   const parsedSecret = parseSecretJson(question.secretJson);
@@ -945,7 +1022,7 @@ export async function startOrResumeRLSession(
           studentId: user.id,
           instructorId,
           studentName,
-          studentClass: null,
+          studentClass,
           sessionDay,
           isPreview,
           status: 'ACTIVE',
@@ -1019,7 +1096,7 @@ export async function startOrResumeRLSession(
         studentId: user.id,
         instructorId,
         studentName,
-        studentClass: null,
+        studentClass,
         sessionDay,
         isPreview,
         status: 'ACTIVE',
@@ -1112,24 +1189,37 @@ export async function sendRLMessage(
   if (harm) {
     wellbeingFlagged = true;
     if (!wellbeingNote) wellbeingNote = buildWellbeingSummaryLine(text, harmTerms);
-    if (!session.isPreview && session.instructorId) {
-      await createNotification(prisma, {
-        userId: session.instructorId,
-        type: 'CO_TEACHER_WELLBEING_ALERT',
-        title: `Wellbeing alert: ${session.studentName}`,
-        body: wellbeingNote,
-        link: '/instructor/co-teacher',
-        metadata: { sessionId: session.id, terms: harmTerms }
-      }).catch(() => null);
-      const targets = await resolveRLTeacherChatIds(session.instructorId, config);
+    if (!session.isPreview) {
+      if (session.instructorId) {
+        void createNotification(prisma, {
+          userId: session.instructorId,
+          type: 'CO_TEACHER_WELLBEING_ALERT',
+          title: `Wellbeing alert: ${session.studentName}`,
+          body: wellbeingNote,
+          link: '/instructor/co-teacher',
+          metadata: { sessionId: session.id, terms: harmTerms }
+        }).catch((err: unknown) => {
+          logger.warn({ err, sessionId: session.id }, '[CoTeacher RL] Wellbeing notification failed');
+        });
+      }
       const alertHtml =
         `💛 <b>EdumenAI CO-TEACHER - Wellbeing alert (${question.paper.skill})</b>\n` +
         `Student: ${escapeTelegramHtml(session.studentName)}\n` +
         `Please check on this student in person.\n` +
         `Message:\n${quoteTelegramEvidence(text)}`;
-      for (const chatId of targets) {
-        await sendTelegramMessage(chatId, alertHtml, 'HTML').catch(() => null);
-      }
+      void resolveRLTeacherChatIds(session.instructorId, config)
+        .then((targets) =>
+          Promise.all(
+            targets.map((chatId) =>
+              sendTelegramMessage(chatId, alertHtml, 'HTML').catch((err: unknown) => {
+                logger.warn({ err, sessionId: session.id, chatId }, '[CoTeacher RL] Wellbeing Telegram alert failed');
+              })
+            )
+          )
+        )
+        .catch((err: unknown) => {
+          logger.warn({ err, sessionId: session.id }, '[CoTeacher RL] Wellbeing alert dispatch failed');
+        });
     }
   }
 
@@ -1168,24 +1258,37 @@ export async function sendRLMessage(
       return { upd, uMsg, aMsg };
     });
 
-    if (!session.isPreview && session.instructorId) {
-      await createNotification(prisma, {
-        userId: session.instructorId,
-        type: 'CO_TEACHER_CONDUCT_ALERT',
-        title: `Conduct alert: ${session.studentName}`,
-        body: `Inappropriate message ended ${question.paper.series} ${question.paper.skill} Q${question.num}.`,
-        link: '/instructor/co-teacher',
-        metadata: { sessionId: session.id, profanityTerms }
-      }).catch(() => null);
-      const targets = await resolveRLTeacherChatIds(session.instructorId, config);
+    if (!session.isPreview) {
+      if (session.instructorId) {
+        void createNotification(prisma, {
+          userId: session.instructorId,
+          type: 'CO_TEACHER_CONDUCT_ALERT',
+          title: `Conduct alert: ${session.studentName}`,
+          body: `Inappropriate message ended ${question.paper.series} ${question.paper.skill} Q${question.num}.`,
+          link: '/instructor/co-teacher',
+          metadata: { sessionId: session.id, profanityTerms }
+        }).catch((err: unknown) => {
+          logger.warn({ err, sessionId: session.id }, '[CoTeacher RL] Conduct notification failed');
+        });
+      }
       const conductHtml =
         `🚨 <b>EdumenAI CO-TEACHER - Conduct alert (${question.paper.skill})</b>\n` +
         `Student: ${escapeTelegramHtml(session.studentName)}\n` +
         `Paper: ${escapeTelegramHtml(question.paper.series)} Q${escapeTelegramHtml(question.num)}\n` +
         `Reported message:\n${quoteTelegramEvidence(text)}`;
-      for (const chatId of targets) {
-        await sendTelegramMessage(chatId, conductHtml, 'HTML').catch(() => null);
-      }
+      void resolveRLTeacherChatIds(session.instructorId, config)
+        .then((targets) =>
+          Promise.all(
+            targets.map((chatId) =>
+              sendTelegramMessage(chatId, conductHtml, 'HTML').catch((err: unknown) => {
+                logger.warn({ err, sessionId: session.id, chatId }, '[CoTeacher RL] Conduct Telegram alert failed');
+              })
+            )
+          )
+        )
+        .catch((err: unknown) => {
+          logger.warn({ err, sessionId: session.id }, '[CoTeacher RL] Conduct alert dispatch failed');
+        });
     }
 
     const prior = await prisma.coTeacherMessage.findMany({
@@ -1314,18 +1417,20 @@ export async function finishRLSession(
 
   const billingUser = session.student ?? user;
 
-  // Zero-token guard: skip AI summary call if student sent 0 follow-up replies
+  // Zero-token guard: skip AI summary call if student sent 0 follow-up replies.
+  // Never block Finish on 0 credits so ACTIVE sessions cannot stay permanently trapped.
   if (session.studentMessageCount > 0) {
-    await checkCreditEligibility(billingUser, session.instructorId);
     try {
       const res = await invokeAiModel({
         taskType: 'co_teacher',
         operationName: 'CoTeacherRLSummary',
         systemPrompt: summaryPrompt,
         userPrompt: userSummaryInput,
+        jsonSchema: RL_SUMMARY_JSON_SCHEMA,
+        schemaName: 'co_teacher_rl_summary',
         temperature: 0.1,
-        maxOutputTokens: 320,
-        routeOverride: null,
+        maxOutputTokens: 1200,
+        routeOverride: resolveRLRouteOverride(config),
         usePromptCache: config.usePromptCache
       });
       inTok = res.usage.promptTokens ?? 0;
@@ -1351,7 +1456,11 @@ export async function finishRLSession(
         estCost = deduction.estimatedCostUsd ?? 0;
       }
 
-      const raw = res.text;
+      const raw = res.text
+        .trim()
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/\s*```$/, '')
+        .trim();
       const start = raw.indexOf('{');
       const end = raw.lastIndexOf('}');
       if (start !== -1 && end > start) {
@@ -1360,9 +1469,20 @@ export async function finishRLSession(
           summary?: string;
           reteach?: string;
         };
-        if (parsed.outcome) outcome = String(parsed.outcome);
-        if (parsed.summary) summary = String(parsed.summary);
-        if (parsed.reteach) reteach = String(parsed.reteach);
+        const normalizedOutcome = String(parsed.outcome || '').trim().toLowerCase();
+        if (
+          normalizedOutcome === 'reached' ||
+          normalizedOutcome === 'partly' ||
+          normalizedOutcome === 'stuck'
+        ) {
+          outcome = normalizedOutcome;
+        }
+        if (typeof parsed.summary === 'string' && parsed.summary.trim()) {
+          summary = parsed.summary.trim();
+        }
+        if (typeof parsed.reteach === 'string') {
+          reteach = parsed.reteach.trim();
+        }
       }
     } catch (err) {
       logger.warn({ err, sessionId: session.id }, '[CoTeacher RL] Summary generation failed');
@@ -1372,8 +1492,14 @@ export async function finishRLSession(
     summary = 'Student submitted an answer matching the mark scheme for teacher mark review.';
   }
 
-  const classification =
-    outcome === 'reached' ? 'EXCELLENT' : outcome === 'partly' ? 'AVERAGE' : 'NEEDS_SUPPORT';
+  const classification: CoTeacherClassification | null =
+    outcome === 'reached'
+      ? 'EXCELLENT'
+      : outcome === 'partly'
+        ? 'AVERAGE'
+        : outcome === 'stuck'
+          ? 'NEEDS_SUPPORT'
+          : null;
 
   const claim = await prisma.coTeacherSession.updateMany({
     where: { id: session.id, status: 'ACTIVE' },
@@ -1494,6 +1620,8 @@ async function sendRLTelegramReport(
 
   const html = lines.join('\n');
   for (const chatId of chatIds) {
-    await sendTelegramMessage(chatId, html, 'HTML').catch(() => null);
+    await sendTelegramMessage(chatId, html, 'HTML').catch((err: unknown) => {
+      logger.warn({ err, sessionId: session.id, chatId }, '[CoTeacher RL] Telegram report send failed');
+    });
   }
 }

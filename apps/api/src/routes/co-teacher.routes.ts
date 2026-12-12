@@ -82,11 +82,62 @@ import { HttpError } from '../services/exercise.service.js';
 
 const router: Router = Router();
 
+const MAX_SCAN_FILES = 4;
+const MAX_SCAN_FILE_BYTES = 6 * 1024 * 1024; // 6 MB per file
+const MAX_SCAN_TOTAL_BYTES = 16 * 1024 * 1024; // 16 MB combined ceiling
+
+function detectAllowedScanMime(buffer: Buffer): 'image/jpeg' | 'image/png' | 'image/webp' | 'application/pdf' | null {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 12) {
+    return null;
+  }
+  // JPEG: FF D8 FF
+  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+    return 'image/jpeg';
+  }
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    buffer[0] === 0x89 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x4e &&
+    buffer[3] === 0x47 &&
+    buffer[4] === 0x0d &&
+    buffer[5] === 0x0a &&
+    buffer[6] === 0x1a &&
+    buffer[7] === 0x0a
+  ) {
+    return 'image/png';
+  }
+  // WebP: RIFF....WEBP
+  if (
+    buffer[0] === 0x52 &&
+    buffer[1] === 0x49 &&
+    buffer[2] === 0x46 &&
+    buffer[3] === 0x46 &&
+    buffer[8] === 0x57 &&
+    buffer[9] === 0x45 &&
+    buffer[10] === 0x42 &&
+    buffer[11] === 0x50
+  ) {
+    return 'image/webp';
+  }
+  // PDF: %PDF-
+  if (
+    buffer[0] === 0x25 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x44 &&
+    buffer[3] === 0x46 &&
+    buffer[4] === 0x2d
+  ) {
+    return 'application/pdf';
+  }
+  return null;
+}
+
 const scanUpload = multer({
   storage: multer.memoryStorage(),
   limits: {
-    fileSize: 12 * 1024 * 1024,
-    files: 8
+    fileSize: MAX_SCAN_FILE_BYTES,
+    files: MAX_SCAN_FILES
   },
   fileFilter: (_req, file, cb) => {
     const allowed = [
@@ -307,7 +358,7 @@ router.post(
 router.post(
   '/sessions/:id/transcribe',
   requireAuth,
-  scanUpload.array('files', 8) as unknown as RequestHandler,
+  scanUpload.array('files', MAX_SCAN_FILES) as unknown as RequestHandler,
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const user = requireActiveUser(res);
@@ -315,11 +366,38 @@ router.post(
       if (uploaded.length === 0) {
         throw new HttpError(400, 'Please upload at least one image or PDF.', 'FILES_REQUIRED');
       }
-      const payloads: AiFilePayload[] = uploaded.map((f) => ({
-        base64: f.buffer.toString('base64'),
-        mimeType: f.mimetype === 'image/jpg' ? 'image/jpeg' : f.mimetype,
-        filename: f.originalname || 'page.jpg'
-      }));
+      if (uploaded.length > MAX_SCAN_FILES) {
+        throw new HttpError(
+          400,
+          `Maximum ${MAX_SCAN_FILES} pages per upload.`,
+          'TOO_MANY_PAGES'
+        );
+      }
+
+      const totalBytes = uploaded.reduce((sum, f) => sum + (f.buffer?.byteLength ?? 0), 0);
+      if (totalBytes > MAX_SCAN_TOTAL_BYTES) {
+        throw new HttpError(
+          413,
+          'Combined upload size exceeds the 16 MB limit. Please upload fewer or smaller files.',
+          'SCAN_PAYLOAD_TOO_LARGE'
+        );
+      }
+
+      const payloads: AiFilePayload[] = uploaded.map((f) => {
+        const verifiedMime = detectAllowedScanMime(f.buffer);
+        if (!verifiedMime) {
+          throw new HttpError(
+            400,
+            `File "${f.originalname || 'upload'}" is not a valid JPG, PNG, WebP image or PDF.`,
+            'INVALID_FILE_SIGNATURE'
+          );
+        }
+        return {
+          base64: f.buffer.toString('base64'),
+          mimeType: verifiedMime,
+          filename: f.originalname || (verifiedMime === 'application/pdf' ? 'page.pdf' : 'page.jpg')
+        };
+      });
       const data = await transcribeCoTeacherHandwriting(
         user,
         String(req.params.id || ''),

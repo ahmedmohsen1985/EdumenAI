@@ -126,8 +126,85 @@ const BADGE_STYLES: Record<CoTeacherPdfBadgeTone, BadgeStyle> = {
   }
 };
 
+const ARABIC_TRANSLIT_MAP: Record<string, string> = {
+  '\u0621': "'",
+  '\u0622': 'a',
+  '\u0623': 'a',
+  '\u0624': 'w',
+  '\u0625': 'i',
+  '\u0626': 'y',
+  '\u0627': 'a',
+  '\u0628': 'b',
+  '\u0629': 'a',
+  '\u062A': 't',
+  '\u062B': 'th',
+  '\u062C': 'j',
+  '\u062D': 'h',
+  '\u062E': 'kh',
+  '\u062F': 'd',
+  '\u0630': 'dh',
+  '\u0631': 'r',
+  '\u0632': 'z',
+  '\u0633': 's',
+  '\u0634': 'sh',
+  '\u0635': 's',
+  '\u0636': 'd',
+  '\u0637': 't',
+  '\u0638': 'z',
+  '\u0639': 'a',
+  '\u063A': 'gh',
+  '\u0640': '',
+  '\u0641': 'f',
+  '\u0642': 'q',
+  '\u0643': 'k',
+  '\u0644': 'l',
+  '\u0645': 'm',
+  '\u0646': 'n',
+  '\u0647': 'h',
+  '\u0648': 'w',
+  '\u0649': 'a',
+  '\u064A': 'y',
+  '\u0660': '0',
+  '\u0661': '1',
+  '\u0662': '2',
+  '\u0663': '3',
+  '\u0664': '4',
+  '\u0665': '5',
+  '\u0666': '6',
+  '\u0667': '7',
+  '\u0668': '8',
+  '\u0669': '9',
+  '\u06F0': '0',
+  '\u06F1': '1',
+  '\u06F2': '2',
+  '\u06F3': '3',
+  '\u06F4': '4',
+  '\u06F5': '5',
+  '\u06F6': '6',
+  '\u06F7': '7',
+  '\u06F8': '8',
+  '\u06F9': '9',
+  '\u060C': ',',
+  '\u061B': ';',
+  '\u061F': '?'
+};
+
+function transliterateNonWinAnsi(raw: string): string {
+  // Replace Arabic letters/digits with readable Latin equivalents and strip diacritics
+  let out = raw
+    .replace(/[\u064B-\u065F\u0670]/g, '')
+    .replace(/[\u060C\u061B\u061F\u0621-\u064A\u0660-\u0669\u06F0-\u06F9]/g, (ch) =>
+      ARABIC_TRANSLIT_MAP[ch] ?? ''
+    );
+  // Fold Latin-Extended letters (e.g. Turkish/Eastern European accents outside WinAnsi) to ASCII
+  out = out.replace(/[\u0100-\u024F\u1E00-\u1EFF]/g, (ch) =>
+    ch.normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+  );
+  return out;
+}
+
 function toLatin1Safe(input: string | null | undefined): string {
-  return String(input ?? '')
+  return transliterateNonWinAnsi(String(input ?? ''))
     .replace(/\r\n?/g, '\n')
     .replace(/\t/g, '  ')
     .replace(/[\u2018\u2019\u201A\u2032\u2035]/g, "'")
@@ -141,14 +218,19 @@ function toLatin1Safe(input: string | null | undefined): string {
     .replace(/[\u2713\u2714]/g, '[OK]')
     .replace(/[\u2717\u2718]/g, '[X]')
     .replace(/[\u00A0\u2007\u202F]/g, ' ')
-    .replace(/[\u200B-\u200D\uFEFF]/g, '')
-    .replace(/[^\x0A\x20-\x7E\xA0-\xFF]/g, '')
+    .replace(/[\u00AD\u200B-\u200D\uFEFF]/g, '')
+    .replace(/[^\x0A\x20-\x7E\xA1-\xAC\xAE-\xFF]/g, '')
     .replace(/ +\n/g, '\n')
     .replace(/ +$/gm, '');
 }
 
 function toSingleLineSafe(input: string | null | undefined): string {
   return toLatin1Safe(input).replace(/\n+/g, ' ').replace(/\s{2,}/g, ' ').trim();
+}
+
+function toSafeDisplayName(input: string | null | undefined, fallback = 'Student'): string {
+  const safe = toSingleLineSafe(input);
+  return safe.length > 0 ? safe : fallback;
 }
 
 function splitWordToFit(word: string, font: PDFFont, fontSize: number, maxWidth: number): string[] {
@@ -658,52 +740,59 @@ class PdfLayout {
     cleanRows.forEach((row, idx) => {
       const labelLines = wrapPlainText(row.label, this.fontBold, 8.5, labelColW);
       const valLines = wrapPlainText(row.value, this.fontRegular, 9.5, valColW);
-      const count = Math.max(labelLines.length, valLines.length, 1);
-      const rowH = padY * 2 + count * lineH - 3;
-
-      this.ensureSpace(rowH + 2);
-      const rowBottom = this.y - rowH;
+      const totalLines = Math.max(labelLines.length, valLines.length, 1);
       const fill = idx % 2 === 0 ? C.white : C.slateBg;
 
-      this.page.drawRectangle({
-        x: M,
-        y: rowBottom,
-        width: CW,
-        height: rowH,
-        color: fill,
-        borderColor: C.slateBorder,
-        borderWidth: 0.6
-      });
-
-      let ly = this.y - padY - 8.5;
-      for (const ll of labelLines) {
-        if (ll) {
-          this.page.drawText(ll, {
-            x: M + padX,
-            y: ly,
-            size: 8.5,
-            font: this.fontBold,
-            color: C.slateSubtle
-          });
+      let offset = 0;
+      while (offset < totalLines) {
+        const available = this.y - BOTTOM_Y - padY * 2;
+        let maxLinesHere = Math.floor(available / lineH);
+        if (maxLinesHere < 2) {
+          this.newPage();
+          maxLinesHere = Math.floor((this.y - BOTTOM_Y - padY * 2) / lineH);
         }
-        ly -= lineH;
-      }
+        const sliceCount = Math.max(1, Math.min(totalLines - offset, maxLinesHere));
+        const rowH = padY * 2 + sliceCount * lineH - 3;
+        const rowBottom = this.y - rowH;
 
-      let vy = this.y - padY - 8.5;
-      for (const vl of valLines) {
-        if (vl) {
-          this.page.drawText(vl, {
-            x: M + padX + labelColW + padX,
-            y: vy,
-            size: 9.5,
-            font: this.fontRegular,
-            color: C.navyText
-          });
+        this.page.drawRectangle({
+          x: M,
+          y: rowBottom,
+          width: CW,
+          height: rowH,
+          color: fill,
+          borderColor: C.slateBorder,
+          borderWidth: 0.6
+        });
+
+        let ly = this.y - padY - 8.5;
+        for (let i = offset; i < offset + sliceCount; i++) {
+          const ll = labelLines[i];
+          if (ll) {
+            this.page.drawText(ll, {
+              x: M + padX,
+              y: ly,
+              size: 8.5,
+              font: this.fontBold,
+              color: C.slateSubtle
+            });
+          }
+          const vl = valLines[i];
+          if (vl) {
+            this.page.drawText(vl, {
+              x: M + padX + labelColW + padX,
+              y: ly,
+              size: 9.5,
+              font: this.fontRegular,
+              color: C.navyText
+            });
+          }
+          ly -= lineH;
         }
-        vy -= lineH;
-      }
 
-      this.y = rowBottom;
+        this.y = rowBottom;
+        offset += sliceCount;
+      }
     });
 
     this.y -= 12;
@@ -894,10 +983,10 @@ function drawMetadataCard(layout: PdfLayout, spec: CoTeacherPdfDocumentSpec): vo
   const colGap = 16;
   const colW = (CW - padX * 2 - colGap) / 2;
 
-  const studentLine = toSingleLineSafe(spec.studentName || 'Student');
-  const classLine = toSingleLineSafe(spec.studentClass || 'General');
-  const taskLine = toSingleLineSafe(spec.taskOrPaperLabel || '-');
-  const subjectLine = toSingleLineSafe(spec.subjectLabel || 'English as a Second Language');
+  const studentLine = toSafeDisplayName(spec.studentName, 'Student');
+  const classLine = toSafeDisplayName(spec.studentClass, 'General');
+  const taskLine = toSafeDisplayName(spec.taskOrPaperLabel, '-');
+  const subjectLine = toSafeDisplayName(spec.subjectLabel, 'English as a Second Language');
   const generatedLine = toSingleLineSafe(spec.generatedAt || '');
 
   const studentWrapped = wrapPlainText(studentLine, fontBold, 10, colW);
@@ -1271,11 +1360,24 @@ function drawSummaryBody(layout: PdfLayout, bodyText: string): void {
   }
 }
 
+const MAX_PDF_TRANSCRIPT_TURNS = 200;
+const MAX_PDF_TURN_CHARS = 4000;
+
 function drawTranscript(layout: PdfLayout, turns: CoTeacherPdfTurn[]): void {
-  const validTurns = turns.filter((t) => toLatin1Safe(t.content).trim().length > 0);
-  if (validTurns.length === 0) return;
+  const allValidTurns = turns.filter((t) => toLatin1Safe(t.content).trim().length > 0);
+  if (allValidTurns.length === 0) return;
+  const omittedCount = Math.max(0, allValidTurns.length - MAX_PDF_TRANSCRIPT_TURNS);
+  const validTurns =
+    omittedCount > 0 ? allValidTurns.slice(-MAX_PDF_TRANSCRIPT_TURNS) : allValidTurns;
 
   layout.drawSectionHeading('CONVERSATION TRANSCRIPT');
+
+  if (omittedCount > 0) {
+    layout.drawInsetBoxedLines(
+      [`Showing the most recent ${MAX_PDF_TRANSCRIPT_TURNS} messages (${omittedCount} earlier messages omitted for PDF size).`],
+      'slate'
+    );
+  }
 
   const padX = 11;
   const padY = 8;
@@ -1286,14 +1388,22 @@ function drawTranscript(layout: PdfLayout, turns: CoTeacherPdfTurn[]): void {
     const bg = isStudent ? C.indigoTint : C.slateBg;
     const border = isStudent ? C.indigoBorder : C.slateBorder;
     const labelColor = isStudent ? C.indigoDark : C.slateSubtle;
-    const speaker = toSingleLineSafe(turn.speakerLabel || (isStudent ? 'STUDENT' : 'CO-TEACHER')).toUpperCase();
+    const speaker = toSafeDisplayName(
+      turn.speakerLabel,
+      isStudent ? 'STUDENT' : 'CO-TEACHER'
+    ).toUpperCase();
 
     const metaParts: string[] = [];
     if (turn.origin) metaParts.push(toSingleLineSafe(turn.origin));
     if (turn.timestamp) metaParts.push(toSingleLineSafe(turn.timestamp));
     const metaText = metaParts.join(' | ');
 
-    const bodyLines = wrapPlainText(turn.content.trim(), layout.fontRegular, 9.5, CW - padX * 2 - 4);
+    const trimmedTurn = turn.content.trim();
+    const boundedTurn =
+      trimmedTurn.length > MAX_PDF_TURN_CHARS
+        ? `${trimmedTurn.slice(0, MAX_PDF_TURN_CHARS).trimEnd()} [...truncated]`
+        : trimmedTurn;
+    const bodyLines = wrapPlainText(boundedTurn, layout.fontRegular, 9.5, CW - padX * 2 - 4);
     if (bodyLines.length === 0) continue;
 
     let offset = 0;
@@ -1389,12 +1499,13 @@ export async function buildCoTeacherStructuredPdf(
   const fontBold = await doc.embedFont(StandardFonts.HelveticaBold);
 
   const audienceLabel = spec.audience === 'teacher' ? 'TEACHER REPORT' : 'STUDENT COPY';
+  const safeStudentHeader = toSafeDisplayName(spec.studentName, 'Student');
   const layout = new PdfLayout(
     doc,
     fontRegular,
     fontBold,
     `EdumenAI CO-TEACHER - ${audienceLabel}`,
-    `${spec.studentName} | ${spec.taskOrPaperLabel}`
+    `${safeStudentHeader} | ${toSafeDisplayName(spec.taskOrPaperLabel, 'Session')}`
   );
 
   // 1. Navy-indigo Header Banner + Audience Pill + Subtitle Bar

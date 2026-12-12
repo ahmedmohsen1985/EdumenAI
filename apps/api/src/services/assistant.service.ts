@@ -327,16 +327,16 @@ async function ensureDefaultProfilesExist(): Promise<
 }
 
 export async function listAssistantProfilesAdmin(): Promise<AssistantProfileAdmin[]> {
-  return appCache.getOrSet(ASSISTANT_PROFILES_CACHE_KEY, async () => {
-    try {
+  try {
+    return await appCache.getOrSet(ASSISTANT_PROFILES_CACHE_KEY, async () => {
       const rows = await ensureDefaultProfilesExist();
       return rows.map(toProfileAdminView);
-    } catch (err) {
-      logger.warn({ err }, '[Assistant] Failed reading AssistantProfile from DB; using defaults');
-      const baseCfg = await getAssistantAdminConfig();
-      return buildFallbackInMemoryProfiles(baseCfg);
-    }
-  });
+    });
+  } catch (err) {
+    logger.warn({ err }, '[Assistant] Failed reading AssistantProfile from DB; using uncached defaults');
+    const baseCfg = await getAssistantAdminConfig();
+    return buildFallbackInMemoryProfiles(baseCfg);
+  }
 }
 
 export async function createAssistantProfile(
@@ -490,17 +490,17 @@ export async function deleteAssistantProfile(id: string): Promise<{ deleted: tru
 }
 
 export async function getAssistantAdminConfig(): Promise<AssistantAdminConfig> {
-  return appCache.getOrSet(ASSISTANT_CONFIG_CACHE_KEY, async () => {
-    try {
+  try {
+    return await appCache.getOrSet(ASSISTANT_CONFIG_CACHE_KEY, async () => {
       const row = await prisma.assistantConfig.findUnique({
         where: { key: 'default' }
       });
       return toAdminConfigView(row);
-    } catch (err) {
-      logger.warn({ err }, '[Assistant] Failed reading AssistantConfig from DB; using defaults');
-      return toAdminConfigView(null);
-    }
-  });
+    });
+  } catch (err) {
+    logger.warn({ err }, '[Assistant] Failed reading AssistantConfig from DB; using uncached defaults');
+    return toAdminConfigView(null);
+  }
 }
 
 export async function getAssistantPublicConfig(): Promise<AssistantPublicConfig> {
@@ -656,8 +656,27 @@ export async function runAssistantChat(params: {
     throw new HttpError(400, 'Please enter a valid question to send.', 'INVALID_CHAT_MESSAGES');
   }
 
+  // Resolve sponsoring instructor if an enrolled student has an active sponsoring instructor
+  let sponsoringInstructorId: string | null = null;
+  if (params.user.role === 'STUDENT') {
+    const sponsoredEnrollment = await prisma.studentInstructor.findFirst({
+      where: {
+        studentId: params.user.id,
+        status: 'APPROVED',
+        instructor: {
+          role: 'INSTRUCTOR',
+          accountStatus: 'ACTIVE',
+          sponsorStudentCredits: true
+        }
+      },
+      orderBy: { respondedAt: 'desc' },
+      select: { instructorId: true }
+    });
+    sponsoringInstructorId = sponsoredEnrollment?.instructorId ?? null;
+  }
+
   // Enforce credit eligibility before invoking AI (admins bypass inside checkCreditEligibility)
-  await checkCreditEligibility(params.user, null);
+  await checkCreditEligibility(params.user, sponsoringInstructorId);
 
   const latestUserMessage = normalizedMessages[normalizedMessages.length - 1].content;
   const routeOverride =
@@ -693,6 +712,11 @@ export async function runAssistantChat(params: {
     routeOverride
   });
 
+  let totalPromptTokens = aiResult.usage.promptTokens ?? 0;
+  let totalCompletionTokens = aiResult.usage.completionTokens ?? 0;
+  let totalTokensUsed =
+    aiResult.usage.totalTokens ?? totalPromptTokens + totalCompletionTokens;
+
   let sanitized = sanitizeAssistantReply(aiResult.text);
   if (sanitized.hadRepetitionLoop) {
     logger.warn(
@@ -718,6 +742,12 @@ export async function runAssistantChat(params: {
         maxOutputTokens: ASSISTANT_MAX_OUTPUT_TOKENS,
         routeOverride
       });
+      const retryPrompt = retryResult.usage.promptTokens ?? 0;
+      const retryCompletion = retryResult.usage.completionTokens ?? 0;
+      totalPromptTokens += retryPrompt;
+      totalCompletionTokens += retryCompletion;
+      totalTokensUsed += retryResult.usage.totalTokens ?? retryPrompt + retryCompletion;
+
       const retrySanitized = sanitizeAssistantReply(retryResult.text);
       if (retrySanitized.reply && (!retrySanitized.hadRepetitionLoop || retrySanitized.reply.length >= 40)) {
         aiResult = retryResult;
@@ -745,12 +775,12 @@ export async function runAssistantChat(params: {
   try {
     await deductCreditsForAiUsage({
       studentUser: params.user,
-      directBilledUserId: params.user.id,
+      instructorId: sponsoringInstructorId,
       provider: aiResult.provider,
       model: aiResult.model,
-      promptTokens: aiResult.usage.promptTokens,
-      completionTokens: aiResult.usage.completionTokens,
-      tokensUsed: aiResult.usage.totalTokens,
+      promptTokens: totalPromptTokens,
+      completionTokens: totalCompletionTokens,
+      tokensUsed: totalTokensUsed,
       operation: 'assistant_chat'
     });
   } catch (creditErr) {

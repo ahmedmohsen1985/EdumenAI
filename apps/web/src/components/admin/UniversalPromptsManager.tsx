@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import type {
+  PaperGraderSkillVisibility,
   UniversalPaperSkill,
   UniversalPromptExerciseView,
   UniversalPromptSlot,
@@ -11,6 +12,8 @@ import {
   AlertCircle,
   BookOpen,
   CheckCircle2,
+  Eye,
+  EyeOff,
   FileText,
   Headphones,
   Loader2,
@@ -28,6 +31,8 @@ import {
   createAdminUniversalPrompt,
   deleteAdminUniversalPrompt,
   fetchAdminUniversalPrompts,
+  fetchPaperGraderVisibility,
+  updateAdminPaperGraderVisibility,
   updateAdminUniversalPrompt
 } from '../../lib/paper-grader-api';
 import { MarkSchemesManager } from '../paper-grader/MarkSchemesManager';
@@ -109,6 +114,27 @@ export function UniversalPromptsManager(): React.ReactElement {
   const [newSkillDraft, setNewSkillDraft] = useState<UniversalPaperSkill | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [visibilityBySkill, setVisibilityBySkill] = useState<
+    Partial<Record<UniversalPaperSkill, PaperGraderSkillVisibility>>
+  >({});
+  const [isLoadingVisibility, setIsLoadingVisibility] = useState<boolean>(true);
+  const [togglingSkill, setTogglingSkill] = useState<UniversalPaperSkill | null>(null);
+
+  const loadVisibility = useCallback(async () => {
+    setIsLoadingVisibility(true);
+    try {
+      const summary = await fetchPaperGraderVisibility();
+      const map: Partial<Record<UniversalPaperSkill, PaperGraderSkillVisibility>> = {};
+      for (const item of summary.skills) {
+        map[item.skill] = item;
+      }
+      setVisibilityBySkill(map);
+    } catch {
+      // Visibility defaults remain usable if endpoint is temporarily unavailable
+    } finally {
+      setIsLoadingVisibility(false);
+    }
+  }, []);
 
   const loadPrompts = useCallback(async () => {
     setIsLoading(true);
@@ -125,7 +151,31 @@ export function UniversalPromptsManager(): React.ReactElement {
 
   useEffect(() => {
     void loadPrompts();
-  }, [loadPrompts]);
+    void loadVisibility();
+  }, [loadPrompts, loadVisibility]);
+
+  const handleToggleSkillVisibility = async (skill: UniversalPaperSkill): Promise<void> => {
+    const currentVisible = visibilityBySkill[skill]?.globalVisible ?? true;
+    const nextVisible = !currentVisible;
+    setTogglingSkill(skill);
+    setError(null);
+    setStatusMessage(null);
+    try {
+      const updated = await updateAdminPaperGraderVisibility(skill, nextVisible);
+      setVisibilityBySkill((prev) => ({ ...prev, [skill]: updated }));
+      const label =
+        skill === 'WRITING' ? 'Writing' : skill === 'READING' ? 'Reading' : 'Listening';
+      setStatusMessage(
+        `${label} Full-Paper Grader is now ${
+          updated.globalVisible ? 'visible to students' : 'hidden from students (Staff preview remains active)'
+        }.`
+      );
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Failed to update Full-Paper visibility.');
+    } finally {
+      setTogglingSkill(null);
+    }
+  };
 
   const openSlotEditor = (item: UniversalPromptExerciseView, slotIdx: number): void => {
     setNewSkillDraft(null);
@@ -933,7 +983,10 @@ export function UniversalPromptsManager(): React.ReactElement {
           {activeTab === 'prompts' && (
             <button
               type="button"
-              onClick={() => void loadPrompts()}
+              onClick={() => {
+                void loadPrompts();
+                void loadVisibility();
+              }}
               disabled={isLoading}
               title="Refresh prompts"
               className="glass-btn-secondary !rounded-full !px-3.5 !py-2 text-xs"
@@ -944,6 +997,95 @@ export function UniversalPromptsManager(): React.ReactElement {
           )}
         </div>
       </div>
+
+      {/* Global Student Visibility Controls */}
+      <section className="glass-card rounded-3xl p-4 sm:p-5">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-bold tracking-tight text-brand-navy">
+              Student Visibility Controls
+            </h2>
+            <p className="text-xs text-zinc-600">
+              Show or hide each Full-Paper Grader skill on the Student Portal. Admins and Instructors can always preview hidden skills.
+            </p>
+          </div>
+          {isLoadingVisibility && (
+            <span className="inline-flex items-center gap-1.5 text-xs text-zinc-500">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              Syncing visibility...
+            </span>
+          )}
+        </div>
+
+        <div className="grid gap-3 md:grid-cols-3">
+          {(
+            [
+              { skill: 'WRITING' as const, label: 'Writing', code: '9280/W', Icon: PenTool },
+              { skill: 'READING' as const, label: 'Reading', code: '9280/R', Icon: BookOpen },
+              { skill: 'LISTENING' as const, label: 'Listening', code: '9280/L', Icon: Headphones }
+            ] as const
+          ).map(({ skill, label, code, Icon }) => {
+            const vis = visibilityBySkill[skill];
+            const isVisible = vis ? vis.globalVisible : true;
+            const isBusy = togglingSkill === skill;
+
+            return (
+              <div
+                key={skill}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-zinc-900/[0.08] bg-white/80 px-4 py-3"
+              >
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-navy text-white">
+                    <Icon className="h-4 w-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-sm font-bold text-zinc-950">{label}</span>
+                      <span className="font-mono text-[10px] font-semibold text-zinc-500">
+                        {code}
+                      </span>
+                    </div>
+                    <span
+                      className={`mt-0.5 inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
+                        isVisible
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                          : 'border-amber-300 bg-amber-50 text-amber-900'
+                      }`}
+                    >
+                      {isVisible ? (
+                        <Eye className="h-3 w-3" />
+                      ) : (
+                        <EyeOff className="h-3 w-3" />
+                      )}
+                      {isVisible ? 'Visible to Students' : 'Hidden from Students'}
+                    </span>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={isBusy || isLoadingVisibility}
+                  onClick={() => void handleToggleSkillVisibility(skill)}
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition disabled:opacity-50 ${
+                    isVisible
+                      ? 'border-zinc-300 bg-white text-zinc-800 hover:border-amber-400 hover:bg-amber-50 hover:text-amber-950'
+                      : 'border-brand-navy bg-brand-navy text-white hover:bg-brand-navyHover'
+                  }`}
+                >
+                  {isBusy ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : isVisible ? (
+                    <EyeOff className="h-3.5 w-3.5" />
+                  ) : (
+                    <Eye className="h-3.5 w-3.5" />
+                  )}
+                  {isVisible ? 'Hide' : 'Show'}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      </section>
 
       {activeTab === 'mark-schemes' ? (
         <MarkSchemesManager scope="admin" />

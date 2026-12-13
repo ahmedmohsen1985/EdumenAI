@@ -49,6 +49,7 @@ export interface CreateEvaluatedSubmissionParams {
   promptVersionId: string;
   studentId?: string | null;
   instructorId?: string | null;
+  instructorIds?: string[];
   student: StudentInfo;
   taskPrompt: string;
   rawText?: string;
@@ -101,6 +102,7 @@ export interface ReportAccessContext {
   parentTelegramId: string | null;
   studentRole: User['role'] | null;
   submissionInstructorId: string | null;
+  submissionInstructorIds: string[];
   exerciseOwnerId: string | null;
   submissionStudentId: string | null;
   templateEnableTelegramSend: boolean;
@@ -125,6 +127,17 @@ const REPORT_INCLUDE = {
         select: {
           id: true,
           name: true
+        }
+      },
+      instructors: {
+        orderBy: { createdAt: 'asc' },
+        include: {
+          instructor: {
+            select: {
+              id: true,
+              name: true
+            }
+          }
         }
       },
       student: {
@@ -177,6 +190,17 @@ const REPORT_LIST_INCLUDE = {
         select: {
           id: true,
           name: true
+        }
+      },
+      instructors: {
+        orderBy: { createdAt: 'asc' },
+        include: {
+          instructor: {
+            select: {
+              id: true,
+              name: true
+            }
+          }
         }
       },
       student: {
@@ -465,12 +489,36 @@ function mapReportToPersisted(
     options?.includeInteractiveSections !== false
   );
 
+  const instructorIds: string[] = [];
+  const instructorNames: string[] = [];
+  const seenInstructorIds = new Set<string>();
+  for (const link of submission.instructors ?? []) {
+    const id = link.instructorId?.trim();
+    if (!id || seenInstructorIds.has(id)) continue;
+    seenInstructorIds.add(id);
+    instructorIds.push(id);
+    const name = link.instructor?.name?.trim();
+    if (name) {
+      instructorNames.push(name);
+    }
+  }
+  if (submission.instructorId && !seenInstructorIds.has(submission.instructorId)) {
+    seenInstructorIds.add(submission.instructorId);
+    instructorIds.unshift(submission.instructorId);
+    const primaryName = submission.instructor?.name?.trim();
+    if (primaryName) {
+      instructorNames.unshift(primaryName);
+    }
+  }
+
   return {
     id: record.id,
     submissionId: submission.id,
     studentId: submission.studentId,
-    instructorId: submission.instructorId,
-    instructorName: submission.instructor?.name ?? null,
+    instructorId: submission.instructorId ?? instructorIds[0] ?? null,
+    instructorName: submission.instructor?.name ?? instructorNames[0] ?? null,
+    instructorIds,
+    instructorNames,
     exerciseOwnerId: submission.exercise.ownerId ?? null,
     exerciseCode: submission.exercise.code,
     exerciseTitle: submission.exercise.title,
@@ -520,6 +568,14 @@ export async function createEvaluatedSubmission(
 ): Promise<CreatedEvaluatedSubmission> {
   const isPreview = Boolean(params.isPreview);
   const { report, provider, model, usage } = params.evaluationResult;
+  const orderedInstructorIds = Array.from(
+    new Set(
+      [...(params.instructorIds ?? []), ...(params.instructorId ? [params.instructorId] : [])]
+        .map((v) => v.trim())
+        .filter(Boolean)
+    )
+  );
+  const primaryInstructorId = params.instructorId?.trim() || orderedInstructorIds[0] || null;
 
   const created = await prisma.$transaction(async (tx) => {
     const submission = await tx.submission.create({
@@ -527,7 +583,17 @@ export async function createEvaluatedSubmission(
         exerciseId: params.exerciseId,
         promptVersionId: params.promptVersionId,
         studentId: params.studentId ?? null,
-        instructorId: params.instructorId ?? null,
+        instructorId: primaryInstructorId,
+        ...(orderedInstructorIds.length > 0
+          ? {
+              instructors: {
+                createMany: {
+                  data: orderedInstructorIds.map((id) => ({ instructorId: id })),
+                  skipDuplicates: true
+                }
+              }
+            }
+          : {}),
         studentName: params.student.name,
         studentClass: params.student.className ?? null,
         studentSchool: params.student.school ?? null,
@@ -657,7 +723,11 @@ export async function listReports(params: ListReportsParams = {}): Promise<ListR
     }
     if (params.instructorId) {
       andConditions.push({
-        OR: [{ instructorId: params.instructorId }, { exercise: { ownerId: params.instructorId } }]
+        OR: [
+          { instructorId: params.instructorId },
+          { instructors: { some: { instructorId: params.instructorId } } },
+          { exercise: { ownerId: params.instructorId } }
+        ]
       });
     }
   } else if (viewerUser?.role === 'INSTRUCTOR') {
@@ -672,7 +742,11 @@ export async function listReports(params: ListReportsParams = {}): Promise<ListR
       andConditions.push({ isPreview: false });
     }
     andConditions.push({
-      OR: [{ instructorId: viewerUser.id }, { exercise: { ownerId: viewerUser.id } }]
+      OR: [
+        { instructorId: viewerUser.id },
+        { instructors: { some: { instructorId: viewerUser.id } } },
+        { exercise: { ownerId: viewerUser.id } }
+      ]
     });
     if (params.studentId) {
       andConditions.push({ studentId: params.studentId });
@@ -759,6 +833,7 @@ export async function getReportAccessContext(
     if (viewerUser.role === 'INSTRUCTOR') {
       const ownsSubmission =
         record.submission.instructorId === viewerUser.id ||
+        record.submission.instructors.some((item) => item.instructorId === viewerUser.id) ||
         record.submission.exercise.ownerId === viewerUser.id;
       if (viewerUser.accountStatus !== 'ACTIVE' || !ownsSubmission) {
         throw new HttpError(403, 'You do not have permission to access this report.', 'FORBIDDEN');
@@ -783,6 +858,17 @@ export async function getReportAccessContext(
     record.submission.promptVersion.templateSchema
   );
 
+  const submissionInstructorIds = Array.from(
+    new Set(
+      [
+        ...(record.submission.instructors?.map((item) => item.instructorId) ?? []),
+        ...(record.submission.instructorId ? [record.submission.instructorId] : [])
+      ]
+        .map((val) => val.trim())
+        .filter(Boolean)
+    )
+  );
+
   return {
     report: mapReportToPersisted(record, {
       includeIntegrity,
@@ -793,6 +879,7 @@ export async function getReportAccessContext(
     parentTelegramId: record.submission.student?.parentTelegramId ?? null,
     studentRole: record.submission.student?.role ?? null,
     submissionInstructorId: record.submission.instructorId,
+    submissionInstructorIds,
     exerciseOwnerId: record.submission.exercise.ownerId,
     submissionStudentId: record.submission.studentId,
     templateEnableTelegramSend: telegramSettings.enableTelegramSend,
@@ -901,7 +988,11 @@ export async function getInstructorOverviewStats(
 ): Promise<InstructorOverviewStats> {
   const instructorSubmissionScope: Prisma.SubmissionWhereInput = {
     isPreview: false,
-    OR: [{ instructorId }, { exercise: { ownerId: instructorId } }]
+    OR: [
+      { instructorId },
+      { instructors: { some: { instructorId } } },
+      { exercise: { ownerId: instructorId } }
+    ]
   };
 
   const [

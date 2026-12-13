@@ -2,7 +2,10 @@ import path from 'node:path';
 import { Router, type NextFunction, type Request, type RequestHandler, type Response } from 'express';
 import type { User } from '@prisma/client';
 import multer from 'multer';
-import type { UniversalPaperSkill } from '@edumenai/shared';
+import {
+  UpdatePaperGraderGlobalVisibilitySchema,
+  type UniversalPaperSkill
+} from '@edumenai/shared';
 import { adminAuthMiddleware, isExplicitAdminAuthorized } from '../middleware/admin-auth.middleware.js';
 import { requireAuth, requireRole } from '../middleware/auth.middleware.js';
 import { prisma } from '../lib/prisma.js';
@@ -12,14 +15,20 @@ import {
   preflightUniversalPaper
 } from '../services/paper-grader.service.js';
 import {
+  assertViewerCanAccessPaperGrader,
   createReadingMarkScheme,
   createUniversalPromptExercise,
   deleteReadingMarkScheme,
   deleteUniversalPromptExercise,
+  extractAndCacheCustomMarkScheme,
   extractReadingMarkSchemeFromPdf,
+  getInstructorPaperGraderSettings,
+  getPaperGraderVisibilityForViewer,
   listReadingMarkSchemes,
   listUniversalPromptExercises,
   reorderReadingMarkSchemes,
+  setAdminPaperGraderVisibility,
+  updateInstructorPaperGraderSettings,
   updateReadingMarkScheme,
   updateUniversalPromptExercise
 } from '../services/universal-paper.service.js';
@@ -50,6 +59,22 @@ const pdfUpload = multer({
 
 function singlePdfUpload(fieldName: string): RequestHandler {
   return pdfUpload.single(fieldName) as unknown as RequestHandler;
+}
+
+const dualPdfUpload = pdfUpload.fields([
+  { name: 'pdf', maxCount: 1 },
+  { name: 'customMarkSchemePdf', maxCount: 1 }
+]) as unknown as RequestHandler;
+
+function extractUploadedPdfFields(req: Request): {
+  mainPdf: Express.Multer.File | undefined;
+  customMsPdf: Express.Multer.File | undefined;
+} {
+  const files = req.files as Record<string, Express.Multer.File[]> | undefined;
+  return {
+    mainPdf: files?.pdf?.[0] ?? req.file,
+    customMsPdf: files?.customMarkSchemePdf?.[0]
+  };
 }
 
 function parseSkillParam(raw: string | undefined): UniversalPaperSkill {
@@ -84,17 +109,32 @@ function parseCodeArray(raw: unknown): string[] {
   return [];
 }
 
-// ==================== STUDENT / PUBLIC CONFIG & SUBMIT ====================
+// ==================== STUDENT / PUBLIC CONFIG, VISIBILITY & SUBMIT ====================
+
+router.get('/visibility', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const authUser = res.locals.authUser as User | undefined;
+    const isAdmin = isExplicitAdminAuthorized(req, res);
+    const data = await getPaperGraderVisibilityForViewer(authUser ?? null, isAdmin);
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+});
 
 router.get('/config/:skill', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const skill = parseSkillParam(req.params.skill);
     const authUser = res.locals.authUser as User | undefined;
     const isAdmin = isExplicitAdminAuthorized(req, res);
+    const visibility = await assertViewerCanAccessPaperGrader(skill, authUser ?? null, isAdmin);
+
     const instructorId =
       typeof req.query.instructorId === 'string' && req.query.instructorId.trim()
         ? req.query.instructorId.trim()
         : null;
+    const hasInstructorIdsParam = req.query.instructorIds !== undefined;
+    const instructorIds = hasInstructorIdsParam ? parseCodeArray(req.query.instructorIds) : undefined;
 
     const [exercises, markSchemes] = await Promise.all([
       listUniversalPromptExercises(skill, { onlyActive: true, includePrompts: false }),
@@ -103,6 +143,7 @@ router.get('/config/:skill', async (req: Request, res: Response, next: NextFunct
             viewerUser: authUser ?? null,
             isAdmin,
             instructorId,
+            ...(instructorIds !== undefined ? { instructorIds } : {}),
             onlyActive: true,
             includeSections: false
           })
@@ -114,7 +155,8 @@ router.get('/config/:skill', async (req: Request, res: Response, next: NextFunct
       data: {
         skill,
         exercises: exercises.map((ex) => ({ ...ex, prompts: [] })),
-        markSchemes
+        markSchemes,
+        visibility
       }
     });
   } catch (err) {
@@ -123,9 +165,59 @@ router.get('/config/:skill', async (req: Request, res: Response, next: NextFunct
 });
 
 router.post(
-  '/preflight',
+  '/custom-mark-scheme/extract',
   requireAuth,
   singlePdfUpload('pdf'),
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const authUser = res.locals.authUser as User;
+      if (authUser.accountStatus !== 'ACTIVE') {
+        throw new HttpError(
+          403,
+          'Your account must be active to extract a custom Mark Scheme.',
+          'ACCOUNT_NOT_ACTIVE'
+        );
+      }
+
+      if (!req.file?.buffer) {
+        throw new HttpError(
+          400,
+          'Please upload a Reading or Listening Mark Scheme PDF.',
+          'PDF_REQUIRED'
+        );
+      }
+
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const skill = parseSkillParam(typeof body.skill === 'string' ? body.skill : '');
+      if (skill !== 'READING' && skill !== 'LISTENING') {
+        throw new HttpError(
+          400,
+          'Custom Mark Schemes are supported only for READING or LISTENING.',
+          'INVALID_SKILL'
+        );
+      }
+
+      const isAdmin = isExplicitAdminAuthorized(req, res);
+      await assertViewerCanAccessPaperGrader(skill, authUser, isAdmin);
+
+      const data = await extractAndCacheCustomMarkScheme(
+        req.file.buffer,
+        req.file.originalname || `custom-mark-scheme-${skill.toLowerCase()}.pdf`,
+        skill,
+        authUser
+      );
+
+      res.json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.post(
+  '/preflight',
+  requireAuth,
+  dualPdfUpload,
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const authUser = res.locals.authUser as User;
@@ -133,29 +225,42 @@ router.post(
         throw new HttpError(403, 'Your account must be active to verify exam papers.', 'ACCOUNT_NOT_ACTIVE');
       }
 
-      if (!req.file?.buffer) {
+      const { mainPdf, customMsPdf } = extractUploadedPdfFields(req);
+      if (!mainPdf?.buffer) {
         throw new HttpError(400, 'Please attach a PDF file to verify.', 'PDF_REQUIRED');
       }
 
       const body = (req.body ?? {}) as Record<string, unknown>;
       const skill = parseSkillParam(typeof body.skill === 'string' ? body.skill : '');
+      const isAdmin = isExplicitAdminAuthorized(req, res);
+      await assertViewerCanAccessPaperGrader(skill, authUser, isAdmin);
+
       const instructorId =
         typeof body.instructorId === 'string' && body.instructorId.trim()
           ? body.instructorId.trim()
           : null;
+      const instructorIds = parseCodeArray(body.instructorIds);
       const markSchemeId =
         typeof body.markSchemeId === 'string' && body.markSchemeId.trim()
           ? body.markSchemeId.trim()
+          : null;
+      const customMarkSchemeToken =
+        typeof body.customMarkSchemeToken === 'string' && body.customMarkSchemeToken.trim()
+          ? body.customMarkSchemeToken.trim()
           : null;
 
       const data = await preflightUniversalPaper({
         user: authUser,
         skill,
-        pdfBuffer: req.file.buffer,
-        fileName: req.file.originalname || `paper-${skill.toLowerCase()}.pdf`,
+        pdfBuffer: mainPdf.buffer,
+        fileName: mainPdf.originalname || `paper-${skill.toLowerCase()}.pdf`,
         instructorId,
+        instructorIds,
         markSchemeId,
-        isAdminOverride: isExplicitAdminAuthorized(req, res)
+        customMarkSchemeToken,
+        customMarkSchemePdfBuffer: customMsPdf?.buffer ?? null,
+        customMarkSchemeFileName: customMsPdf?.originalname ?? null,
+        isAdminOverride: isAdmin
       });
 
       res.json({
@@ -171,7 +276,7 @@ router.post(
 router.post(
   '/submit',
   requireAuth,
-  singlePdfUpload('pdf'),
+  dualPdfUpload,
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const authUser = res.locals.authUser as User;
@@ -179,20 +284,29 @@ router.post(
         throw new HttpError(403, 'Your account must be active to submit assessments.', 'ACCOUNT_NOT_ACTIVE');
       }
 
-      if (!req.file?.buffer) {
+      const { mainPdf, customMsPdf } = extractUploadedPdfFields(req);
+      if (!mainPdf?.buffer) {
         throw new HttpError(400, 'Please attach a completed exam PDF file.', 'PDF_REQUIRED');
       }
 
       const body = (req.body ?? {}) as Record<string, unknown>;
       const skill = parseSkillParam(typeof body.skill === 'string' ? body.skill : '');
+      const isAdmin = isExplicitAdminAuthorized(req, res);
+      await assertViewerCanAccessPaperGrader(skill, authUser, isAdmin);
+
       const selectedExerciseCodes = parseCodeArray(body.selectedExerciseCodes);
       const instructorId =
         typeof body.instructorId === 'string' && body.instructorId.trim()
           ? body.instructorId.trim()
           : null;
+      const instructorIds = parseCodeArray(body.instructorIds);
       const markSchemeId =
         typeof body.markSchemeId === 'string' && body.markSchemeId.trim()
           ? body.markSchemeId.trim()
+          : null;
+      const customMarkSchemeToken =
+        typeof body.customMarkSchemeToken === 'string' && body.customMarkSchemeToken.trim()
+          ? body.customMarkSchemeToken.trim()
           : null;
       const confirmUnreadablePaperCode =
         body.confirmUnreadablePaperCode === true || body.confirmUnreadablePaperCode === 'true';
@@ -201,12 +315,16 @@ router.post(
         user: authUser,
         skill,
         selectedExerciseCodes,
-        pdfBuffer: req.file.buffer,
-        fileName: req.file.originalname || `paper-${skill.toLowerCase()}.pdf`,
+        pdfBuffer: mainPdf.buffer,
+        fileName: mainPdf.originalname || `paper-${skill.toLowerCase()}.pdf`,
         instructorId,
+        instructorIds,
         markSchemeId,
+        customMarkSchemeToken,
+        customMarkSchemePdfBuffer: customMsPdf?.buffer ?? null,
+        customMarkSchemeFileName: customMsPdf?.originalname ?? null,
         confirmUnreadablePaperCode,
-        isAdminOverride: isExplicitAdminAuthorized(req, res)
+        isAdminOverride: isAdmin
       });
 
       res.json({
@@ -219,7 +337,22 @@ router.post(
   }
 );
 
-// ==================== ADMIN: UNIVERSAL PROMPTS & MARK SCHEMES ====================
+// ==================== ADMIN: VISIBILITY, UNIVERSAL PROMPTS & MARK SCHEMES ====================
+
+router.patch(
+  '/admin/visibility/:skill',
+  adminAuthMiddleware,
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const skill = parseSkillParam(req.params.skill);
+      const parsed = UpdatePaperGraderGlobalVisibilitySchema.parse(req.body ?? {});
+      const data = await setAdminPaperGraderVisibility(skill, parsed.isVisible);
+      res.json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
 
 router.get(
   '/admin/prompts',
@@ -372,7 +505,36 @@ router.post(
   }
 );
 
-// ==================== INSTRUCTOR: PRIVATE READING MARK SCHEMES ====================
+// ==================== INSTRUCTOR: SETTINGS, ASSIGNMENTS & PRIVATE READING MARK SCHEMES ====================
+
+router.get(
+  '/instructor/settings',
+  requireRole('INSTRUCTOR', 'ADMIN'),
+  async (_req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const authUser = res.locals.authUser as User;
+      const data = await getInstructorPaperGraderSettings(authUser.id);
+      res.json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.put(
+  '/instructor/settings/:skill',
+  requireRole('INSTRUCTOR', 'ADMIN'),
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const authUser = res.locals.authUser as User;
+      const skill = parseSkillParam(req.params.skill);
+      const data = await updateInstructorPaperGraderSettings(authUser.id, skill, req.body ?? {});
+      res.json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
 
 router.get(
   '/instructor/mark-schemes',

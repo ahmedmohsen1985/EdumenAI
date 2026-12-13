@@ -8,6 +8,7 @@ import {
   Bot,
   Clock,
   Cpu,
+  FileCheck2,
   FileText,
   GraduationCap,
   KeyRound,
@@ -43,7 +44,8 @@ const INSTRUCTOR_NAV_GROUPS: readonly StudioNavGroup[] = [
     label: 'Content',
     items: [
       { href: '/instructor/exercises', label: 'My Exercises', icon: Layers },
-      { href: '/instructor/mark-schemes', label: 'Mark Schemes', icon: BookOpen }
+      { href: '/instructor/mark-schemes', label: 'Mark Schemes', icon: BookOpen },
+      { href: '/instructor/paper-grader', label: 'Full Paper Grader', icon: FileCheck2 }
     ]
   },
   {

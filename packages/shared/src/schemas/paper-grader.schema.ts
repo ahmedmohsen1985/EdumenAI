@@ -179,3 +179,55 @@ export const UniversalPaperGradingResultSchema = z.object({
     .default({})
 });
 export type UniversalPaperGradingResult = z.infer<typeof UniversalPaperGradingResultSchema>;
+
+export const PaperGraderHiddenReasonSchema = z.enum(['ADMIN_HIDDEN', 'INSTRUCTOR_HIDDEN']);
+export type PaperGraderHiddenReason = z.infer<typeof PaperGraderHiddenReasonSchema>;
+
+export const PaperGraderAssignedInstructorSchema = z.object({
+  instructorId: z.string(),
+  instructorName: z.string().nullable(),
+  note: z.string().nullable().optional()
+});
+export type PaperGraderAssignedInstructor = z.infer<typeof PaperGraderAssignedInstructorSchema>;
+
+export const PaperGraderSkillVisibilitySchema = z.object({
+  skill: UniversalPaperSkillSchema,
+  globalVisible: z.boolean(),
+  effectiveVisible: z.boolean(),
+  hiddenReason: PaperGraderHiddenReasonSchema.nullable(),
+  instructorHidden: z.boolean().optional(),
+  assignedStudentCount: z.number().int().nonnegative().optional(),
+  assignedByInstructors: z.array(PaperGraderAssignedInstructorSchema).optional(),
+  hiddenByInstructorIds: z.array(z.string()).optional()
+});
+export type PaperGraderSkillVisibility = z.infer<typeof PaperGraderSkillVisibilitySchema>;
+
+export const PaperGraderVisibilitySummarySchema = z.object({
+  skills: z.array(PaperGraderSkillVisibilitySchema)
+});
+export type PaperGraderVisibilitySummary = z.infer<typeof PaperGraderVisibilitySummarySchema>;
+
+export const UpdatePaperGraderGlobalVisibilitySchema = z.object({
+  isVisible: z.boolean()
+});
+export type UpdatePaperGraderGlobalVisibility = z.infer<typeof UpdatePaperGraderGlobalVisibilitySchema>;
+
+export const UpdateInstructorPaperGraderSettingsSchema = z.object({
+  isVisible: z.boolean(),
+  assignedStudentIds: z.array(z.string().min(1)).max(500).optional(),
+  note: z.string().trim().max(300).nullable().optional()
+});
+export type UpdateInstructorPaperGraderSettings = z.infer<
+  typeof UpdateInstructorPaperGraderSettingsSchema
+>;
+
+export const CustomMarkSchemeSummarySchema = z.object({
+  customMarkSchemeToken: z.string(),
+  title: z.string(),
+  paperCode: z.string(),
+  examSession: z.string().nullable().optional(),
+  totalMarks: z.number().int().positive(),
+  sectionCount: z.number().int().nonnegative(),
+  questionCount: z.number().int().nonnegative()
+});
+export type CustomMarkSchemeSummary = z.infer<typeof CustomMarkSchemeSummarySchema>;

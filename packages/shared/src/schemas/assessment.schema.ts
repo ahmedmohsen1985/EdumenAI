@@ -126,6 +126,8 @@ export const PersistedReportSchema = z.object({
   studentId: z.string().nullable().optional(),
   instructorId: z.string().nullable().optional(),
   instructorName: z.string().nullable().optional(),
+  instructorIds: z.array(z.string()).optional(),
+  instructorNames: z.array(z.string()).optional(),
   exerciseOwnerId: z.string().nullable().optional(),
   exerciseCode: z.string(),
   exerciseTitle: z.string().optional(),

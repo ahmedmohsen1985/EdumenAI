@@ -163,7 +163,16 @@ export async function dispatchReportToTelegramById(params: {
   const allowSameParentAndStudentId =
     privilegedCtx.studentRole === 'ADMIN' || privilegedCtx.studentRole === 'INSTRUCTOR';
 
-  const ownerId = privilegedCtx.submissionInstructorId ?? privilegedCtx.exerciseOwnerId ?? null;
+  const ownerIds: Array<string | null> =
+    privilegedCtx.submissionInstructorIds.length > 0
+      ? Array.from(
+          new Set([
+            ...privilegedCtx.submissionInstructorIds,
+            ...(privilegedCtx.exerciseOwnerId ? [privilegedCtx.exerciseOwnerId] : [])
+          ])
+        )
+      : [privilegedCtx.submissionInstructorId ?? privilegedCtx.exerciseOwnerId ?? null];
+  const ownerId = ownerIds[0] ?? null;
   const effectiveTargetIds =
     params.targetIdsOverride && params.targetIdsOverride.length > 0
       ? params.targetIdsOverride
@@ -217,7 +226,10 @@ export async function dispatchReportToTelegramById(params: {
       /^-?\d+$/.test(cleanedParent) &&
       (allowSameParentAndStudentId || cleanedParent !== (studentTelegram?.trim() || ''))
   );
-  const hasInstructorTargets = await hasTeacherTelegramTargets(effectiveTargetIds, { ownerId });
+  const hasInstructorTargets = await hasTeacherTelegramTargets(effectiveTargetIds, {
+    ownerId,
+    ownerIds
+  });
 
   const staffAndGuardianPromise = (async (): Promise<{
     targets: Array<{ chatId: string; ok: boolean; error?: string }>;
@@ -269,6 +281,7 @@ export async function dispatchReportToTelegramById(params: {
       targetIds: effectiveTargetIds,
       exerciseTitle,
       ownerId,
+      ownerIds,
       allowSameParentAndStudentId,
       assessmentMeta
     });

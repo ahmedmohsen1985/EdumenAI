@@ -2,7 +2,11 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import type { ExerciseSkill } from '@edumenai/shared';
+import type {
+  ExerciseSkill,
+  PaperGraderSkillVisibility,
+  UniversalPaperSkill
+} from '@edumenai/shared';
 import {
   ArrowRight,
   BookOpen,
@@ -20,6 +24,7 @@ import {
   PUBLIC_CACHE_KEYS,
   type PublishedExerciseSummary
 } from '../lib/api';
+import { fetchPaperGraderVisibility } from '../lib/paper-grader-api';
 import { getCached, isCacheFresh } from '../lib/client-cache';
 import { useAuth } from './auth/AuthProvider';
 import { PaperGraderSkillWidget } from './paper-grader/PaperGraderSkillWidget';
@@ -78,6 +83,10 @@ export function ExercisesHub(): React.ReactElement {
     getCached<PublishedExerciseSummary[]>(PUBLIC_CACHE_KEYS.publishedExercises) === null
   );
   const [error, setError] = useState<string | null>(null);
+  const [visibilityBySkill, setVisibilityBySkill] = useState<
+    Partial<Record<UniversalPaperSkill, PaperGraderSkillVisibility>>
+  >({});
+  const [isLoadingVisibility, setIsLoadingVisibility] = useState<boolean>(true);
   const lastFetchedUserIdRef = useRef<string | null | undefined>(undefined);
 
   useEffect(() => {
@@ -134,6 +143,35 @@ export function ExercisesHub(): React.ReactElement {
     };
   }, [authLoading, user?.id]);
 
+  useEffect(() => {
+    if (authLoading) return;
+    let cancelled = false;
+    setIsLoadingVisibility(true);
+    void fetchPaperGraderVisibility()
+      .then((summary) => {
+        if (cancelled) return;
+        const map: Partial<Record<UniversalPaperSkill, PaperGraderSkillVisibility>> = {};
+        for (const item of summary.skills) {
+          map[item.skill] = item;
+        }
+        setVisibilityBySkill(map);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setVisibilityBySkill({});
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setIsLoadingVisibility(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authLoading, user?.id, user?.role]);
+
   const countsBySkill = useMemo(() => {
     const counts: Record<ExerciseSkill, number> = {
       WRITING: 0,
@@ -151,6 +189,11 @@ export function ExercisesHub(): React.ReactElement {
     () => exercises.filter((ex) => ex.skill === activeSkill),
     [exercises, activeSkill]
   );
+
+  const activePaperGraderVisibility =
+    activeSkill === 'WRITING' || activeSkill === 'READING' || activeSkill === 'LISTENING'
+      ? visibilityBySkill[activeSkill] ?? null
+      : null;
 
   const activeTabMeta = SKILL_TABS.find((t) => t.id === activeSkill) ?? SKILL_TABS[0]!;
   const portalLabel =
@@ -233,8 +276,13 @@ export function ExercisesHub(): React.ReactElement {
         </div>
       </div>
 
-      {/* Featured Universal Full-Paper Grader Widget (Writing & Reading) */}
-      <PaperGraderSkillWidget skill={activeSkill} />
+      {/* Featured Universal Full-Paper Grader Widget (Writing, Reading & Listening) */}
+      <PaperGraderSkillWidget
+        skill={activeSkill}
+        visibility={activePaperGraderVisibility}
+        userRole={user?.role ?? null}
+        isLoadingVisibility={isLoadingVisibility || authLoading}
+      />
 
       {/* Error State */}
       {error && (

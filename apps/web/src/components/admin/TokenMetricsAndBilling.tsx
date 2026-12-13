@@ -907,7 +907,7 @@ export function TokenMetricsAndBilling({
                   type="number"
                   min={0.0001}
                   max={1}
-                  step={0.0005}
+                  step="any"
                   value={creditUsdValue}
                   onChange={(e) => setCreditUsdValue(e.target.value)}
                   className="glass-input"
@@ -1077,7 +1077,7 @@ export function TokenMetricsAndBilling({
                       type="number"
                       min={0.01}
                       max={1000}
-                      step={0.5}
+                      step="any"
                       value={instructorMaxPrice}
                       onChange={(e) => setInstructorMaxPrice(e.target.value)}
                       placeholder="No cap"
@@ -1336,7 +1336,7 @@ export function TokenMetricsAndBilling({
                   type="number"
                   min={0}
                   max={5000}
-                  step={0.001}
+                  step="any"
                   value={overrideInputPrice}
                   onChange={(e) => setOverrideInputPrice(e.target.value)}
                   className="glass-input !py-1.5 !text-xs"
@@ -1355,7 +1355,7 @@ export function TokenMetricsAndBilling({
                   type="number"
                   min={0}
                   max={5000}
-                  step={0.001}
+                  step="any"
                   value={overrideOutputPrice}
                   onChange={(e) => setOverrideOutputPrice(e.target.value)}
                   className="glass-input !py-1.5 !text-xs"

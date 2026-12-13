@@ -298,7 +298,7 @@ export function Navbar(): React.ReactElement {
         </Link>
 
         {/* Center Navigation (Desktop lg+) */}
-        <nav className="hidden items-center gap-1 lg:flex" aria-label="Main navigation">
+        <nav className="items-center hidden gap-1 lg:flex" aria-label="Main navigation">
           {visibleLinks.map((item) => {
             const Icon = item.icon;
             const isActive =
@@ -313,7 +313,7 @@ export function Navbar(): React.ReactElement {
                 layoutId="navbar-active-pill"
                 isActive={isActive}
               >
-                <Icon className="h-4 w-4" />
+                <Icon className="w-4 h-4" />
                 <span>{item.label}</span>
               </SlidingTabButton>
             );
@@ -339,7 +339,7 @@ export function Navbar(): React.ReactElement {
                 href="/register"
                 className="glass-btn-primary !px-2.5 !py-1.5 !text-xs sm:!px-3.5 sm:!py-2 sm:!text-sm"
               >
-                Get Started
+                Sign Up
               </Link>
             </>
           ) : (
@@ -410,7 +410,7 @@ export function Navbar(): React.ReactElement {
                   aria-haspopup="dialog"
                   className="relative flex h-8 w-8 items-center justify-center rounded-xl border border-white/90 bg-white/70 text-zinc-700 ring-1 ring-zinc-900/[0.08] backdrop-blur-md transition-all duration-200 hover:bg-white/95 hover:text-zinc-950 focus:outline-none focus-visible:ring-4 focus-visible:ring-zinc-900/15 sm:h-9 sm:w-9"
                 >
-                  <Bell className="h-4 w-4" />
+                  <Bell className="w-4 h-4" />
                   {unreadNotificationCount > 0 && (
                     <span className="absolute -right-1 -top-1 flex h-4 min-w-[1rem] items-center justify-center rounded-full bg-brand-navy px-1 text-[10px] font-bold leading-none text-white ring-2 ring-white">
                       {unreadBadgeText}
@@ -456,17 +456,17 @@ export function Navbar(): React.ReactElement {
                         )}
                       </div>
 
-                      <div className="max-h-96 overflow-y-auto">
+                      <div className="overflow-y-auto max-h-96">
                         {notifLoading ? (
                           <div className="flex items-center justify-center gap-2 px-4 py-8 text-xs text-zinc-500">
-                            <Loader2 className="h-4 w-4 animate-spin text-zinc-600" />
+                            <Loader2 className="w-4 h-4 animate-spin text-zinc-600" />
                             Loading notifications...
                           </div>
                         ) : notifError ? (
                           <div className="px-4 py-4 text-xs text-rose-700">{notifError}</div>
                         ) : notifications.length === 0 ? (
                           <div className="px-4 py-10 text-center">
-                            <Bell className="mx-auto h-5 w-5 text-zinc-400" />
+                            <Bell className="w-5 h-5 mx-auto text-zinc-400" />
                             <p className="mt-2 text-xs font-semibold text-zinc-700">
                               You&apos;re all caught up
                             </p>
@@ -491,7 +491,7 @@ export function Navbar(): React.ReactElement {
                                       item.isRead ? 'bg-zinc-300' : 'bg-brand-gold'
                                     }`}
                                   />
-                                  <div className="min-w-0 flex-1">
+                                  <div className="flex-1 min-w-0">
                                     <div className="flex items-baseline justify-between gap-2">
                                       <p
                                         className={`truncate text-xs ${
@@ -570,7 +570,7 @@ export function Navbar(): React.ReactElement {
                     >
                       <div className="border-b border-zinc-900/[0.06] px-3 py-2.5">
                         <div className="flex items-center justify-between gap-2">
-                          <p className="truncate text-sm font-bold text-zinc-950">
+                          <p className="text-sm font-bold truncate text-zinc-950">
                             {user.name || 'Account'}
                           </p>
                           <span className="glass-pill !px-2 !py-0 text-[10px]">
@@ -602,7 +602,7 @@ export function Navbar(): React.ReactElement {
                           role="menuitem"
                           className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium text-zinc-700 transition-colors hover:bg-zinc-900/[0.05] hover:text-zinc-950"
                         >
-                          <User className="h-4 w-4 text-zinc-500" />
+                          <User className="w-4 h-4 text-zinc-500" />
                           My Profile
                         </Link>
                         {isActiveInstructor && (
@@ -611,7 +611,7 @@ export function Navbar(): React.ReactElement {
                             role="menuitem"
                             className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium text-zinc-700 transition-colors hover:bg-zinc-900/[0.05] hover:text-zinc-950"
                           >
-                            <GraduationCap className="h-4 w-4 text-zinc-500" />
+                            <GraduationCap className="w-4 h-4 text-zinc-500" />
                             Instructor Studio
                           </Link>
                         )}
@@ -621,7 +621,7 @@ export function Navbar(): React.ReactElement {
                             role="menuitem"
                             className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium text-zinc-700 transition-colors hover:bg-zinc-900/[0.05] hover:text-zinc-950"
                           >
-                            <Settings className="h-4 w-4 text-zinc-500" />
+                            <Settings className="w-4 h-4 text-zinc-500" />
                             Admin Studio
                           </Link>
                         )}
@@ -636,9 +636,9 @@ export function Navbar(): React.ReactElement {
                           className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-rose-700 transition-colors hover:bg-rose-50/80 disabled:opacity-50"
                         >
                           {signingOut ? (
-                            <Loader2 className="h-4 w-4 animate-spin" />
+                            <Loader2 className="w-4 h-4 animate-spin" />
                           ) : (
-                            <LogOut className="h-4 w-4" />
+                            <LogOut className="w-4 h-4" />
                           )}
                           Sign Out
                         </button>
@@ -664,7 +664,7 @@ export function Navbar(): React.ReactElement {
             aria-controls="mobile-nav-drawer"
             className="flex h-8 w-8 items-center justify-center rounded-xl border border-white/90 bg-white/75 text-brand-navy ring-1 ring-brand-navy/[0.08] backdrop-blur-md transition-all duration-200 hover:bg-white/95 focus:outline-none focus-visible:ring-4 focus-visible:ring-brand-gold/30 sm:h-9 sm:w-9 lg:hidden"
           >
-            {mobileMenuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
+            {mobileMenuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
           </button>
         </div>
       </div>
@@ -713,7 +713,7 @@ export function Navbar(): React.ReactElement {
                     {isActive && (
                       <span
                         aria-hidden="true"
-                        className="h-2 w-2 shrink-0 rounded-full bg-brand-gold"
+                        className="w-2 h-2 rounded-full shrink-0 bg-brand-gold"
                       />
                     )}
                   </Link>

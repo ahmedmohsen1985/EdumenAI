@@ -42,6 +42,8 @@ export interface BlockRuntimeContext {
   onRunOcr: BlockOcrHandler;
   onTriggerAction: BlockActionHandler;
   isSubmitting: boolean;
+  /** True when a non-submission async step (e.g. OCR extraction or resuming interactive state) is running; disables submit actions without showing the examiner marking spinner. */
+  isBusy?: boolean;
   isPreview: boolean;
   exerciseTitle: string;
   totalMarks: number;

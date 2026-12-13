@@ -6,7 +6,6 @@ import type { PaperGraderSkillVisibility, UserRole } from '@edumenai/shared';
 import {
   ArrowRight,
   BookOpen,
-  CheckCircle2,
   EyeOff,
   FileCheck2,
   Headphones,
@@ -75,27 +74,6 @@ export function PaperGraderSkillWidget({
       ? 'Upload your completed handwritten Listening exam PDF, pair it with its matching official or instructor Mark Scheme (9280/L), select attempted tasks (Tasks 1–5 · 40 marks), and receive sound-based spelling grading & an annotated Marked PDF.'
       : 'Upload your completed handwritten Reading exam PDF, pair it with its matching official or instructor Mark Scheme (9280/R), select attempted sections, and receive question-level marks, revision focus & an annotated Marked PDF.';
 
-  const tags = isWriting
-    ? [
-        'Selective EX 1–4 Cost Control',
-        'Multi-Batch Handwriting OCR',
-        '3-Zone Examiner Marked PDF',
-        'Auto Telegram Dispatch'
-      ]
-    : isListening
-      ? [
-          'Verified Mark Scheme Required',
-          'Selective Tasks 1–5 (40 Marks)',
-          'Sound-Based Spelling Rules',
-          '3-Zone Examiner Marked PDF'
-        ]
-      : [
-          'Verified Mark Scheme Required',
-          'Selective EX 1–4 Cost Control',
-          'Question-by-Question Notes',
-          '3-Zone Examiner Marked PDF'
-        ];
-
   const ctaLabel = isWriting
     ? 'Open Writing Paper Grader'
     : isListening
@@ -160,18 +138,6 @@ export function PaperGraderSkillWidget({
           </h3>
 
           <p className="text-sm leading-relaxed text-zinc-600">{description}</p>
-
-          <div className="flex flex-wrap items-center gap-2 pt-1 text-xs font-medium text-zinc-700">
-            {tags.map((tag) => (
-              <span
-                key={tag}
-                className="inline-flex items-center gap-1 rounded-full border border-zinc-900/[0.08] bg-white/80 px-2.5 py-1 text-[11px] font-semibold text-zinc-700"
-              >
-                <CheckCircle2 className="h-3 w-3 text-emerald-600" />
-                {tag}
-              </span>
-            ))}
-          </div>
         </div>
 
         <div className="flex shrink-0 flex-col items-stretch gap-2 sm:items-start lg:items-end">

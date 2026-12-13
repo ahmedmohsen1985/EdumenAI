@@ -142,7 +142,7 @@ export default function CoTeacherHubPage(): React.ReactElement {
           </div>
           <h1 className="mt-4 text-xl font-extrabold text-brand-navy">EdumenAI Co-Teacher</h1>
           <p className="mt-2 text-sm text-zinc-600">
-            Sign in to start your one-to-one Oxford AQA IGCSE ESL coaching session.
+            Sign in to start your one-to-one personalised AI coaching session.
           </p>
           <Link
             href="/login?next=/co-teacher"
@@ -186,9 +186,8 @@ export default function CoTeacherHubPage(): React.ReactElement {
               EdumenAI CO-TEACHER
             </h1>
             <p className="mt-1.5 max-w-2xl text-sm text-zinc-300">
-              Your one-to-one Oxford AQA IGCSE ESL tutor for Writing, Reading, and Listening. Guided
-              questions, evidence from the text, handwriting OCR, and personalized PDF summaries for
-              every session.
+              Your one-to-one intelligent AI study coach. Guided questions, detailed corrections,
+              handwriting OCR, and personalised PDF summaries for every session.
             </p>
           </div>
         </div>

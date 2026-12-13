@@ -91,7 +91,9 @@ function LoginForm(): React.ReactElement {
                 <BrandLogo size="lg" />
               </div>
               <h1 className="text-2xl font-bold tracking-tight text-brand-navy">Welcome back</h1>
-              <p className="mt-1 text-sm text-zinc-600">Sign in to continue your practice.</p>
+              <p className="mt-1 text-sm text-zinc-600">
+                Sign in to practise smarter and track your progress — anytime, anywhere.
+              </p>
             </div>
 
             {error && (

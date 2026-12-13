@@ -296,7 +296,7 @@ function RegisterForm(): React.ReactElement {
                 Create your account
               </h1>
               <p className="mt-1 text-sm text-zinc-600">
-                Join EdumenAI as a student or apply as an instructor.
+                Join EdumenAI — multiple subjects, one intelligent assessment platform.
               </p>
             </div>
 
@@ -641,7 +641,7 @@ function RegisterForm(): React.ReactElement {
                       value={bio}
                       onChange={(e) => setBio(e.target.value)}
                       disabled={submitting}
-                      placeholder="Share your subjects, teaching experience, or IGCSE specialization…"
+                      placeholder="Share your subjects, teaching experience, or academic specialisations…"
                       className="glass-input resize-y"
                     />
                   </div>

@@ -171,14 +171,22 @@ export async function updateBillingConfig(
 
 export async function resolveBillableUser(
   studentUser: User,
-  instructorId?: string | null
+  instructorId?: string | null,
+  instructorIds?: string[]
 ): Promise<User> {
-  const trimmedInstructorId = instructorId?.trim();
-  if (trimmedInstructorId) {
-    const sponsoredEnrollment = await prisma.studentInstructor.findFirst({
+  const candidates = Array.from(
+    new Set(
+      [...(instructorIds ?? []), ...(instructorId ? [instructorId] : [])]
+        .map((id) => (id ?? '').trim())
+        .filter(Boolean)
+    )
+  );
+
+  if (candidates.length > 0) {
+    const sponsoredEnrollments = await prisma.studentInstructor.findMany({
       where: {
         studentId: studentUser.id,
-        instructorId: trimmedInstructorId,
+        instructorId: { in: candidates },
         status: 'APPROVED',
         instructor: {
           role: 'INSTRUCTOR',
@@ -191,8 +199,16 @@ export async function resolveBillableUser(
       }
     });
 
-    if (sponsoredEnrollment) {
-      return sponsoredEnrollment.instructor;
+    if (sponsoredEnrollments.length > 0) {
+      const instructorById = new Map(
+        sponsoredEnrollments.map((enrollment) => [enrollment.instructorId, enrollment.instructor])
+      );
+      for (const candidateId of candidates) {
+        const matchedInstructor = instructorById.get(candidateId);
+        if (matchedInstructor) {
+          return matchedInstructor;
+        }
+      }
     }
   }
 
@@ -204,7 +220,8 @@ export async function resolveBillableUser(
 
 export async function checkCreditEligibility(
   studentUser: User,
-  instructorId?: string | null
+  instructorId?: string | null,
+  instructorIds?: string[]
 ): Promise<void> {
   if (studentUser.role === 'ADMIN') {
     return;
@@ -212,7 +229,7 @@ export async function checkCreditEligibility(
 
   const [config, billableUser] = await Promise.all([
     getBillingConfig(),
-    resolveBillableUser(studentUser, instructorId)
+    resolveBillableUser(studentUser, instructorId, instructorIds)
   ]);
 
   if (billableUser.role === 'ADMIN') {
@@ -406,6 +423,7 @@ function getCreditTransactionNote(operation: CreditDeductionOperation): string {
 export async function deductCreditsForAiUsage(params: {
   studentUser: User;
   instructorId?: string | null;
+  instructorIds?: string[];
   directBilledUserId?: string | null;
   submissionId?: string | null;
   provider?: string | null;
@@ -430,7 +448,11 @@ export async function deductCreditsForAiUsage(params: {
     });
     billableUser = directUser ?? params.studentUser;
   } else {
-    billableUser = await resolveBillableUser(params.studentUser, params.instructorId);
+    billableUser = await resolveBillableUser(
+      params.studentUser,
+      params.instructorId,
+      params.instructorIds
+    );
   }
 
   const costResult = await calculateAiCreditCost({

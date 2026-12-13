@@ -167,6 +167,40 @@ async function resolveTargetChatIds(
   return ids;
 }
 
+async function resolveTargetChatIdsForOwners(
+  targetIds?: string[],
+  options?: { ownerId?: string | null; ownerIds?: Array<string | null> }
+): Promise<string[]> {
+  const rawOwnerIds = options?.ownerIds;
+  if (Array.isArray(rawOwnerIds) && rawOwnerIds.length > 0) {
+    const uniqueOwners: Array<string | null> = [];
+    const seenOwners = new Set<string | null>();
+    for (const rawOwnerId of rawOwnerIds) {
+      const normalized = rawOwnerId?.trim() || null;
+      if (seenOwners.has(normalized)) continue;
+      seenOwners.add(normalized);
+      uniqueOwners.push(normalized);
+    }
+
+    const perOwnerResults = await Promise.all(
+      uniqueOwners.map((ownerId) => resolveTargetChatIds(targetIds, { ownerId }))
+    );
+
+    const dedupedChatIds: string[] = [];
+    const seenChatIds = new Set<string>();
+    for (const chatIds of perOwnerResults) {
+      for (const chatId of chatIds) {
+        if (!chatId || seenChatIds.has(chatId)) continue;
+        seenChatIds.add(chatId);
+        dedupedChatIds.push(chatId);
+      }
+    }
+    return dedupedChatIds;
+  }
+
+  return resolveTargetChatIds(targetIds, { ownerId: options?.ownerId });
+}
+
 async function resolveTargetChatIdsUncached(
   targetIds: string[] | undefined,
   ownerId: string | null
@@ -575,9 +609,9 @@ function clampPlainText(str: string | null | undefined, maxLen: number): string 
 
 export async function hasTeacherTelegramTargets(
   targetIds?: string[],
-  options?: { ownerId?: string | null }
+  options?: { ownerId?: string | null; ownerIds?: Array<string | null> }
 ): Promise<boolean> {
-  const resolved = await resolveTargetChatIds(targetIds, options);
+  const resolved = await resolveTargetChatIdsForOwners(targetIds, options);
   return resolved.length > 0;
 }
 
@@ -1000,6 +1034,7 @@ export async function dispatchGuardianAndInstructorTelegramReports(params: {
   targetIds?: string[];
   exerciseTitle?: string;
   ownerId?: string | null;
+  ownerIds?: Array<string | null>;
   allowSameParentAndStudentId?: boolean;
   assessmentMeta?: TelegramAssessmentMeta;
 }): Promise<{
@@ -1010,7 +1045,10 @@ export async function dispatchGuardianAndInstructorTelegramReports(params: {
   let parent: TelegramApiResult | null = null;
   const exerciseTitle = params.exerciseTitle || 'Assessment';
 
-  const resolvedTargets = await resolveTargetChatIds(params.targetIds, { ownerId: params.ownerId });
+  const resolvedTargets = await resolveTargetChatIdsForOwners(params.targetIds, {
+    ownerId: params.ownerId,
+    ownerIds: params.ownerIds
+  });
   if (resolvedTargets.length > 0) {
     const instructorIntegritySummary = params.integrityReport
       ? buildIntegrityTelegramSummary(params.integrityReport, 'instructor')
@@ -1099,6 +1137,7 @@ export async function dispatchFullReportWithPdf({
   targetIds,
   exerciseTitle = 'Assessment',
   ownerId,
+  ownerIds,
   allowSameParentAndStudentId,
   assessmentMeta
 }: {
@@ -1118,6 +1157,7 @@ export async function dispatchFullReportWithPdf({
   targetIds?: string[];
   exerciseTitle?: string;
   ownerId?: string | null;
+  ownerIds?: Array<string | null>;
   allowSameParentAndStudentId?: boolean;
   assessmentMeta?: TelegramAssessmentMeta;
 }): Promise<{
@@ -1145,6 +1185,7 @@ export async function dispatchFullReportWithPdf({
       targetIds,
       exerciseTitle,
       ownerId,
+      ownerIds,
       allowSameParentAndStudentId,
       assessmentMeta
     })

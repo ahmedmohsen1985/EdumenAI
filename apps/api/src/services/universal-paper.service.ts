@@ -1,9 +1,15 @@
+import crypto from 'node:crypto';
 import type { Prisma, User } from '@prisma/client';
 import { PDFDocument } from 'pdf-lib';
 import {
   ReorderMarkSchemesSchema,
+  UpdateInstructorPaperGraderSettingsSchema,
   UpsertReadingMarkSchemeSchema,
   UpsertUniversalPromptExerciseSchema,
+  type CustomMarkSchemeSummary,
+  type PaperGraderAssignedInstructor,
+  type PaperGraderSkillVisibility,
+  type PaperGraderVisibilitySummary,
   type ReadingMarkSchemeSection,
   type ReadingMarkSchemeView,
   type UniversalPaperSkill,
@@ -19,6 +25,7 @@ import { logger } from '../lib/logger.js';
 import { prisma, TX_OPTIONS } from '../lib/prisma.js';
 import { checkCreditEligibility, deductCreditsForAiUsage } from './credits.service.js';
 import { HttpError } from './exercise.service.js';
+import { createNotification } from './notification.service.js';
 
 export const SYSTEM_PAPER_EXERCISE_CODES: Record<UniversalPaperSkill, string> = {
   WRITING: 'universal-paper-writing',
@@ -1296,6 +1303,7 @@ export async function listReadingMarkSchemes(params: {
   viewerUser?: User | null;
   isAdmin?: boolean;
   instructorId?: string | null;
+  instructorIds?: string[];
   onlyActive?: boolean;
   includeSections?: boolean;
 }): Promise<ReadingMarkSchemeView[]> {
@@ -1317,11 +1325,24 @@ export async function listReadingMarkSchemes(params: {
       where: { studentId: params.viewerUser.id, status: 'APPROVED' },
       select: { instructorId: true }
     });
-    const instructorIds = approved.map((a) => a.instructorId);
-    const scopedInstructor =
-      params.instructorId && instructorIds.includes(params.instructorId)
-        ? [params.instructorId]
-        : instructorIds;
+    const approvedIds = approved.map((a) => a.instructorId);
+    const approvedSet = new Set(approvedIds);
+    const requestedIds = Array.from(
+      new Set(
+        [
+          ...(params.instructorIds ?? []),
+          ...(params.instructorId ? [params.instructorId] : [])
+        ]
+          .map((id) => id.trim())
+          .filter(Boolean)
+      )
+    );
+    const hasExplicitScope =
+      params.instructorIds !== undefined ||
+      Boolean(params.instructorId && params.instructorId.trim());
+    const scopedInstructor = hasExplicitScope
+      ? requestedIds.filter((id) => approvedSet.has(id))
+      : approvedIds;
 
     where = {
       ...activeFilter,
@@ -1664,4 +1685,583 @@ export async function extractReadingMarkSchemeFromPdf(
     );
   }
   return validated.data;
+}
+
+const UNIVERSAL_PAPER_SKILLS: readonly UniversalPaperSkill[] = ['WRITING', 'READING', 'LISTENING'];
+const CUSTOM_MARK_SCHEME_TTL_MS = 30 * 60 * 1000;
+
+export function isListeningMarkScheme(ms: ReadingMarkSchemeView): boolean {
+  const code = ms.paperCode.toUpperCase();
+  const title = ms.title.toUpperCase();
+  if (code.includes('9280/L') || code.includes('9280L') || title.includes('LISTENING')) {
+    return true;
+  }
+  return ms.sections.some((s) => /^task\d+/i.test(s.exerciseCode));
+}
+
+export function markSchemeMatchesSkill(
+  ms: ReadingMarkSchemeView,
+  skill: 'READING' | 'LISTENING'
+): boolean {
+  const isListening = isListeningMarkScheme(ms);
+  return skill === 'LISTENING' ? isListening : !isListening;
+}
+
+function formatPaperSkillTitle(skill: UniversalPaperSkill): string {
+  if (skill === 'WRITING') return 'Writing';
+  if (skill === 'LISTENING') return 'Listening';
+  return 'Reading';
+}
+
+async function loadGlobalPaperGraderVisibilityMap(): Promise<Map<UniversalPaperSkill, boolean>> {
+  const rows = await prisma.exercise.findMany({
+    where: { code: { in: Object.values(SYSTEM_PAPER_EXERCISE_CODES) } },
+    select: { code: true, isVisible: true }
+  });
+  const codeToSkill = new Map<string, UniversalPaperSkill>([
+    [SYSTEM_PAPER_EXERCISE_CODES.WRITING, 'WRITING'],
+    [SYSTEM_PAPER_EXERCISE_CODES.READING, 'READING'],
+    [SYSTEM_PAPER_EXERCISE_CODES.LISTENING, 'LISTENING']
+  ]);
+  const map = new Map<UniversalPaperSkill, boolean>([
+    ['WRITING', true],
+    ['READING', true],
+    ['LISTENING', true]
+  ]);
+  for (const row of rows) {
+    const skill = codeToSkill.get(row.code);
+    if (skill) {
+      map.set(skill, row.isVisible);
+    }
+  }
+  return map;
+}
+
+export async function setAdminPaperGraderVisibility(
+  skill: UniversalPaperSkill,
+  isVisible: boolean
+): Promise<PaperGraderSkillVisibility> {
+  await ensureUniversalPaperSeeded();
+  const updated = await prisma.exercise.update({
+    where: { code: SYSTEM_PAPER_EXERCISE_CODES[skill] },
+    data: { isVisible },
+    select: { isVisible: true }
+  });
+  return {
+    skill,
+    globalVisible: updated.isVisible,
+    effectiveVisible: true,
+    hiddenReason: updated.isVisible ? null : 'ADMIN_HIDDEN'
+  };
+}
+
+export async function getPaperGraderVisibilityForViewer(
+  viewerUser: User | null,
+  isAdmin: boolean
+): Promise<PaperGraderVisibilitySummary> {
+  const globalVisibleMap = await loadGlobalPaperGraderVisibilityMap();
+
+  if (isAdmin || viewerUser?.role === 'ADMIN') {
+    return {
+      skills: UNIVERSAL_PAPER_SKILLS.map((skill) => {
+        const globalVisible = globalVisibleMap.get(skill) ?? true;
+        return {
+          skill,
+          globalVisible,
+          effectiveVisible: true,
+          hiddenReason: globalVisible ? null : 'ADMIN_HIDDEN'
+        };
+      })
+    };
+  }
+
+  if (viewerUser?.role === 'INSTRUCTOR') {
+    const [settings, assignmentGroups] = await Promise.all([
+      prisma.paperGraderInstructorSetting.findMany({
+        where: { instructorId: viewerUser.id },
+        select: { skill: true, isVisible: true }
+      }),
+      prisma.paperGraderAssignment.groupBy({
+        by: ['skill'],
+        where: { instructorId: viewerUser.id },
+        _count: { _all: true }
+      })
+    ]);
+
+    const settingMap = new Map<UniversalPaperSkill, boolean>();
+    for (const s of settings) {
+      if (s.skill === 'WRITING' || s.skill === 'READING' || s.skill === 'LISTENING') {
+        settingMap.set(s.skill, s.isVisible);
+      }
+    }
+    const countMap = new Map<UniversalPaperSkill, number>();
+    for (const g of assignmentGroups) {
+      if (g.skill === 'WRITING' || g.skill === 'READING' || g.skill === 'LISTENING') {
+        countMap.set(g.skill, g._count._all);
+      }
+    }
+
+    return {
+      skills: UNIVERSAL_PAPER_SKILLS.map((skill) => {
+        const globalVisible = globalVisibleMap.get(skill) ?? true;
+        const instructorVisible = settingMap.get(skill) ?? true;
+        return {
+          skill,
+          globalVisible,
+          effectiveVisible: true,
+          hiddenReason: !globalVisible
+            ? 'ADMIN_HIDDEN'
+            : !instructorVisible
+              ? 'INSTRUCTOR_HIDDEN'
+              : null,
+          instructorHidden: !instructorVisible,
+          assignedStudentCount: countMap.get(skill) ?? 0
+        };
+      })
+    };
+  }
+
+  if (viewerUser?.role === 'STUDENT') {
+    const enrollments = await prisma.studentInstructor.findMany({
+      where: {
+        studentId: viewerUser.id,
+        status: 'APPROVED',
+        instructor: {
+          role: 'INSTRUCTOR',
+          accountStatus: 'ACTIVE'
+        }
+      },
+      select: {
+        instructorId: true,
+        instructor: { select: { id: true, name: true } }
+      }
+    });
+    const approvedInstructorIds = enrollments.map((e) => e.instructorId);
+    const instructorNameMap = new Map(
+      enrollments.map((e) => [e.instructorId, e.instructor.name ?? null])
+    );
+
+    const [instructorSettings, studentAssignments] =
+      approvedInstructorIds.length > 0
+        ? await Promise.all([
+            prisma.paperGraderInstructorSetting.findMany({
+              where: {
+                instructorId: { in: approvedInstructorIds },
+                skill: { in: [...UNIVERSAL_PAPER_SKILLS] }
+              },
+              select: { instructorId: true, skill: true, isVisible: true }
+            }),
+            prisma.paperGraderAssignment.findMany({
+              where: {
+                studentId: viewerUser.id,
+                instructorId: { in: approvedInstructorIds },
+                skill: { in: [...UNIVERSAL_PAPER_SKILLS] }
+              },
+              select: { instructorId: true, skill: true, note: true }
+            })
+          ])
+        : [[], []];
+
+    return {
+      skills: UNIVERSAL_PAPER_SKILLS.map((skill) => {
+        const globalVisible = globalVisibleMap.get(skill) ?? true;
+
+        const assignedByInstructors: PaperGraderAssignedInstructor[] = [];
+        const assignedSet = new Set<string>();
+        for (const a of studentAssignments) {
+          if (a.skill !== skill || assignedSet.has(a.instructorId)) continue;
+          assignedSet.add(a.instructorId);
+          assignedByInstructors.push({
+            instructorId: a.instructorId,
+            instructorName: instructorNameMap.get(a.instructorId) ?? null,
+            note: a.note ?? null
+          });
+        }
+
+        const hiddenByInstructorIds: string[] = [];
+        for (const s of instructorSettings) {
+          if (s.skill === skill && !s.isVisible && !assignedSet.has(s.instructorId)) {
+            hiddenByInstructorIds.push(s.instructorId);
+          }
+        }
+
+        if (!globalVisible) {
+          return {
+            skill,
+            globalVisible: false,
+            effectiveVisible: false,
+            hiddenReason: 'ADMIN_HIDDEN',
+            assignedByInstructors,
+            hiddenByInstructorIds
+          };
+        }
+
+        if (assignedByInstructors.length > 0) {
+          return {
+            skill,
+            globalVisible: true,
+            effectiveVisible: true,
+            hiddenReason: null,
+            assignedByInstructors,
+            hiddenByInstructorIds
+          };
+        }
+
+        const hiddenByAllApproved =
+          approvedInstructorIds.length > 0 &&
+          hiddenByInstructorIds.length === approvedInstructorIds.length;
+
+        return {
+          skill,
+          globalVisible: true,
+          effectiveVisible: !hiddenByAllApproved,
+          hiddenReason: hiddenByAllApproved ? 'INSTRUCTOR_HIDDEN' : null,
+          assignedByInstructors,
+          hiddenByInstructorIds
+        };
+      })
+    };
+  }
+
+  return {
+    skills: UNIVERSAL_PAPER_SKILLS.map((skill) => {
+      const globalVisible = globalVisibleMap.get(skill) ?? true;
+      return {
+        skill,
+        globalVisible,
+        effectiveVisible: globalVisible,
+        hiddenReason: globalVisible ? null : 'ADMIN_HIDDEN'
+      };
+    })
+  };
+}
+
+export async function assertViewerCanAccessPaperGrader(
+  skill: UniversalPaperSkill,
+  viewerUser: User | null,
+  isAdmin: boolean
+): Promise<PaperGraderSkillVisibility> {
+  const summary = await getPaperGraderVisibilityForViewer(viewerUser, isAdmin);
+  const entry = summary.skills.find((s) => s.skill === skill);
+  if (!entry || !entry.effectiveVisible) {
+    throw new HttpError(
+      403,
+      entry?.hiddenReason === 'ADMIN_HIDDEN'
+        ? `The ${formatPaperSkillTitle(skill)} Full Paper Grader is currently hidden by the administrator.`
+        : `The ${formatPaperSkillTitle(skill)} Full Paper Grader is currently hidden by your instructor.`,
+      'PAPER_GRADER_HIDDEN'
+    );
+  }
+  return entry;
+}
+
+export interface InstructorPaperGraderAssignedStudent {
+  studentId: string;
+  studentName: string | null;
+  email: string | null;
+  className: string | null;
+  school: string | null;
+  note: string | null;
+  assignedAt: string;
+}
+
+export interface InstructorPaperGraderSkillSettings {
+  skill: UniversalPaperSkill;
+  globalVisible: boolean;
+  isVisible: boolean;
+  assignedStudents: InstructorPaperGraderAssignedStudent[];
+}
+
+export interface InstructorPaperGraderSettingsPayload {
+  skills: InstructorPaperGraderSkillSettings[];
+  approvedStudents: Array<{
+    id: string;
+    name: string | null;
+    email: string | null;
+    className: string | null;
+    school: string | null;
+  }>;
+}
+
+export async function getInstructorPaperGraderSettings(
+  instructorId: string
+): Promise<InstructorPaperGraderSettingsPayload> {
+  const [globalVisibleMap, settings, assignments, enrollments] = await Promise.all([
+    loadGlobalPaperGraderVisibilityMap(),
+    prisma.paperGraderInstructorSetting.findMany({
+      where: { instructorId },
+      select: { skill: true, isVisible: true }
+    }),
+    prisma.paperGraderAssignment.findMany({
+      where: { instructorId },
+      include: {
+        student: {
+          select: { id: true, name: true, email: true, className: true, school: true }
+        }
+      },
+      orderBy: [{ createdAt: 'desc' }]
+    }),
+    prisma.studentInstructor.findMany({
+      where: { instructorId, status: 'APPROVED' },
+      include: {
+        student: {
+          select: { id: true, name: true, email: true, className: true, school: true }
+        }
+      },
+      orderBy: { student: { name: 'asc' } }
+    })
+  ]);
+
+  const settingMap = new Map<UniversalPaperSkill, boolean>();
+  for (const s of settings) {
+    if (s.skill === 'WRITING' || s.skill === 'READING' || s.skill === 'LISTENING') {
+      settingMap.set(s.skill, s.isVisible);
+    }
+  }
+
+  return {
+    skills: UNIVERSAL_PAPER_SKILLS.map((skill) => ({
+      skill,
+      globalVisible: globalVisibleMap.get(skill) ?? true,
+      isVisible: settingMap.get(skill) ?? true,
+      assignedStudents: assignments
+        .filter((a) => a.skill === skill)
+        .map((a) => ({
+          studentId: a.studentId,
+          studentName: a.student.name ?? null,
+          email: a.student.email ?? null,
+          className: a.student.className ?? null,
+          school: a.student.school ?? null,
+          note: a.note ?? null,
+          assignedAt: a.createdAt.toISOString()
+        }))
+    })),
+    approvedStudents: enrollments.map((e) => ({
+      id: e.student.id,
+      name: e.student.name ?? null,
+      email: e.student.email ?? null,
+      className: e.student.className ?? null,
+      school: e.student.school ?? null
+    }))
+  };
+}
+
+export async function updateInstructorPaperGraderSettings(
+  instructorId: string,
+  skill: UniversalPaperSkill,
+  rawInput: unknown
+): Promise<InstructorPaperGraderSettingsPayload> {
+  const parsed = UpdateInstructorPaperGraderSettingsSchema.parse(rawInput ?? {});
+  const requestedStudentIds =
+    parsed.assignedStudentIds !== undefined
+      ? Array.from(new Set(parsed.assignedStudentIds.map((id) => id.trim()).filter(Boolean)))
+      : undefined;
+
+  if (requestedStudentIds !== undefined && requestedStudentIds.length > 0) {
+    const approved = await prisma.studentInstructor.findMany({
+      where: {
+        instructorId,
+        studentId: { in: requestedStudentIds },
+        status: 'APPROVED'
+      },
+      select: { studentId: true }
+    });
+    const approvedSet = new Set(approved.map((a) => a.studentId));
+    const invalid = requestedStudentIds.filter((id) => !approvedSet.has(id));
+    if (invalid.length > 0) {
+      throw new HttpError(
+        403,
+        'You can only assign students who are approved in your roster.',
+        'FORBIDDEN'
+      );
+    }
+  }
+
+  await prisma.$transaction(async (tx) => {
+    await tx.paperGraderInstructorSetting.upsert({
+      where: { instructorId_skill: { instructorId, skill } },
+      create: { instructorId, skill, isVisible: parsed.isVisible },
+      update: { isVisible: parsed.isVisible }
+    });
+
+    if (requestedStudentIds !== undefined) {
+      const existingRows = await tx.paperGraderAssignment.findMany({
+        where: { instructorId, skill },
+        select: { studentId: true }
+      });
+      const existingSet = new Set(existingRows.map((r) => r.studentId));
+      const requestedSet = new Set(requestedStudentIds);
+
+      const toRemove = existingRows
+        .filter((r) => !requestedSet.has(r.studentId))
+        .map((r) => r.studentId);
+      const toAdd = requestedStudentIds.filter((id) => !existingSet.has(id));
+      const toKeep = requestedStudentIds.filter((id) => existingSet.has(id));
+
+      if (toRemove.length > 0) {
+        await tx.paperGraderAssignment.deleteMany({
+          where: { instructorId, skill, studentId: { in: toRemove } }
+        });
+      }
+
+      if (parsed.note !== undefined && toKeep.length > 0) {
+        await tx.paperGraderAssignment.updateMany({
+          where: { instructorId, skill, studentId: { in: toKeep } },
+          data: { note: parsed.note ?? null }
+        });
+      }
+
+      if (toAdd.length > 0) {
+        await tx.paperGraderAssignment.createMany({
+          data: toAdd.map((studentId) => ({
+            instructorId,
+            studentId,
+            skill,
+            note: parsed.note ?? null
+          })),
+          skipDuplicates: true
+        });
+
+        const instructor = await tx.user.findUnique({
+          where: { id: instructorId },
+          select: { name: true }
+        });
+        const skillLabel = formatPaperSkillTitle(skill);
+        const instructorLabel = instructor?.name?.trim() || 'Your instructor';
+        const trimmedNote = parsed.note?.trim() || '';
+
+        for (const studentId of toAdd) {
+          await createNotification(tx, {
+            userId: studentId,
+            type: 'SYSTEM',
+            title: `New Full Paper Grader Assignment (${skillLabel})`,
+            body: trimmedNote
+              ? `${instructorLabel} assigned you the ${skillLabel} Full Paper Grader: ${trimmedNote}`
+              : `${instructorLabel} assigned you the ${skillLabel} Full Paper Grader.`,
+            link: `/exercises/paper-grader/${skill.toLowerCase()}`,
+            metadata: { kind: 'paper_grader_assignment', skill, instructorId }
+          });
+        }
+      }
+    }
+  }, TX_OPTIONS);
+
+  return getInstructorPaperGraderSettings(instructorId);
+}
+
+function buildCustomMarkSchemeCacheKey(userId: string, token: string): string {
+  return `paper:custom-ms:${userId}:${token}`;
+}
+
+async function extractAndStoreCustomMarkScheme(
+  pdfBuffer: Buffer,
+  fileName: string,
+  skill: 'READING' | 'LISTENING',
+  actorUser: User
+): Promise<{ scheme: ReadingMarkSchemeView; token: string }> {
+  const extracted = await extractReadingMarkSchemeFromPdf(pdfBuffer, fileName, { actorUser });
+  const token = crypto.randomUUID();
+  const nowIso = new Date().toISOString();
+  const scheme: ReadingMarkSchemeView = {
+    id: `custom:${token}`,
+    ownerId: actorUser.id,
+    ownerName: actorUser.name ?? null,
+    title: extracted.title,
+    paperCode: extracted.paperCode,
+    examSession: extracted.examSession ?? null,
+    totalMarks: extracted.totalMarks,
+    isActive: true,
+    sortOrder: 0,
+    sections: extracted.sections,
+    createdAt: nowIso,
+    updatedAt: nowIso
+  };
+
+  if (!markSchemeMatchesSkill(scheme, skill)) {
+    throw new HttpError(
+      400,
+      `Uploaded Mark Scheme "${scheme.title}" (${scheme.paperCode}) does not match ${skill === 'LISTENING' ? 'Listening (9280/L)' : 'Reading (9280/R)'}.`,
+      'MARK_SCHEME_SKILL_MISMATCH'
+    );
+  }
+
+  appCache.set(
+    buildCustomMarkSchemeCacheKey(actorUser.id, token),
+    scheme,
+    CUSTOM_MARK_SCHEME_TTL_MS
+  );
+  return { scheme, token };
+}
+
+export async function extractAndCacheCustomMarkScheme(
+  pdfBuffer: Buffer,
+  fileName: string,
+  skill: 'READING' | 'LISTENING',
+  actorUser: User
+): Promise<CustomMarkSchemeSummary> {
+  const { scheme, token } = await extractAndStoreCustomMarkScheme(
+    pdfBuffer,
+    fileName,
+    skill,
+    actorUser
+  );
+  const questionCount = scheme.sections.reduce((sum, sec) => sum + sec.questions.length, 0);
+
+  return {
+    customMarkSchemeToken: token,
+    title: scheme.title,
+    paperCode: scheme.paperCode,
+    examSession: scheme.examSession ?? null,
+    totalMarks: scheme.totalMarks,
+    sectionCount: scheme.sections.length,
+    questionCount
+  };
+}
+
+export function getCachedCustomMarkScheme(
+  userId: string,
+  token: string
+): ReadingMarkSchemeView | null {
+  const trimmed = token.trim();
+  if (!trimmed) return null;
+  return appCache.get<ReadingMarkSchemeView>(buildCustomMarkSchemeCacheKey(userId, trimmed)) ?? null;
+}
+
+export async function resolveCustomMarkSchemeForGrading(params: {
+  actorUser: User;
+  skill: 'READING' | 'LISTENING';
+  customMarkSchemeToken?: string | null;
+  customMarkSchemePdfBuffer?: Buffer | null;
+  customMarkSchemeFileName?: string | null;
+}): Promise<ReadingMarkSchemeView> {
+  const token = params.customMarkSchemeToken?.trim() || '';
+  if (token) {
+    const cached = getCachedCustomMarkScheme(params.actorUser.id, token);
+    if (cached) {
+      if (!markSchemeMatchesSkill(cached, params.skill)) {
+        throw new HttpError(
+          400,
+          `Uploaded Mark Scheme "${cached.title}" (${cached.paperCode}) does not match ${params.skill === 'LISTENING' ? 'Listening (9280/L)' : 'Reading (9280/R)'}.`,
+          'MARK_SCHEME_SKILL_MISMATCH'
+        );
+      }
+      return cached;
+    }
+  }
+
+  if (params.customMarkSchemePdfBuffer && params.customMarkSchemePdfBuffer.byteLength > 0) {
+    const { scheme } = await extractAndStoreCustomMarkScheme(
+      params.customMarkSchemePdfBuffer,
+      params.customMarkSchemeFileName || 'custom-mark-scheme.pdf',
+      params.skill,
+      params.actorUser
+    );
+    return scheme;
+  }
+
+  throw new HttpError(
+    400,
+    'Your uploaded custom Mark Scheme session has expired. Please re-upload the Mark Scheme PDF.',
+    'CUSTOM_MARK_SCHEME_EXPIRED'
+  );
 }

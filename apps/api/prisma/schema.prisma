@@ -51,6 +51,10 @@ model User {
   ownedCoTeacherTasks         CoTeacherTask[]      @relation("CoTeacherTaskOwner")
   coTeacherStudentSessions    CoTeacherSession[]   @relation("CoTeacherStudentSessions")
   coTeacherInstructorSessions CoTeacherSession[]   @relation("CoTeacherInstructorSessions")
+  paperGraderInstructorSettings    PaperGraderInstructorSetting[] @relation("PaperGraderInstructorSettings")
+  paperGraderInstructorAssignments PaperGraderAssignment[]        @relation("PaperGraderInstructorAssignments")
+  paperGraderStudentAssignments    PaperGraderAssignment[]        @relation("PaperGraderStudentAssignments")
+  submissionInstructors            SubmissionInstructor[]         @relation("SubmissionInstructors")
 
   @@index([telegramId])
   @@index([role, accountStatus])
@@ -356,6 +360,7 @@ model Submission {
   paperAsset         PaperSubmissionAsset?
   interactiveState   InteractiveAttemptState?
   creditTransactions CreditTransaction[]
+  instructors        SubmissionInstructor[]
 
   @@index([exerciseId, createdAt])
   @@index([studentId])
@@ -936,4 +941,45 @@ model CoTeacherPaperQuestion {
 
   @@unique([paperId, externalId])
   @@index([paperId, isActive, questionOrder])
+}
+
+model PaperGraderInstructorSetting {
+  id           String        @id @default(cuid())
+  instructorId String
+  instructor   User          @relation("PaperGraderInstructorSettings", fields: [instructorId], references: [id], onDelete: Cascade)
+  skill        ExerciseSkill
+  isVisible    Boolean       @default(true)
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  @@unique([instructorId, skill])
+  @@index([skill, isVisible])
+}
+
+model PaperGraderAssignment {
+  id           String        @id @default(cuid())
+  instructorId String
+  instructor   User          @relation("PaperGraderInstructorAssignments", fields: [instructorId], references: [id], onDelete: Cascade)
+  studentId    String
+  student      User          @relation("PaperGraderStudentAssignments", fields: [studentId], references: [id], onDelete: Cascade)
+  skill        ExerciseSkill
+  note         String?
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  @@unique([instructorId, studentId, skill])
+  @@index([studentId, skill])
+  @@index([instructorId, skill])
+}
+
+model SubmissionInstructor {
+  id           String     @id @default(cuid())
+  submissionId String
+  submission   Submission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  instructorId String
+  instructor   User       @relation("SubmissionInstructors", fields: [instructorId], references: [id], onDelete: Cascade)
+  createdAt    DateTime   @default(now())
+
+  @@unique([submissionId, instructorId])
+  @@index([instructorId, createdAt])
 }

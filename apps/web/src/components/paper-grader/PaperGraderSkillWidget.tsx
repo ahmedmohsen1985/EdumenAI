@@ -2,27 +2,52 @@
 
 import React from 'react';
 import Link from 'next/link';
+import type { PaperGraderSkillVisibility, UserRole } from '@edumenai/shared';
 import {
   ArrowRight,
   BookOpen,
   CheckCircle2,
+  EyeOff,
   FileCheck2,
   Headphones,
   PenTool,
-  Sparkles
+  Settings,
+  Sparkles,
+  UserCheck
 } from 'lucide-react';
 
 interface PaperGraderSkillWidgetProps {
   skill: string;
+  visibility?: PaperGraderSkillVisibility | null;
+  userRole?: UserRole | null;
+  isLoadingVisibility?: boolean;
 }
 
 export function PaperGraderSkillWidget({
-  skill
+  skill,
+  visibility,
+  userRole,
+  isLoadingVisibility = false
 }: PaperGraderSkillWidgetProps): React.ReactElement | null {
   const upper = skill.trim().toUpperCase();
   if (upper !== 'WRITING' && upper !== 'READING' && upper !== 'LISTENING') {
     return null;
   }
+
+  if (isLoadingVisibility && !visibility) {
+    return null;
+  }
+
+  if (visibility && !visibility.effectiveVisible) {
+    return null;
+  }
+
+  const isStaff = userRole === 'ADMIN' || userRole === 'INSTRUCTOR';
+  const hiddenReason = visibility?.hiddenReason ?? null;
+  const assignedCount = visibility?.assignedStudentCount ?? 0;
+  const assignedByInstructors = visibility?.assignedByInstructors ?? [];
+  const manageHref =
+    userRole === 'ADMIN' ? '/admin/universal-prompts' : '/instructor/paper-grader';
 
   const isWriting = upper === 'WRITING';
   const isListening = upper === 'LISTENING';
@@ -77,6 +102,10 @@ export function PaperGraderSkillWidget({
       ? 'Open Listening Paper Grader'
       : 'Open Reading Paper Grader';
 
+  const assignedNames = assignedByInstructors
+    .map((inst) => inst.instructorName?.trim() || 'Your Instructor')
+    .join(', ');
+
   return (
     <div className="glass-card relative overflow-hidden rounded-3xl border border-zinc-900/15 bg-gradient-to-br from-white/95 via-zinc-50/90 to-emerald-50/40 p-4 shadow-sm sm:p-6">
       <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
@@ -90,6 +119,33 @@ export function PaperGraderSkillWidget({
               <FileCheck2 className="h-3 w-3" />
               {paperCode}
             </span>
+
+            {isStaff && hiddenReason && (
+              <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-[11px] font-bold text-amber-950">
+                <EyeOff className="h-3 w-3 text-amber-700" />
+                {hiddenReason === 'ADMIN_HIDDEN' ? 'Hidden by Admin' : 'Hidden from Students'}
+                {hiddenReason === 'INSTRUCTOR_HIDDEN' && assignedCount > 0
+                  ? ` · ${assignedCount} assigned`
+                  : ''}
+              </span>
+            )}
+
+            {isStaff && hiddenReason && (
+              <Link
+                href={manageHref}
+                className="inline-flex items-center gap-1 rounded-full border border-brand-navy/20 bg-white px-2.5 py-0.5 text-[11px] font-semibold text-brand-navy transition hover:border-brand-gold hover:bg-brand-gold/10"
+              >
+                <Settings className="h-3 w-3" />
+                Manage Visibility
+              </Link>
+            )}
+
+            {!isStaff && assignedByInstructors.length > 0 && (
+              <span className="inline-flex items-center gap-1 rounded-full border border-brand-gold/50 bg-brand-gold/15 px-2.5 py-0.5 text-[11px] font-bold text-brand-navy">
+                <UserCheck className="h-3 w-3 text-brand-gold" />
+                Assigned by {assignedNames}
+              </span>
+            )}
           </div>
 
           <h3 className="flex items-center gap-2 text-lg font-bold tracking-tight text-zinc-950 sm:text-xl">

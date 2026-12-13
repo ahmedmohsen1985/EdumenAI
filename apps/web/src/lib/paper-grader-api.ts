@@ -1,8 +1,12 @@
 import type {
+  CustomMarkSchemeSummary,
+  PaperGraderSkillVisibility,
+  PaperGraderVisibilitySummary,
   PersistedReport,
   ReadingMarkSchemeView,
   UniversalPaperSkill,
   UniversalPromptExerciseView,
+  UpdateInstructorPaperGraderSettings,
   UpsertReadingMarkScheme,
   UpsertUniversalPromptExercise
 } from '@edumenai/shared';
@@ -32,6 +36,37 @@ export interface PaperGraderConfigPayload {
   skill: UniversalPaperSkill;
   exercises: UniversalPromptExerciseView[];
   markSchemes: ReadingMarkSchemeView[];
+  visibility?: PaperGraderSkillVisibility;
+}
+
+export interface InstructorAssignedStudentView {
+  studentId: string;
+  studentName: string | null;
+  email: string;
+  className: string | null;
+  school: string | null;
+  note: string | null;
+  assignedAt: string;
+}
+
+export interface InstructorApprovedStudentView {
+  id: string;
+  name: string | null;
+  email: string;
+  className: string | null;
+  school: string | null;
+}
+
+export interface InstructorPaperGraderSkillSetting {
+  skill: UniversalPaperSkill;
+  globalVisible: boolean;
+  isVisible: boolean;
+  assignedStudents: InstructorAssignedStudentView[];
+}
+
+export interface InstructorPaperGraderSettingsPayload {
+  skills: InstructorPaperGraderSkillSetting[];
+  approvedStudents: InstructorApprovedStudentView[];
 }
 
 export interface PaperGraderSubmitResponse {
@@ -84,14 +119,93 @@ function scopedFetch<T>(
   return apiFetch<T>(path, options);
 }
 
+function normalizeInstructorIdsInput(
+  instructorIds?: string[] | string | null,
+  singleInstructorId?: string | null
+): string[] {
+  const raw: string[] = [];
+  if (Array.isArray(instructorIds)) {
+    raw.push(...instructorIds);
+  } else if (typeof instructorIds === 'string') {
+    raw.push(...instructorIds.split(','));
+  }
+  if (typeof singleInstructorId === 'string') {
+    raw.push(singleInstructorId);
+  }
+  return Array.from(new Set(raw.map((id) => id.trim()).filter(Boolean)));
+}
+
+export async function fetchPaperGraderVisibility(): Promise<PaperGraderVisibilitySummary> {
+  const res = await apiFetch<unknown>('/api/paper-grader/visibility', {
+    headers: getAdminAuthHeaders()
+  });
+  return unwrap<PaperGraderVisibilitySummary>(res);
+}
+
+export async function updateAdminPaperGraderVisibility(
+  skill: UniversalPaperSkill,
+  isVisible: boolean
+): Promise<PaperGraderSkillVisibility> {
+  const res = await adminFetch<unknown>(
+    `/api/paper-grader/admin/visibility/${encodeURIComponent(skill.toLowerCase())}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ isVisible })
+    }
+  );
+  return unwrap<PaperGraderSkillVisibility>(res);
+}
+
+export async function fetchInstructorPaperGraderSettings(): Promise<InstructorPaperGraderSettingsPayload> {
+  const res = await apiFetch<unknown>('/api/paper-grader/instructor/settings');
+  return unwrap<InstructorPaperGraderSettingsPayload>(res);
+}
+
+export async function updateInstructorPaperGraderSettings(
+  skill: UniversalPaperSkill,
+  input: UpdateInstructorPaperGraderSettings
+): Promise<InstructorPaperGraderSettingsPayload | InstructorPaperGraderSkillSetting> {
+  const res = await apiFetch<unknown>(
+    `/api/paper-grader/instructor/settings/${encodeURIComponent(skill.toLowerCase())}`,
+    {
+      method: 'PUT',
+      body: JSON.stringify(input)
+    }
+  );
+  return unwrap<InstructorPaperGraderSettingsPayload | InstructorPaperGraderSkillSetting>(res);
+}
+
+export async function extractCustomMarkSchemePdf(
+  skill: 'READING' | 'LISTENING',
+  pdfFile: File
+): Promise<CustomMarkSchemeSummary> {
+  const form = new FormData();
+  form.append('pdf', pdfFile);
+  form.append('skill', skill);
+
+  const res = await apiFetch<unknown>('/api/paper-grader/custom-mark-scheme/extract', {
+    method: 'POST',
+    headers: getAdminAuthHeaders(),
+    body: form,
+    timeoutMs: 240_000
+  });
+  return unwrap<CustomMarkSchemeSummary>(res);
+}
+
 export async function fetchPaperGraderConfig(
   skill: UniversalPaperSkill,
-  instructorId?: string | null
+  instructorIds?: string[] | string | null
 ): Promise<PaperGraderConfigPayload> {
-  const qs =
-    instructorId && instructorId.trim()
-      ? `?instructorId=${encodeURIComponent(instructorId.trim())}`
-      : '';
+  const normalizedIds = normalizeInstructorIdsInput(instructorIds);
+  const search = new URLSearchParams();
+  if (normalizedIds.length > 0) {
+    search.set('instructorIds', normalizedIds.join(','));
+    search.set('instructorId', normalizedIds[0]!);
+  } else if (Array.isArray(instructorIds)) {
+    search.set('instructorIds', '');
+  }
+  const query = search.toString();
+  const qs = query ? `?${query}` : '';
   const res = await apiFetch<unknown>(
     `/api/paper-grader/config/${encodeURIComponent(skill.toLowerCase())}${qs}`,
     {
@@ -105,16 +219,27 @@ export async function preflightUniversalPaper(input: {
   skill: UniversalPaperSkill;
   pdfFile: File;
   instructorId?: string | null;
+  instructorIds?: string[];
   markSchemeId?: string | null;
+  customMarkSchemeToken?: string | null;
+  customMarkSchemePdf?: File | null;
 }): Promise<PaperPreflightResult> {
   const form = new FormData();
   form.append('pdf', input.pdfFile);
   form.append('skill', input.skill);
-  if (input.instructorId && input.instructorId.trim()) {
-    form.append('instructorId', input.instructorId.trim());
+  const normalizedIds = normalizeInstructorIdsInput(input.instructorIds, input.instructorId);
+  if (normalizedIds.length > 0) {
+    form.append('instructorIds', JSON.stringify(normalizedIds));
+    form.append('instructorId', normalizedIds[0]!);
   }
   if (input.markSchemeId && input.markSchemeId.trim()) {
     form.append('markSchemeId', input.markSchemeId.trim());
+  }
+  if (input.customMarkSchemeToken && input.customMarkSchemeToken.trim()) {
+    form.append('customMarkSchemeToken', input.customMarkSchemeToken.trim());
+  }
+  if (input.customMarkSchemePdf) {
+    form.append('customMarkSchemePdf', input.customMarkSchemePdf);
   }
 
   const res = await apiFetch<unknown>('/api/paper-grader/preflight', {
@@ -131,18 +256,29 @@ export async function submitUniversalPaper(input: {
   selectedExerciseCodes: string[];
   pdfFile: File;
   instructorId?: string | null;
+  instructorIds?: string[];
   markSchemeId?: string | null;
+  customMarkSchemeToken?: string | null;
+  customMarkSchemePdf?: File | null;
   confirmUnreadablePaperCode?: boolean;
 }): Promise<PaperGraderSubmitResponse> {
   const form = new FormData();
   form.append('pdf', input.pdfFile);
   form.append('skill', input.skill);
   form.append('selectedExerciseCodes', JSON.stringify(input.selectedExerciseCodes));
-  if (input.instructorId && input.instructorId.trim()) {
-    form.append('instructorId', input.instructorId.trim());
+  const normalizedIds = normalizeInstructorIdsInput(input.instructorIds, input.instructorId);
+  if (normalizedIds.length > 0) {
+    form.append('instructorIds', JSON.stringify(normalizedIds));
+    form.append('instructorId', normalizedIds[0]!);
   }
   if (input.markSchemeId && input.markSchemeId.trim()) {
     form.append('markSchemeId', input.markSchemeId.trim());
+  }
+  if (input.customMarkSchemeToken && input.customMarkSchemeToken.trim()) {
+    form.append('customMarkSchemeToken', input.customMarkSchemeToken.trim());
+  }
+  if (input.customMarkSchemePdf) {
+    form.append('customMarkSchemePdf', input.customMarkSchemePdf);
   }
   if (input.confirmUnreadablePaperCode) {
     form.append('confirmUnreadablePaperCode', 'true');

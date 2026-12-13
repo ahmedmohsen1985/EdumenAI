@@ -72,7 +72,7 @@ function ActionButtonBlockRuntime({
               <div className="flex flex-wrap shrink-0 items-center gap-2">
                 <button
                   type="button"
-                  disabled={ctx.isSubmitting}
+                  disabled={ctx.isSubmitting || Boolean(ctx.isBusy)}
                   onClick={() => void ctx.onConfirmInteractiveSubmit?.()}
                   className={`${variantClasses} !py-2 !text-xs`}
                 >
@@ -87,7 +87,7 @@ function ActionButtonBlockRuntime({
                 </button>
                 <button
                   type="button"
-                  disabled={ctx.isSubmitting}
+                  disabled={ctx.isSubmitting || Boolean(ctx.isBusy)}
                   onClick={() => ctx.onCancelInteractiveSubmit?.()}
                   className="glass-btn-secondary !py-2 !text-xs"
                 >
@@ -116,6 +116,7 @@ function ActionButtonBlockRuntime({
                 type="button"
                 disabled={
                   ctx.isSubmitting ||
+                  Boolean(ctx.isBusy) ||
                   progress.total === 0 ||
                   progress.missingNums.length > 0
                 }
@@ -148,7 +149,7 @@ function ActionButtonBlockRuntime({
     <button
       type="button"
       onClick={() => void ctx.onTriggerAction({ block })}
-      disabled={ctx.isSubmitting}
+      disabled={ctx.isSubmitting || Boolean(ctx.isBusy)}
       className={`${variantClasses} w-full px-6 py-3.5`}
     >
       {ctx.isSubmitting ? (

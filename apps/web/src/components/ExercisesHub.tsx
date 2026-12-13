@@ -221,7 +221,8 @@ export function ExercisesHub(): React.ReactElement {
             All Exercises
           </h1>
           <p className="mt-2 max-w-2xl text-sm leading-relaxed text-zinc-600 sm:text-base">
-            Browse published exercises across Writing, Reading, Listening, and Speaking.
+            Get instant examiner-style feedback, detailed corrections and personalised guidance
+            across published assessments.
           </p>
         </div>
       </PageEntrance>

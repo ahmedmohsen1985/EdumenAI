@@ -426,6 +426,9 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [isExtracting, setIsExtracting] = useState<boolean>(false);
+  const [showCreateModal, setShowCreateModal] = useState<boolean>(false);
+  const [isDraggingModalPdf, setIsDraggingModalPdf] = useState<boolean>(false);
+  const [modalExtractError, setModalExtractError] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -542,6 +545,20 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
       window.removeEventListener('beforeunload', handleBeforeUnload);
     };
   }, [isDirty]);
+
+  useEffect(() => {
+    if (!showCreateModal) return undefined;
+    const handleKeyDown = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape' && !isExtracting) {
+        setShowCreateModal(false);
+        setModalExtractError(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isExtracting, showCreateModal]);
 
   const confirmDiscardIfDirty = (): boolean => {
     if (!isDirty) return true;
@@ -661,8 +678,15 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
 
   const handleExtractPdf = async (file: File): Promise<void> => {
     if (isExtracting) return;
+    const isPdf =
+      file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+    if (!isPdf) {
+      setModalExtractError('Please select a valid PDF document (.pdf).');
+      return;
+    }
     setIsExtracting(true);
     setError(null);
+    setModalExtractError(null);
     setStatusMessage(null);
     try {
       const extracted = await extractMarkSchemeFromPdf(scope, file);
@@ -679,11 +703,14 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
         openMap[idx] = idx === 0;
       });
       setExpandedSections(openMap);
+      setShowCreateModal(false);
       setStatusMessage(
         `Extracted "${extracted.title}" (${extracted.sections.length} sections, ${extracted.totalMarks} marks) from ${file.name}. Review & Save to publish.`
       );
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'PDF extraction failed.');
+      const msg = err instanceof Error ? err.message : 'PDF extraction failed.';
+      setModalExtractError(msg);
+      setError(msg);
     } finally {
       setIsExtracting(false);
       if (pdfInputRef.current) {
@@ -869,34 +896,22 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
               if (file) void handleExtractPdf(file);
             }}
           />
+
           <button
             type="button"
             disabled={isExtracting}
             onClick={() => {
               if (!confirmDiscardIfDirty()) return;
-              pdfInputRef.current?.click();
+              setModalExtractError(null);
+              setShowCreateModal(true);
             }}
-            className="glass-btn-secondary inline-flex w-full items-center justify-center gap-2 rounded-full px-4 py-2 text-xs font-semibold sm:w-auto"
+            className="glass-btn-primary inline-flex flex-1 items-center justify-center gap-2 rounded-full px-4 py-2 text-xs font-semibold disabled:opacity-50 sm:flex-initial"
           >
             {isExtracting ? (
-              <>
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                Extracting MS PDF...
-              </>
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
             ) : (
-              <>
-                <FileUp className="h-3.5 w-3.5 shrink-0 text-emerald-700" />
-                Upload MS PDF (Auto-Extract)
-              </>
+              <Plus className="h-3.5 w-3.5 shrink-0" />
             )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => startNewScheme()}
-            className="glass-btn-primary inline-flex flex-1 items-center justify-center gap-2 rounded-full px-4 py-2 text-xs font-semibold sm:flex-initial"
-          >
-            <Plus className="h-3.5 w-3.5 shrink-0" />
             New Mark Scheme
           </button>
 
@@ -1574,6 +1589,145 @@ export function MarkSchemesManager({ scope }: MarkSchemesManagerProps): React.Re
           </div>
         </div>
       </div>
+
+      {showCreateModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="new-mark-scheme-modal-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-brand-navy/40 p-4 backdrop-blur-sm"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !isExtracting) {
+              setShowCreateModal(false);
+              setModalExtractError(null);
+            }
+          }}
+        >
+          <div className="glass-panel-strong w-full max-w-xl space-y-5 rounded-3xl p-5 shadow-2xl sm:p-6">
+            <div className="flex items-start justify-between gap-3 border-b border-zinc-900/[0.06] pb-3.5">
+              <div>
+                <h3
+                  id="new-mark-scheme-modal-title"
+                  className="text-lg font-extrabold tracking-tight text-brand-navy"
+                >
+                  New Mark Scheme
+                </h3>
+                <p className="mt-0.5 text-xs text-zinc-600">
+                  Auto-extract sections and accepted answers from an official PDF, or start from a
+                  blank draft.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={isExtracting}
+                onClick={() => {
+                  setShowCreateModal(false);
+                  setModalExtractError(null);
+                }}
+                aria-label="Close modal"
+                className="rounded-full p-1.5 text-zinc-500 transition hover:bg-zinc-100 hover:text-zinc-900 disabled:opacity-40"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {modalExtractError && (
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-2xl border border-rose-200 bg-rose-50/90 px-3.5 py-2.5 text-xs font-medium text-rose-800"
+              >
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+                <span>{modalExtractError}</span>
+              </div>
+            )}
+
+            <div className="grid gap-3.5 sm:grid-cols-2">
+              <button
+                type="button"
+                disabled={isExtracting}
+                onClick={() => pdfInputRef.current?.click()}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  if (!isExtracting) setIsDraggingModalPdf(true);
+                }}
+                onDragLeave={() => setIsDraggingModalPdf(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setIsDraggingModalPdf(false);
+                  if (isExtracting) return;
+                  const file = e.dataTransfer.files?.[0];
+                  if (file) void handleExtractPdf(file);
+                }}
+                className={`group flex flex-col justify-between rounded-2xl border-2 p-4 text-left transition ${
+                  isDraggingModalPdf
+                    ? 'border-brand-navy bg-amber-50/60'
+                    : 'border-brand-gold/50 bg-gradient-to-br from-white via-amber-50/40 to-white hover:border-brand-navy hover:shadow-md'
+                } disabled:cursor-wait disabled:opacity-80`}
+              >
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-navy text-white shadow-sm">
+                      {isExtracting ? (
+                        <Loader2 className="h-5 w-5 animate-spin text-brand-goldLight" />
+                      ) : (
+                        <FileUp className="h-5 w-5 text-brand-goldLight" />
+                      )}
+                    </span>
+                    <span className="inline-flex items-center gap-1 rounded-full border border-brand-gold/40 bg-amber-50 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-brand-navy">
+                      <Sparkles className="h-3 w-3 text-brand-gold" />
+                      Recommended
+                    </span>
+                  </div>
+
+                  <div>
+                    <div className="text-sm font-bold text-brand-navy">
+                      {isExtracting ? 'Extracting Mark Scheme...' : 'Upload MS PDF (Auto-Extract)'}
+                    </div>
+                    <p className="mt-1 text-xs leading-relaxed text-zinc-600">
+                      {isExtracting
+                        ? 'AI Vision is parsing sections, questions, and accepted answers from your PDF.'
+                        : 'Click to browse or drop your Mark Scheme PDF here. AI pre-fills all questions for review.'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mt-4 inline-flex items-center gap-1.5 text-xs font-bold text-brand-navy group-hover:underline">
+                  {isExtracting ? 'Please wait...' : 'Choose or drop PDF'}
+                </div>
+              </button>
+
+              <button
+                type="button"
+                disabled={isExtracting}
+                onClick={() => {
+                  setShowCreateModal(false);
+                  setModalExtractError(null);
+                  startNewScheme(true);
+                }}
+                className="group flex flex-col justify-between rounded-2xl border border-zinc-200/90 bg-white/80 p-4 text-left transition hover:border-brand-navy/50 hover:bg-white hover:shadow-sm disabled:opacity-50"
+              >
+                <div className="space-y-3">
+                  <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-zinc-200 bg-zinc-50 text-brand-navy">
+                    <BookOpen className="h-5 w-5" />
+                  </span>
+
+                  <div>
+                    <div className="text-sm font-bold text-zinc-950">Create Manually</div>
+                    <p className="mt-1 text-xs leading-relaxed text-zinc-600">
+                      Open a blank Mark Scheme draft and add sections, questions, and accepted
+                      answers yourself.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mt-4 inline-flex items-center gap-1.5 text-xs font-bold text-zinc-700 group-hover:text-brand-navy group-hover:underline">
+                  Start blank draft
+                </div>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

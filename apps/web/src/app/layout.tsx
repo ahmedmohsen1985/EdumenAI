@@ -8,9 +8,22 @@ import { AuthProvider } from '../components/auth/AuthProvider';
 import { MotionProvider } from '../components/ui/MotionPrimitives';
 
 export const metadata: Metadata = {
-  title: 'EdumenAI — IGCSE Assessment Platform',
+  title: 'EdumenAI – The Future of Smart Assessment',
   description:
-    'Multi-skill AI-powered practice, OCR transcription, and examiner feedback for IGCSE ESL.'
+    'Get instant examiner-style feedback, detailed corrections and personalised guidance across multiple subjects. Multiple Subjects. One Intelligent Platform. Anytime. Anywhere.',
+  openGraph: {
+    title: 'EdumenAI – The Future of Smart Assessment',
+    description:
+      'Get instant examiner-style feedback, detailed corrections and personalised guidance across multiple subjects. Practise smarter. Track your progress. Maximise your potential. Achieve academic excellence.',
+    siteName: 'EdumenAI',
+    type: 'website'
+  },
+  twitter: {
+    card: 'summary',
+    title: 'EdumenAI – The Future of Smart Assessment',
+    description:
+      'Get instant examiner-style feedback, detailed corrections and personalised guidance across multiple subjects. Multiple Subjects. One Intelligent Platform. Anytime. Anywhere.'
+  }
 };
 
 export default function RootLayout({

@@ -20,7 +20,7 @@ export function BrandLogo({
   return (
     <img
       src="/edumenai-logo.png"
-      alt="EdumenAI — Your IGCSE AI Companion"
+      alt="EdumenAI – The Future of Smart Assessment"
       decoding="async"
       draggable={false}
       className={`w-auto select-none object-contain ${SIZE_CLASSES[size]} ${className}`.trim()}

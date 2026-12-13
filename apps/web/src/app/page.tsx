@@ -1,5 +1,5 @@
 import React from 'react';
-import { GraduationCap, ShieldCheck, Sparkles, Zap } from 'lucide-react';
+import { Award, Globe, GraduationCap, Sparkles, TrendingUp, Zap } from 'lucide-react';
 import { ExercisesHub } from '../components/ExercisesHub';
 import { PageEntrance } from '../components/ui/MotionPrimitives';
 
@@ -19,33 +19,41 @@ export default function HomePage(): React.ReactElement {
           <div className="relative max-w-3xl">
             <div className="glass-pill">
               <Sparkles className="h-3.5 w-3.5 text-brand-gold" />
-              Oxford AQA IGCSE ESL (9280)
+              Multiple Subjects. One Intelligent Platform.
             </div>
             <h1 className="mt-5 text-3xl font-extrabold leading-[1.1] tracking-tight text-brand-navy sm:text-5xl">
-              EdumenAI Student
+              EdumenAI –
               <br />
               <span className="bg-gradient-to-r from-brand-navy via-brand-navyHover to-brand-gold bg-clip-text text-transparent">
-                Assessment Portal
+                The Future of Smart Assessment
               </span>
             </h1>
             <p className="mt-4 max-w-2xl text-base leading-relaxed text-zinc-600 sm:text-lg">
-              Select a skill below to complete interactive exercises with instant handwriting OCR,
-              examiner-grade marking, and downloadable PDF reports.
+              Get instant examiner-style feedback, detailed corrections and personalised guidance
+              across multiple subjects.
             </p>
             <div className="mt-6 flex flex-wrap gap-2">
               <span className="glass-pill">
                 <Zap className="h-3.5 w-3.5 text-brand-gold" />
-                Instant OCR
+                Practise smarter.
+              </span>
+              <span className="glass-pill">
+                <TrendingUp className="h-3.5 w-3.5 text-brand-gold" />
+                Track your progress.
               </span>
               <span className="glass-pill">
                 <GraduationCap className="h-3.5 w-3.5 text-brand-gold" />
-                Examiner-grade marking
+                Maximise your potential.
               </span>
               <span className="glass-pill">
-                <ShieldCheck className="h-3.5 w-3.5 text-brand-gold" />
-                PDF reports
+                <Award className="h-3.5 w-3.5 text-brand-gold" />
+                Achieve academic excellence.
               </span>
             </div>
+            <p className="mt-4 inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-brand-navy/80">
+              <Globe className="h-3.5 w-3.5 text-brand-gold" />
+              Anytime. Anywhere.
+            </p>
           </div>
         </section>
       </PageEntrance>

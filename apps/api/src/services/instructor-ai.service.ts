@@ -94,9 +94,52 @@ async function validateInstructorModelChoice(
   return catalogEntry?.id ?? overrideEntry?.model ?? trimmed;
 }
 
+export interface InstructorAiPreferencesWithWarnings extends InstructorAiPreferencesView {
+  evalModelWarning: string | null;
+  visionModelWarning: string | null;
+}
+
+async function checkSavedInstructorModelPolicy(
+  modelId: string | null | undefined,
+  openRouterReady: boolean,
+  billing: PlatformBillingConfigView
+): Promise<string | null> {
+  const trimmed = modelId?.trim();
+  if (!trimmed) {
+    return null;
+  }
+
+  if (!openRouterReady) {
+    return `OpenRouter is currently disabled or missing an API key; saved model "${trimmed}" is inactive and platform defaults are used.`;
+  }
+
+  const pricing = await resolveModelPricing('openrouter', trimmed);
+  if (pricing.isBlocked) {
+    return `Model "${trimmed}" is blocked by platform administrators and is currently inactive (using platform default).`;
+  }
+  if (
+    billing.instructorModelMode === 'CURATED_ONLY' &&
+    (pricing.source !== 'override' || !pricing.allowedForInstructors)
+  ) {
+    return `Model "${trimmed}" is not on the curated instructor allowlist and is currently inactive (using platform default).`;
+  }
+  if (pricing.source === 'override' && !pricing.allowedForInstructors) {
+    return `Model "${trimmed}" is disabled for instructor selection and is currently inactive (using platform default).`;
+  }
+  if (
+    billing.instructorMaxPricePerMillion !== null &&
+    pricing.outputPricePerMillion !== null &&
+    pricing.outputPricePerMillion > billing.instructorMaxPricePerMillion
+  ) {
+    return `Model "${trimmed}" exceeds the instructor price limit ($${billing.instructorMaxPricePerMillion}/1M output tokens) and is currently inactive (using platform default).`;
+  }
+
+  return null;
+}
+
 export async function getInstructorAiPreferences(
   userId: string
-): Promise<InstructorAiPreferencesView> {
+): Promise<InstructorAiPreferencesWithWarnings> {
   const [user, providers, billing, evalRoute, visionRoute] = await Promise.all([
     prisma.user.findUnique({
       where: { id: userId },
@@ -121,9 +164,16 @@ export async function getInstructorAiPreferences(
   const openRouterCfg = providers.find((p) => p.provider === 'openrouter');
   const openRouterReady = Boolean(openRouterCfg?.isEnabled && openRouterCfg?.hasApiKey);
 
+  const [evalModelWarning, visionModelWarning] = await Promise.all([
+    checkSavedInstructorModelPolicy(user.preferredEvalModel, openRouterReady, billing),
+    checkSavedInstructorModelPolicy(user.preferredVisionModel, openRouterReady, billing)
+  ]);
+
   return {
     preferredEvalModel: user.preferredEvalModel ?? null,
     preferredVisionModel: user.preferredVisionModel ?? null,
+    evalModelWarning,
+    visionModelWarning,
     sponsorStudentCredits: user.sponsorStudentCredits,
     creditBalance: user.creditBalance,
     openRouterReady,
@@ -145,7 +195,7 @@ export async function getInstructorAiPreferences(
 export async function updateInstructorAiPreferences(
   userId: string,
   rawInput: unknown
-): Promise<InstructorAiPreferencesView> {
+): Promise<InstructorAiPreferencesWithWarnings> {
   const parsed = UpdateInstructorAiPreferencesSchema.parse(rawInput ?? {});
   const billing = await getBillingConfig();
 

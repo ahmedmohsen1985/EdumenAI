@@ -471,6 +471,7 @@ async function resolveActiveDefaultForTask(
       isDefault: boolean;
       isEnabled: boolean;
     }>;
+    onlyExplicitDefault?: boolean;
   }
 ): Promise<{
   provider: AiProviderId;
@@ -514,15 +515,17 @@ async function resolveActiveDefaultForTask(
       // Ignore unrecognized provider strings
     }
   }
-  for (const p of SMART_PROVIDER_FALLBACK_ORDER) {
-    const row = rowByProvider.get(p);
-    if (row && row.isEnabled && !orderedCandidates.includes(p)) {
-      orderedCandidates.push(p);
+  if (!preloaded?.onlyExplicitDefault) {
+    for (const p of SMART_PROVIDER_FALLBACK_ORDER) {
+      const row = rowByProvider.get(p);
+      if (row && row.isEnabled && !orderedCandidates.includes(p)) {
+        orderedCandidates.push(p);
+      }
     }
-  }
-  for (const p of SMART_PROVIDER_FALLBACK_ORDER) {
-    if (!orderedCandidates.includes(p)) {
-      orderedCandidates.push(p);
+    for (const p of SMART_PROVIDER_FALLBACK_ORDER) {
+      if (!orderedCandidates.includes(p)) {
+        orderedCandidates.push(p);
+      }
     }
   }
 
@@ -538,8 +541,8 @@ async function resolveActiveDefaultForTask(
     const creds = preloaded?.credMap?.get(cand) ?? (await resolveProviderCredentials(cand));
     if (creds.keySource !== 'none' && creds.apiKey) {
       const model =
-        taskType === 'chat'
-          ? row?.model?.trim() || getEnvDefaultModelForProvider(cand, 'chat')
+        taskType !== 'audio'
+          ? row?.model?.trim() || getEnvDefaultModelForProvider(cand, taskType)
           : getEnvDefaultModelForProvider(cand, taskType);
       return {
         provider: cand,
@@ -596,16 +599,30 @@ export async function resolveTaskAiConfig(taskType: AiTaskType): Promise<Resolve
       );
     }
 
-    let creds = await resolveProviderCredentials(provider);
-
-    if (routeSource !== 'database' && creds.keySource === 'none') {
-      const activeDefault = await resolveActiveDefaultForTask(validTask);
-      if (activeDefault) {
-        provider = activeDefault.provider;
-        model = activeDefault.model;
-        creds = activeDefault.creds;
+    let creds: ProviderCredentials;
+    if (routeSource !== 'database') {
+      const explicitDefault = await resolveActiveDefaultForTask(validTask, {
+        onlyExplicitDefault: true
+      });
+      if (explicitDefault) {
+        provider = explicitDefault.provider;
+        model = explicitDefault.model;
+        creds = explicitDefault.creds;
         routeSource = 'default';
+      } else {
+        creds = await resolveProviderCredentials(provider);
+        if (creds.keySource === 'none') {
+          const activeDefault = await resolveActiveDefaultForTask(validTask);
+          if (activeDefault) {
+            provider = activeDefault.provider;
+            model = activeDefault.model;
+            creds = activeDefault.creds;
+            routeSource = 'default';
+          }
+        }
       }
+    } else {
+      creds = await resolveProviderCredentials(provider);
     }
 
     if (routeSource !== 'database') {
@@ -837,7 +854,11 @@ export async function clearAiProviderApiKey(
   return mapProviderView(provider, updated);
 }
 
-export async function listAiTaskRoutes(): Promise<AiTaskRouteView[]> {
+export type AiTaskRouteViewWithOverride = AiTaskRouteView & {
+  hasDbOverride: boolean;
+};
+
+export async function listAiTaskRoutes(): Promise<AiTaskRouteViewWithOverride[]> {
   return appCache.getOrSet('ai:routes', async () => {
     const tasks: readonly AiTaskType[] = [
       'vision',
@@ -890,6 +911,7 @@ export async function listAiTaskRoutes(): Promise<AiTaskRouteView[]> {
             reasoningConfig: toJsonRecord(dbRow.reasoningConfig),
             isActive: dbRow.isActive,
             source: 'database',
+            hasDbOverride: true,
             updatedAt: dbRow.updatedAt.toISOString()
           };
         }
@@ -900,7 +922,16 @@ export async function listAiTaskRoutes(): Promise<AiTaskRouteView[]> {
         let model = envRoute.model;
         let source: 'env' | 'default' = envRoute.routeSource;
 
-        if (!hasKeyByProvider.get(provider)) {
+        const explicitDefault = await resolveActiveDefaultForTask(taskType, {
+          credMap,
+          dbRows: dbProviderRows,
+          onlyExplicitDefault: true
+        });
+        if (explicitDefault) {
+          provider = explicitDefault.provider;
+          model = explicitDefault.model;
+          source = 'default';
+        } else if (!hasKeyByProvider.get(provider)) {
           const activeDefault = await resolveActiveDefaultForTask(taskType, {
             credMap,
             dbRows: dbProviderRows
@@ -926,6 +957,7 @@ export async function listAiTaskRoutes(): Promise<AiTaskRouteView[]> {
           reasoningConfig: resolveEnvReasoningConfig(provider, taskType),
           isActive: dbRow ? dbRow.isActive : true,
           source,
+          hasDbOverride: Boolean(dbRow),
           updatedAt: dbRow ? dbRow.updatedAt.toISOString() : null
         };
       })
@@ -933,7 +965,9 @@ export async function listAiTaskRoutes(): Promise<AiTaskRouteView[]> {
   });
 }
 
-export async function upsertAiTaskRoute(input: UpsertAiTaskRoute): Promise<AiTaskRouteView> {
+export async function upsertAiTaskRoute(
+  input: UpsertAiTaskRoute
+): Promise<AiTaskRouteViewWithOverride> {
   const parsed = UpsertAiTaskRouteSchema.parse(input);
   const existing = await prisma.aITaskRoute.findUnique({
     where: { taskType: parsed.taskType }
@@ -991,7 +1025,7 @@ export async function upsertAiTaskRoute(input: UpsertAiTaskRoute): Promise<AiTas
       ...(parsed.reasoningConfig !== undefined
         ? { reasoningConfig: (parsed.reasoningConfig ?? null) as never }
         : {}),
-      isActive: parsed.isActive ?? true
+      isActive: parsed.isActive ?? existing?.isActive ?? true
     }
   });
 
@@ -1016,6 +1050,7 @@ export async function upsertAiTaskRoute(input: UpsertAiTaskRoute): Promise<AiTas
     reasoningConfig: toJsonRecord(saved.reasoningConfig),
     isActive: saved.isActive,
     source: saved.isActive ? 'database' : 'env',
+    hasDbOverride: true,
     updatedAt: saved.updatedAt.toISOString()
   };
 }
@@ -1023,7 +1058,7 @@ export async function upsertAiTaskRoute(input: UpsertAiTaskRoute): Promise<AiTas
 export async function deleteAiTaskRoute(taskType: AiTaskType): Promise<{
   deleted: boolean;
   taskType: AiTaskType;
-  activeRoute: AiTaskRouteView;
+  activeRoute: AiTaskRouteViewWithOverride;
 }> {
   const validTask = AiTaskTypeSchema.parse(taskType);
   const existing = await prisma.aITaskRoute.findUnique({ where: { taskType: validTask } });
@@ -1051,6 +1086,7 @@ export async function deleteAiTaskRoute(taskType: AiTaskType): Promise<{
       reasoningConfig: resolved.reasoningConfig,
       isActive: true,
       source: resolved.routeSource,
+      hasDbOverride: false,
       updatedAt: null
     }
   };
@@ -1067,19 +1103,29 @@ export async function testAiProviderConnection(
   message: string;
 }> {
   const provider = AiProviderIdSchema.parse(providerInput);
-  const creds = await resolveProviderCredentials(provider);
-  const trimmedOverride = typeof overrideApiKey === 'string' ? overrideApiKey.trim() : '';
-  const effectiveApiKey = trimmedOverride || creds.apiKey;
-  const testingUnsavedKey = Boolean(trimmedOverride);
-
   const dbRow = await prisma.aIProviderConfig
     .findFirst({
       where: { userId: null, provider },
       orderBy: { updatedAt: 'desc' },
-      select: { model: true }
+      select: { model: true, isEnabled: true }
     })
     .catch(() => null);
   const model = dbRow?.model?.trim() || getEnvDefaultModelForProvider(provider);
+
+  if (dbRow && !dbRow.isEnabled) {
+    return {
+      ok: false,
+      provider,
+      model,
+      latencyMs: 0,
+      message: 'Provider is currently disabled. Enable it before testing.'
+    };
+  }
+
+  const creds = await resolveProviderCredentials(provider);
+  const trimmedOverride = typeof overrideApiKey === 'string' ? overrideApiKey.trim() : '';
+  const effectiveApiKey = trimmedOverride || creds.apiKey;
+  const testingUnsavedKey = Boolean(trimmedOverride);
 
   if (!effectiveApiKey) {
     return {

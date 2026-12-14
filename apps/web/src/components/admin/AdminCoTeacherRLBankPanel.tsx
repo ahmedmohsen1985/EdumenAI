@@ -24,6 +24,7 @@ import {
   X
 } from 'lucide-react';
 import { CoTeacherConfirmModal } from '../co-teacher/CoTeacherConfirmModal';
+import { adminFetch } from '../../lib/admin-auth';
 import {
   createAdminRLPaperApi,
   deleteAdminRLPaperApi,
@@ -165,6 +166,7 @@ export function AdminCoTeacherRLBankPanel(): React.ReactElement {
   const [loadingQuestions, setLoadingQuestions] = useState(false);
   const [editingQuestion, setEditingQuestion] = useState<QuestionFormState | null>(null);
   const [savingQuestion, setSavingQuestion] = useState(false);
+  const [togglingQuestionId, setTogglingQuestionId] = useState<string | null>(null);
   const [confirmTarget, setConfirmTarget] = useState<
     | { kind: 'paper'; paper: CoTeacherPaperSummaryView }
     | { kind: 'question'; question: CoTeacherPaperQuestionAdminView }
@@ -263,6 +265,28 @@ export function AdminCoTeacherRLBankPanel(): React.ReactElement {
       setPapers((prev) => prev.map((p) => (p.id === paper.id ? updated : p)));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not toggle paper visibility.');
+    }
+  };
+
+  const handleToggleQuestion = async (q: CoTeacherPaperQuestionAdminView) => {
+    setTogglingQuestionId(q.id);
+    setError(null);
+    try {
+      const nextActive = !q.isActive;
+      const res = await adminFetch<{ success?: boolean; data?: CoTeacherPaperQuestionAdminView }>(
+        `/api/co-teacher/admin/rl/questions/${encodeURIComponent(q.id)}`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ isActive: nextActive })
+        }
+      );
+      const updated = res?.data ?? { ...q, isActive: nextActive };
+      setQuestions((prev) => prev.map((item) => (item.id === q.id ? updated : item)));
+      await loadPapers();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not toggle question visibility.');
+    } finally {
+      setTogglingQuestionId(null);
     }
   };
 
@@ -1076,7 +1100,21 @@ export function AdminCoTeacherRLBankPanel(): React.ReactElement {
                     </div>
                     <p className="mt-1 line-clamp-2 text-xs text-zinc-800">{q.stem}</p>
                   </div>
-                  <div className="flex shrink-0 items-center gap-1">
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={togglingQuestionId === q.id}
+                      onClick={() => void handleToggleQuestion(q)}
+                      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold transition disabled:opacity-50 ${
+                        q.isActive
+                          ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
+                          : 'bg-zinc-200 text-zinc-600 hover:bg-zinc-300'
+                      }`}
+                      title="Toggle question visibility for students"
+                    >
+                      {q.isActive ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
+                      {q.isActive ? 'Active' : 'Hidden'}
+                    </button>
                     <button
                       type="button"
                       onClick={() => setEditingQuestion(questionToForm(q))}

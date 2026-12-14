@@ -18,10 +18,12 @@ import {
   ExternalLink,
   KeyRound,
   Loader2,
+  Pencil,
   Plus,
   Power,
   RefreshCw,
   RotateCw,
+  Save,
   ShieldCheck,
   Trash2,
   X
@@ -53,11 +55,16 @@ const SCOPE_META: Record<PartnerApiScope, { label: string; description: string }
   },
   'grade:single': {
     label: 'grade:single',
-    description: 'Stateless single-exercise marking & optional integrity audit'
+    description: 'Stateless single-exercise marking'
   },
   'grade:paper': {
     label: 'grade:paper',
     description: 'Stateless full-paper Writing & Reading PDF grading'
+  },
+  integrity: {
+    label: 'integrity',
+    description:
+      'Run AI content screening (includeIntegrity: true) honoring your exercise & Writing Full-Paper settings; screening credits deduct from the key owner balance'
   }
 };
 
@@ -246,6 +253,11 @@ export function PartnerApiKeysManager({
     id: string;
     type: 'rotate' | 'delete';
   } | null>(null);
+  const [editingKeyId, setEditingKeyId] = useState<string | null>(null);
+  const [editScopes, setEditScopes] = useState<PartnerApiScope[]>([]);
+  const [editRateLimit, setEditRateLimit] = useState<string>('30');
+  const [editExpiresDate, setEditExpiresDate] = useState<string>('');
+  const [isSavingEdit, setIsSavingEdit] = useState<boolean>(false);
 
   const partnerBaseUrl = useMemo(() => getPartnerApiBaseUrl(), []);
   const openApiSpecUrl = useMemo(() => getPartnerOpenApiUrl(), []);
@@ -407,6 +419,9 @@ export function PartnerApiKeysManager({
       if (revealedSecret?.key.id === key.id) {
         setRevealedSecret(null);
       }
+      if (editingKeyId === key.id) {
+        setEditingKeyId(null);
+      }
       setStatusBanner({ ok: true, message: `Deleted API key "${key.name}".` });
     } catch (err: unknown) {
       setStatusBanner({
@@ -415,6 +430,69 @@ export function PartnerApiKeysManager({
       });
     } finally {
       setBusyKeyId(null);
+    }
+  };
+
+  const openEditKey = (key: PartnerApiKeyView): void => {
+    setConfirmAction(null);
+    if (editingKeyId === key.id) {
+      setEditingKeyId(null);
+      return;
+    }
+    setEditingKeyId(key.id);
+    setEditScopes([...key.scopes]);
+    setEditRateLimit(String(key.rateLimitPerMin));
+    setEditExpiresDate(key.expiresAt ? key.expiresAt.slice(0, 10) : '');
+  };
+
+  const toggleEditScope = (target: PartnerApiScope): void => {
+    setEditScopes((prev) =>
+      prev.includes(target) ? prev.filter((s) => s !== target) : [...prev, target]
+    );
+  };
+
+  const handleSaveEditKey = async (key: PartnerApiKeyView): Promise<void> => {
+    if (editScopes.length === 0) {
+      setStatusBanner({ ok: false, message: 'Select at least one API scope.' });
+      return;
+    }
+    const parsedRate = Number.parseInt(editRateLimit, 10);
+    if (!Number.isFinite(parsedRate) || parsedRate < 1 || parsedRate > 300) {
+      setStatusBanner({ ok: false, message: 'Rate limit must be between 1 and 300 req/min.' });
+      return;
+    }
+
+    let expiresAtIso: string | null = null;
+    if (editExpiresDate.trim()) {
+      const parsedDate = new Date(`${editExpiresDate.trim()}T23:59:59.000Z`);
+      if (Number.isNaN(parsedDate.getTime())) {
+        setStatusBanner({ ok: false, message: 'Please choose a valid expiration date.' });
+        return;
+      }
+      expiresAtIso = parsedDate.toISOString();
+    }
+
+    setIsSavingEdit(true);
+    setStatusBanner(null);
+    try {
+      const updated = await updatePartnerApiKey(scope, key.id, {
+        scopes: editScopes,
+        rateLimitPerMin: parsedRate,
+        expiresAt: expiresAtIso
+      });
+      setKeys((prev) => prev.map((item) => (item.id === key.id ? updated : item)));
+      setEditingKeyId(null);
+      setStatusBanner({
+        ok: true,
+        message: `Updated scopes, rate limit, and expiration for "${updated.name}".`
+      });
+    } catch (err: unknown) {
+      setStatusBanner({
+        ok: false,
+        message: err instanceof Error ? err.message : 'Failed to update API key.'
+      });
+    } finally {
+      setIsSavingEdit(false);
     }
   };
 
@@ -683,7 +761,7 @@ export function PartnerApiKeysManager({
               {/* Scopes Checkboxes */}
               <div className="space-y-2">
                 <div className="text-xs font-semibold text-zinc-700">Allowed API Scopes</div>
-                <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
                   {PARTNER_API_SCOPES.map((sc) => {
                     const checked = selectedScopes.includes(sc);
                     const meta = SCOPE_META[sc];
@@ -767,158 +845,300 @@ export function PartnerApiKeysManager({
                   const pendingDelete =
                     confirmAction?.id === key.id && confirmAction.type === 'delete';
 
+                  const isEditingThis = editingKeyId === key.id;
+
                   return (
                     <div
                       key={key.id}
-                      className="flex flex-col gap-4 px-4 py-4 transition-colors hover:bg-white/55 sm:px-6 sm:py-5 lg:flex-row lg:items-center lg:justify-between"
+                      className="px-4 py-4 transition-colors hover:bg-white/55 sm:px-6 sm:py-5"
                     >
-                      <div className="min-w-0 space-y-2.5">
-                        {/* Top row: Name + Partner Slug + Status + Owner (Admin) */}
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-sm font-extrabold tracking-tight text-zinc-950">
-                            {key.name}
-                          </span>
-
-                          {key.partnerSlug && (
-                            <span className="rounded-md border border-zinc-200/90 bg-zinc-100/90 px-2 py-0.5 font-mono text-[11px] font-semibold text-zinc-700">
-                              {key.partnerSlug}
+                      <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+                        <div className="min-w-0 space-y-2.5">
+                          {/* Top row: Name + Partner Slug + Status + Owner (Admin) */}
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-sm font-extrabold tracking-tight text-zinc-950">
+                              {key.name}
                             </span>
-                          )}
 
-                          <span
-                            className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${
-                              status === 'active'
-                                ? 'border-emerald-200/90 bg-emerald-50/90 text-emerald-800'
-                                : status === 'expired'
-                                  ? 'border-rose-200/90 bg-rose-50/90 text-rose-800'
-                                  : 'border-zinc-200 bg-zinc-100 text-zinc-600'
-                            }`}
-                          >
-                            {status === 'active'
-                              ? 'Active'
-                              : status === 'expired'
-                                ? 'Expired'
-                                : 'Revoked'}
-                          </span>
+                            {key.partnerSlug && (
+                              <span className="rounded-md border border-zinc-200/90 bg-zinc-100/90 px-2 py-0.5 font-mono text-[11px] font-semibold text-zinc-700">
+                                {key.partnerSlug}
+                              </span>
+                            )}
 
-                          {isAdmin && (key.ownerName || key.ownerEmail || key.ownerRole) && (
-                            <span className="rounded-full border border-zinc-200/80 bg-white/80 px-2.5 py-0.5 text-[11px] font-medium text-zinc-600">
-                              {key.ownerName || key.ownerEmail || 'Owner'}
-                              {key.ownerRole ? ` · ${key.ownerRole}` : ''}
-                            </span>
-                          )}
-                        </div>
-
-                        {/* Middle row: Prefix + Rate limit + Timestamps */}
-                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-500">
-                          <code className="rounded-lg border border-zinc-200/80 bg-white/80 px-2 py-0.5 font-mono text-[11px] font-semibold text-zinc-800">
-                            {key.keyPrefix}••••••••
-                          </code>
-                          <span className="tabular-nums font-medium text-zinc-700">
-                            {key.rateLimitPerMin} req/min
-                          </span>
-                          <span>·</span>
-                          <span>Last used: {formatDateTimeShort(key.lastUsedAt)}</span>
-                          <span>·</span>
-                          <span>
-                            Expires: {key.expiresAt ? formatDateShort(key.expiresAt) : 'Never'}
-                          </span>
-                        </div>
-
-                        {/* Bottom row: Scopes */}
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {key.scopes.map((sc) => (
                             <span
-                              key={sc}
-                              className="rounded-md border border-zinc-200/80 bg-zinc-50 px-2 py-0.5 font-mono text-[10px] font-semibold text-zinc-700"
+                              className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${
+                                status === 'active'
+                                  ? 'border-emerald-200/90 bg-emerald-50/90 text-emerald-800'
+                                  : status === 'expired'
+                                    ? 'border-rose-200/90 bg-rose-50/90 text-rose-800'
+                                    : 'border-zinc-200 bg-zinc-100 text-zinc-600'
+                              }`}
                             >
-                              {sc}
+                              {status === 'active'
+                                ? 'Active'
+                                : status === 'expired'
+                                  ? 'Expired'
+                                  : 'Revoked'}
                             </span>
-                          ))}
+
+                            {isAdmin && (key.ownerName || key.ownerEmail || key.ownerRole) && (
+                              <span className="rounded-full border border-zinc-200/80 bg-white/80 px-2.5 py-0.5 text-[11px] font-medium text-zinc-600">
+                                {key.ownerName || key.ownerEmail || 'Owner'}
+                                {key.ownerRole ? ` · ${key.ownerRole}` : ''}
+                              </span>
+                            )}
+                          </div>
+
+                          {/* Middle row: Prefix + Rate limit + Timestamps */}
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-500">
+                            <code className="rounded-lg border border-zinc-200/80 bg-white/80 px-2 py-0.5 font-mono text-[11px] font-semibold text-zinc-800">
+                              {key.keyPrefix}••••••••
+                            </code>
+                            <span className="tabular-nums font-medium text-zinc-700">
+                              {key.rateLimitPerMin} req/min
+                            </span>
+                            <span>·</span>
+                            <span>Last used: {formatDateTimeShort(key.lastUsedAt)}</span>
+                            <span>·</span>
+                            <span>
+                              Expires: {key.expiresAt ? formatDateShort(key.expiresAt) : 'Never'}
+                            </span>
+                          </div>
+
+                          {/* Bottom row: Scopes */}
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {key.scopes.map((sc) => (
+                              <span
+                                key={sc}
+                                className="rounded-md border border-zinc-200/80 bg-zinc-50 px-2 py-0.5 font-mono text-[10px] font-semibold text-zinc-700"
+                              >
+                                {sc}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+
+                        {/* Row Actions */}
+                        <div className="flex min-w-0 flex-wrap items-center gap-2 lg:shrink-0">
+                          {pendingRotate ? (
+                            <div className="inline-flex flex-wrap items-center gap-1.5 rounded-xl border border-amber-200/90 bg-amber-50/90 px-2.5 py-1.5 text-xs text-amber-950">
+                              <span className="font-semibold">Rotate secret?</span>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => void handleRotateKey(key)}
+                                className="rounded-lg bg-brand-navy px-2.5 py-1 font-semibold text-white hover:bg-brand-navyHover disabled:opacity-50"
+                              >
+                                {isBusy ? 'Rotating...' : 'Confirm'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => setConfirmAction(null)}
+                                className="rounded-lg bg-white px-2.5 py-1 font-semibold text-zinc-700 hover:bg-zinc-100"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : pendingDelete ? (
+                            <div className="inline-flex flex-wrap items-center gap-1.5 rounded-xl border border-rose-200/90 bg-rose-50/90 px-2.5 py-1.5 text-xs text-rose-950">
+                              <span className="font-semibold">Delete key?</span>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => void handleDeleteKey(key)}
+                                className="rounded-lg bg-rose-600 px-2.5 py-1 font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+                              >
+                                {isBusy ? 'Deleting...' : 'Confirm'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => setConfirmAction(null)}
+                                className="rounded-lg bg-white px-2.5 py-1 font-semibold text-zinc-700 hover:bg-zinc-100"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => openEditKey(key)}
+                                className={`glass-btn-secondary !px-3 !py-1.5 !text-xs disabled:opacity-50 ${
+                                  isEditingThis ? '!border-brand-navy !bg-brand-navy !text-white' : ''
+                                }`}
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                                <span>{isEditingThis ? 'Close' : 'Edit'}</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => void handleToggleActive(key)}
+                                className="glass-btn-secondary !px-3 !py-1.5 !text-xs disabled:opacity-50"
+                              >
+                                {isBusy ? (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                ) : (
+                                  <Power className="h-3.5 w-3.5" />
+                                )}
+                                <span>{key.isActive ? 'Revoke' : 'Activate'}</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => setConfirmAction({ id: key.id, type: 'rotate' })}
+                                className="glass-btn-secondary !px-3 !py-1.5 !text-xs disabled:opacity-50"
+                              >
+                                <RotateCw className="h-3.5 w-3.5" />
+                                <span>Rotate</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => setConfirmAction({ id: key.id, type: 'delete' })}
+                                aria-label={`Delete API key ${key.name}`}
+                                title="Delete API key"
+                                className="glass-btn-secondary !p-2 text-rose-700 hover:!border-rose-200 hover:!bg-rose-50/90 disabled:opacity-50"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </>
+                          )}
                         </div>
                       </div>
 
-                      {/* Row Actions */}
-                      <div className="flex min-w-0 flex-wrap items-center gap-2 lg:shrink-0">
-                        {pendingRotate ? (
-                          <div className="inline-flex flex-wrap items-center gap-1.5 rounded-xl border border-amber-200/90 bg-amber-50/90 px-2.5 py-1.5 text-xs text-amber-950">
-                            <span className="font-semibold">Rotate secret?</span>
+                      {isEditingThis && (
+                        <div className="mt-4 space-y-4 rounded-2xl border border-zinc-200/90 bg-zinc-50/90 p-4">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-brand-navy">
+                              Edit Key Settings — {key.name}
+                            </span>
                             <button
                               type="button"
-                              disabled={isBusy}
-                              onClick={() => void handleRotateKey(key)}
-                              className="rounded-lg bg-brand-navy px-2.5 py-1 font-semibold text-white hover:bg-brand-navyHover disabled:opacity-50"
+                              onClick={() => setEditingKeyId(null)}
+                              className="rounded-lg p-1 text-zinc-500 hover:bg-zinc-200/70 hover:text-zinc-900"
+                              aria-label="Close edit panel"
                             >
-                              {isBusy ? 'Rotating...' : 'Confirm'}
+                              <X className="h-4 w-4" />
                             </button>
+                          </div>
+
+                          <div className="grid gap-3 sm:grid-cols-2">
+                            <div>
+                              <label
+                                htmlFor={`edit-rate-${key.id}`}
+                                className="mb-1 block text-xs font-semibold text-zinc-700"
+                              >
+                                Rate Limit (req / min)
+                              </label>
+                              <input
+                                id={`edit-rate-${key.id}`}
+                                type="number"
+                                min={1}
+                                max={300}
+                                value={editRateLimit}
+                                onChange={(e) => setEditRateLimit(e.target.value)}
+                                className="glass-input !py-1.5 !text-xs tabular-nums"
+                              />
+                            </div>
+
+                            <div>
+                              <label
+                                htmlFor={`edit-expiry-${key.id}`}
+                                className="mb-1 block text-xs font-semibold text-zinc-700"
+                              >
+                                Expires On (leave blank for Never)
+                              </label>
+                              <div className="flex items-center gap-2">
+                                <input
+                                  id={`edit-expiry-${key.id}`}
+                                  type="date"
+                                  value={editExpiresDate}
+                                  onChange={(e) => setEditExpiresDate(e.target.value)}
+                                  className="glass-input !py-1.5 !text-xs"
+                                />
+                                {editExpiresDate && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditExpiresDate('')}
+                                    className="glass-btn-secondary !px-2.5 !py-1.5 !text-[11px]"
+                                  >
+                                    Clear
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="space-y-2">
+                            <div className="text-xs font-semibold text-zinc-700">
+                              Allowed API Scopes
+                            </div>
+                            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                              {PARTNER_API_SCOPES.map((sc) => {
+                                const checked = editScopes.includes(sc);
+                                const meta = SCOPE_META[sc];
+                                return (
+                                  <label
+                                    key={sc}
+                                    className={`flex cursor-pointer items-start gap-2 rounded-xl border px-3 py-2 transition-colors ${
+                                      checked
+                                        ? 'border-brand-navy/30 bg-white ring-1 ring-brand-navy/10'
+                                        : 'border-zinc-200/80 bg-white/60 hover:bg-white'
+                                    }`}
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      onChange={() => toggleEditScope(sc)}
+                                      className="mt-0.5 h-4 w-4 rounded border-zinc-300 text-brand-navy focus:ring-brand-navy/20"
+                                    />
+                                    <div className="min-w-0">
+                                      <div className="font-mono text-xs font-bold text-zinc-950">
+                                        {meta.label}
+                                      </div>
+                                      <div className="mt-0.5 text-[11px] leading-snug text-zinc-500">
+                                        {meta.description}
+                                      </div>
+                                    </div>
+                                  </label>
+                                );
+                              })}
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap justify-end gap-2">
                             <button
                               type="button"
-                              disabled={isBusy}
-                              onClick={() => setConfirmAction(null)}
-                              className="rounded-lg bg-white px-2.5 py-1 font-semibold text-zinc-700 hover:bg-zinc-100"
+                              disabled={isSavingEdit}
+                              onClick={() => setEditingKeyId(null)}
+                              className="glass-btn-secondary !px-3.5 !py-1.5 !text-xs"
                             >
                               Cancel
                             </button>
-                          </div>
-                        ) : pendingDelete ? (
-                          <div className="inline-flex flex-wrap items-center gap-1.5 rounded-xl border border-rose-200/90 bg-rose-50/90 px-2.5 py-1.5 text-xs text-rose-950">
-                            <span className="font-semibold">Delete key?</span>
                             <button
                               type="button"
-                              disabled={isBusy}
-                              onClick={() => void handleDeleteKey(key)}
-                              className="rounded-lg bg-rose-600 px-2.5 py-1 font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+                              disabled={isSavingEdit}
+                              onClick={() => void handleSaveEditKey(key)}
+                              className="glass-btn-primary !px-3.5 !py-1.5 !text-xs disabled:opacity-60"
                             >
-                              {isBusy ? 'Deleting...' : 'Confirm'}
-                            </button>
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() => setConfirmAction(null)}
-                              className="rounded-lg bg-white px-2.5 py-1 font-semibold text-zinc-700 hover:bg-zinc-100"
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                        ) : (
-                          <>
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() => void handleToggleActive(key)}
-                              className="glass-btn-secondary !px-3 !py-1.5 !text-xs disabled:opacity-50"
-                            >
-                              {isBusy ? (
+                              {isSavingEdit ? (
                                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
                               ) : (
-                                <Power className="h-3.5 w-3.5" />
+                                <Save className="h-3.5 w-3.5" />
                               )}
-                              <span>{key.isActive ? 'Revoke' : 'Activate'}</span>
+                              Save Changes
                             </button>
-
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() => setConfirmAction({ id: key.id, type: 'rotate' })}
-                              className="glass-btn-secondary !px-3 !py-1.5 !text-xs disabled:opacity-50"
-                            >
-                              <RotateCw className="h-3.5 w-3.5" />
-                              <span>Rotate</span>
-                            </button>
-
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() => setConfirmAction({ id: key.id, type: 'delete' })}
-                              aria-label={`Delete API key ${key.name}`}
-                              title="Delete API key"
-                              className="glass-btn-secondary !p-2 text-rose-700 hover:!border-rose-200 hover:!bg-rose-50/90 disabled:opacity-50"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          </>
-                        )}
-                      </div>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   );
                 })}

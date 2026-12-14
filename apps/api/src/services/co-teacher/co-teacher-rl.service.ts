@@ -222,9 +222,81 @@ function toPromptQuestionInput(
 
 /* ---------- Public Bank Queries ---------- */
 
+async function readRLToggleFlags(
+  provided?: Pick<CoTeacherAdminConfigView, 'isEnabled' | 'enableReading' | 'enableListening'>
+): Promise<{ isEnabled: boolean; enableReading: boolean; enableListening: boolean }> {
+  if (provided) {
+    return provided;
+  }
+  try {
+    const row = await prisma.coTeacherConfig.findUnique({
+      where: { key: 'default' },
+      select: { isEnabled: true, enableReading: true, enableListening: true }
+    });
+    return row ?? { isEnabled: true, enableReading: true, enableListening: true };
+  } catch {
+    return { isEnabled: true, enableReading: true, enableListening: true };
+  }
+}
+
+function assertRLSessionQuestionActive(
+  user: User,
+  config: CoTeacherAdminConfigView,
+  question: CoTeacherPaperQuestion & { paper: CoTeacherPaper }
+): void {
+  if (user.role === 'ADMIN') return;
+  if (!config.isEnabled) {
+    throw new HttpError(403, 'EdumenAI Co-Teacher is currently paused.', 'CO_TEACHER_DISABLED');
+  }
+  if (question.paper.skill === 'READING' && !config.enableReading) {
+    throw new HttpError(403, 'Reading Co-Teacher is currently disabled.', 'RL_SKILL_DISABLED');
+  }
+  if (question.paper.skill === 'LISTENING' && !config.enableListening) {
+    throw new HttpError(403, 'Listening Co-Teacher is currently disabled.', 'RL_SKILL_DISABLED');
+  }
+  if (!question.isActive || !question.paper.isActive) {
+    throw new HttpError(404, 'This past-paper question is no longer available.', 'RL_QUESTION_NOT_FOUND');
+  }
+}
+
 export async function listPublicRLPapers(
-  skill?: CoTeacherRLSkill
+  skill?: CoTeacherRLSkill,
+  options?: {
+    isAdmin?: boolean;
+    config?: Pick<CoTeacherAdminConfigView, 'isEnabled' | 'enableReading' | 'enableListening'>;
+  }
 ): Promise<CoTeacherPaperSummaryView[]> {
+  if (!options?.isAdmin) {
+    const cfg = await readRLToggleFlags(options?.config);
+    if (!cfg.isEnabled) {
+      return [];
+    }
+    const allowedSkills: ExerciseSkill[] = [];
+    if (cfg.enableReading) allowedSkills.push('READING');
+    if (cfg.enableListening) allowedSkills.push('LISTENING');
+    if (allowedSkills.length === 0) {
+      return [];
+    }
+    if (skill && !allowedSkills.includes(skill as ExerciseSkill)) {
+      return [];
+    }
+    try {
+      const rows = await prisma.coTeacherPaper.findMany({
+        where: {
+          isActive: true,
+          skill: skill ? (skill as ExerciseSkill) : { in: allowedSkills }
+        },
+        orderBy: [{ sortOrder: 'desc' }, { series: 'desc' }],
+        include: { _count: { select: { questions: { where: { isActive: true } } } } }
+      });
+      return rows.map(toPaperSummaryView);
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code;
+      if (code === 'P2021' || code === 'P2022') return [];
+      throw err;
+    }
+  }
+
   try {
     const rows = await prisma.coTeacherPaper.findMany({
       where: {
@@ -243,8 +315,20 @@ export async function listPublicRLPapers(
 }
 
 export async function getPublicRLPaperDetail(
-  paperIdOrKey: string
+  paperIdOrKey: string,
+  options?: {
+    isAdmin?: boolean;
+    config?: Pick<CoTeacherAdminConfigView, 'isEnabled' | 'enableReading' | 'enableListening'>;
+  }
 ): Promise<CoTeacherRLPaperDetailPublicView> {
+  let cfg: { isEnabled: boolean; enableReading: boolean; enableListening: boolean } | null = null;
+  if (!options?.isAdmin) {
+    cfg = await readRLToggleFlags(options?.config);
+    if (!cfg.isEnabled) {
+      throw new HttpError(403, 'EdumenAI Co-Teacher is currently disabled.', 'CO_TEACHER_DISABLED');
+    }
+  }
+
   const paper = await prisma.coTeacherPaper.findFirst({
     where: {
       isActive: true,
@@ -261,6 +345,18 @@ export async function getPublicRLPaperDetail(
   if (!paper) {
     throw new HttpError(404, 'Exam paper not found.', 'RL_PAPER_NOT_FOUND');
   }
+  if (!options?.isAdmin && cfg) {
+    if (
+      (paper.skill === 'READING' && !cfg.enableReading) ||
+      (paper.skill === 'LISTENING' && !cfg.enableListening)
+    ) {
+      throw new HttpError(
+        403,
+        'This Reading & Listening Co-Teacher module is currently disabled.',
+        'RL_SKILL_DISABLED'
+      );
+    }
+  }
   const hideListeningInList = paper.skill === 'LISTENING';
   return {
     paper: toPaperSummaryView(paper),
@@ -270,8 +366,18 @@ export async function getPublicRLPaperDetail(
 
 export async function getRLPaperAudioAsset(
   paperIdOrKey: string,
-  allowInactive = false
+  allowInactive = false,
+  config?: Pick<CoTeacherAdminConfigView, 'isEnabled' | 'enableReading' | 'enableListening'>
 ): Promise<{ id: string }> {
+  if (!allowInactive) {
+    const cfg = await readRLToggleFlags(config);
+    if (!cfg.isEnabled) {
+      throw new HttpError(403, 'EdumenAI Co-Teacher is currently disabled.', 'CO_TEACHER_DISABLED');
+    }
+    if (!cfg.enableListening) {
+      throw new HttpError(403, 'Listening Co-Teacher is currently disabled.', 'RL_SKILL_DISABLED');
+    }
+  }
   const paper = await prisma.coTeacherPaper.findFirst({
     where: {
       OR: [{ id: paperIdOrKey }, { fileKey: paperIdOrKey }]
@@ -454,6 +560,24 @@ export async function upsertAdminRLPaperQuestion(
   });
 
   return toAdminRLQuestionView(saved, paper);
+}
+
+export async function setAdminRLPaperQuestionActive(
+  questionId: string,
+  isActive: boolean
+): Promise<CoTeacherPaperQuestionAdminView> {
+  const existing = await prisma.coTeacherPaperQuestion.findUnique({
+    where: { id: questionId },
+    include: { paper: true }
+  });
+  if (!existing) {
+    throw new HttpError(404, 'Question not found.', 'RL_QUESTION_NOT_FOUND');
+  }
+  const updated = await prisma.coTeacherPaperQuestion.update({
+    where: { id: questionId },
+    data: { isActive }
+  });
+  return toAdminRLQuestionView(updated, existing.paper);
 }
 
 export async function deleteAdminRLPaperQuestion(questionId: string): Promise<void> {
@@ -1172,6 +1296,7 @@ export async function sendRLMessage(
   if (!question) {
     throw new HttpError(404, 'Question not found.', 'RL_QUESTION_NOT_FOUND');
   }
+  assertRLSessionQuestionActive(user, config, question);
 
   const text = input.content.trim();
   const isStaff = user.role === 'ADMIN' || user.role === 'INSTRUCTOR';
@@ -1385,6 +1510,7 @@ export async function finishRLSession(
   if (!question) {
     throw new HttpError(404, 'Question not found.', 'RL_QUESTION_NOT_FOUND');
   }
+  assertRLSessionQuestionActive(user, config, question);
 
   const messages = await prisma.coTeacherMessage.findMany({
     where: { sessionId: session.id },

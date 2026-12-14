@@ -41,7 +41,7 @@ export function IntegritySettingsCard(): React.ReactElement {
     cached?.includeInInstructorPdf ?? true
   );
   const [alertTeacherOnTelegram, setAlertTeacherOnTelegram] = useState<boolean>(
-    cached?.alertTeacherOnTelegram ?? true
+    cached?.alertTeacherOnTelegram ?? false
   );
   const [updatedAt, setUpdatedAt] = useState<string | null>(cached?.updatedAt ?? null);
 
@@ -171,8 +171,10 @@ export function IntegritySettingsCard(): React.ReactElement {
             <div>
               <div className="text-sm font-bold text-zinc-950">Enable Background AI Screening</div>
               <p className="mt-0.5 text-xs text-zinc-600">
-                Runs asynchronously after each non-preview evaluation using the AI Content Detector
-                route without adding latency to student report delivery.
+                Governs platform-owned &amp; Self-Study background screening (plus Admin Partner
+                API). Instructors control AI detection independently on their own exercises,
+                Writing Full-Paper Grader settings, and Instructor Partner API keys (billed to
+                their own credits).
               </p>
             </div>
             <button
@@ -282,8 +284,8 @@ export function IntegritySettingsCard(): React.ReactElement {
                   Include AI Screening in Staff PDF Reports
                 </div>
                 <p className="mt-0.5 text-[11px] text-zinc-500">
-                  Appends the Academic Integrity Audit section to Admin/Instructor PDF downloads
-                  (never included in Student/Parent Telegram PDFs).
+                  Appends the Academic Integrity Audit section to Admin, Instructor &amp; Parent PDF
+                  reports (never included in Student PDFs).
                 </p>
               </div>
             </label>

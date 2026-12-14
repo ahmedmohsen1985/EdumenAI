@@ -147,6 +147,10 @@ async function resolveBotToken(): Promise<string> {
   }
 }
 
+export async function isTelegramDeliveryEnabled(): Promise<boolean> {
+  return Boolean(await resolveBotToken());
+}
+
 async function resolveTargetChatIds(
   targetIds?: string[],
   options?: { ownerId?: string | null }
@@ -213,7 +217,7 @@ async function resolveTargetChatIdsUncached(
           orderBy: { createdAt: 'asc' }
         });
         const ids = targets.map((t) => t.chatId.trim()).filter(Boolean);
-        if (ids.length > 0) return { ids: [...new Set(ids)], failed: false };
+        return { ids: [...new Set(ids)], failed: false };
       }
 
       const defaultTargets = await prisma.telegramTarget.findMany({
@@ -244,7 +248,7 @@ async function resolveTargetChatIdsUncached(
         orderBy: { createdAt: 'asc' }
       });
       const ids = targets.map((t) => t.chatId.trim()).filter(Boolean);
-      if (ids.length > 0) return { ids: [...new Set(ids)], failed: false };
+      return { ids: [...new Set(ids)], failed: false };
     }
 
     const defaultTargets = await prisma.telegramTarget.findMany({
@@ -253,6 +257,20 @@ async function resolveTargetChatIdsUncached(
     });
     const defaultIds = defaultTargets.map((t) => t.chatId.trim()).filter(Boolean);
     if (defaultIds.length > 0) return { ids: [...new Set(defaultIds)], failed: false };
+
+    const activeTargets = await prisma.telegramTarget.findMany({
+      where: { ownerId: null, isActive: true },
+      orderBy: { createdAt: 'asc' }
+    });
+    const activeIds = activeTargets.map((t) => t.chatId.trim()).filter(Boolean);
+    if (activeIds.length > 0) return { ids: [...new Set(activeIds)], failed: false };
+
+    const platformTargetCount = await prisma.telegramTarget.count({
+      where: { ownerId: null }
+    });
+    if (platformTargetCount > 0) {
+      return { ids: [], failed: false };
+    }
   } catch (err) {
     logger.warn({ err }, 'Failed reading TelegramTarget from DB; falling back to .env');
     return { ids: envGroup ? [envGroup] : [], failed: true };
@@ -303,7 +321,7 @@ export async function getTelegramConfigView(): Promise<TelegramConfigView> {
         const effectiveToken = plainToken || envToken;
         const source: 'database' | 'env' | 'none' = plainToken
           ? 'database'
-          : envToken
+          : dbConfig.isEnabled && envToken
             ? 'env'
             : 'none';
         return {

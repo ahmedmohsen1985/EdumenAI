@@ -168,6 +168,25 @@ export default function CoTeacherHubPage(): React.ReactElement {
     );
   }
 
+  if (
+    config &&
+    user.role !== 'ADMIN' &&
+    !config.enableWriting &&
+    !config.enableReading &&
+    !config.enableListening
+  ) {
+    return (
+      <div className="mx-auto max-w-2xl px-4 py-12 text-center">
+        <div className="rounded-2xl border border-zinc-200 bg-white p-8">
+          <h1 className="text-lg font-bold text-zinc-900">Co-Teacher modules paused</h1>
+          <p className="mt-2 text-sm text-zinc-600">
+            All Co-Teacher skill modules are currently paused by an administrator.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   const teacherTasks = tasks.filter((t) => t.createdByRole === 'INSTRUCTOR');
   const platformTasks = tasks.filter((t) => t.createdByRole === 'ADMIN');
 

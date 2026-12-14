@@ -148,6 +148,15 @@ function InstructorAiModelsContent(): React.ReactElement {
     }
   };
 
+  const extendedPrefs = prefs as
+    | (InstructorAiPreferencesView & {
+        evalModelWarning?: string | null;
+        visionModelWarning?: string | null;
+      })
+    | null;
+  const evalModelWarning = extendedPrefs?.evalModelWarning ?? null;
+  const visionModelWarning = extendedPrefs?.visionModelWarning ?? null;
+
   const isDirty =
     prefs !== null &&
     (evalModel !== prefs.preferredEvalModel || visionModel !== prefs.preferredVisionModel);
@@ -312,12 +321,18 @@ function InstructorAiModelsContent(): React.ReactElement {
                     <span className="font-semibold text-zinc-500">Active Engine</span>
                     <span
                       className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
-                        evalModel
-                          ? 'border-emerald-200 bg-emerald-50/90 text-emerald-700'
-                          : 'border-zinc-200 bg-zinc-100/80 text-zinc-700'
+                        evalModel && evalModelWarning && evalModel === prefs.preferredEvalModel
+                          ? 'border-amber-300 bg-amber-50/90 text-amber-900'
+                          : evalModel
+                            ? 'border-emerald-200 bg-emerald-50/90 text-emerald-700'
+                            : 'border-zinc-200 bg-zinc-100/80 text-zinc-700'
                       }`}
                     >
-                      {evalModel ? 'Custom Override' : 'Platform Default'}
+                      {evalModel && evalModelWarning && evalModel === prefs.preferredEvalModel
+                        ? 'Policy Fallback'
+                        : evalModel
+                          ? 'Custom Override'
+                          : 'Platform Default'}
                     </span>
                   </div>
                   <div className="mt-1 break-all font-mono text-xs font-bold text-zinc-900">
@@ -332,6 +347,16 @@ function InstructorAiModelsContent(): React.ReactElement {
                     </div>
                   )}
                 </div>
+
+                {evalModelWarning && (
+                  <div
+                    role="alert"
+                    className="flex items-start gap-2 rounded-xl border border-amber-300/80 bg-amber-50/90 px-3.5 py-2.5 text-xs font-medium text-amber-950"
+                  >
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+                    <span>{evalModelWarning}</span>
+                  </div>
+                )}
 
                 <div>
                   <label className="mb-1.5 block text-xs font-semibold text-zinc-700">
@@ -407,12 +432,22 @@ function InstructorAiModelsContent(): React.ReactElement {
                     <span className="font-semibold text-zinc-500">Active Engine</span>
                     <span
                       className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
-                        visionModel
-                          ? 'border-emerald-200 bg-emerald-50/90 text-emerald-700'
-                          : 'border-zinc-200 bg-zinc-100/80 text-zinc-700'
+                        visionModel &&
+                        visionModelWarning &&
+                        visionModel === prefs.preferredVisionModel
+                          ? 'border-amber-300 bg-amber-50/90 text-amber-900'
+                          : visionModel
+                            ? 'border-emerald-200 bg-emerald-50/90 text-emerald-700'
+                            : 'border-zinc-200 bg-zinc-100/80 text-zinc-700'
                       }`}
                     >
-                      {visionModel ? 'Custom Override' : 'Platform Default'}
+                      {visionModel &&
+                      visionModelWarning &&
+                      visionModel === prefs.preferredVisionModel
+                        ? 'Policy Fallback'
+                        : visionModel
+                          ? 'Custom Override'
+                          : 'Platform Default'}
                     </span>
                   </div>
                   <div className="mt-1 break-all font-mono text-xs font-bold text-zinc-900">
@@ -427,6 +462,16 @@ function InstructorAiModelsContent(): React.ReactElement {
                     </div>
                   )}
                 </div>
+
+                {visionModelWarning && (
+                  <div
+                    role="alert"
+                    className="flex items-start gap-2 rounded-xl border border-amber-300/80 bg-amber-50/90 px-3.5 py-2.5 text-xs font-medium text-amber-950"
+                  >
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+                    <span>{visionModelWarning}</span>
+                  </div>
+                )}
 
                 <div>
                   <label className="mb-1.5 block text-xs font-semibold text-zinc-700">

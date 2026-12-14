@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { Router, type NextFunction, type Request, type RequestHandler, type Response } from 'express';
-import type { User } from '@prisma/client';
+import type { PartnerApiKey, User } from '@prisma/client';
 import multer from 'multer';
 import type { UniversalPaperSkill } from '@edumenai/shared';
 import { adminAuthMiddleware } from '../middleware/admin-auth.middleware.js';
@@ -201,6 +201,20 @@ partnerV1Router.post(
   optionalStimulusUpload('stimulus'),
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
+      const partnerKey = res.locals.partnerKey as PartnerApiKey | undefined;
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const wantsIntegrity =
+        body.includeIntegrity === true || body.includeIntegrity === 'true';
+      if (wantsIntegrity && !partnerKey?.scopes.includes('integrity')) {
+        res.status(403).json({
+          success: false,
+          code: 'INSUFFICIENT_SCOPE',
+          error:
+            'API key is missing required scope: "integrity". Enable the integrity scope on this Partner API key to run AI content screening.'
+        });
+        return;
+      }
+
       const owner = res.locals.partnerOwner as User;
       const data = await runPartnerGradeSingle({
         owner,
@@ -227,6 +241,20 @@ partnerV1Router.post(
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     req.setTimeout(240_000);
     try {
+      const partnerKey = res.locals.partnerKey as PartnerApiKey | undefined;
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const includeIntegrity =
+        body.includeIntegrity === true || body.includeIntegrity === 'true';
+      if (includeIntegrity && !partnerKey?.scopes.includes('integrity')) {
+        res.status(403).json({
+          success: false,
+          code: 'INSUFFICIENT_SCOPE',
+          error:
+            'API key is missing required scope: "integrity". Enable the integrity scope on this Partner API key to run AI content screening.'
+        });
+        return;
+      }
+
       if (!req.file) {
         res.status(400).json({
           success: false,
@@ -237,15 +265,12 @@ partnerV1Router.post(
       }
 
       const owner = res.locals.partnerOwner as User;
-      const body = (req.body ?? {}) as Record<string, unknown>;
       const skill = parseSkill(body.skill);
       const selectedExerciseCodes = parseCodeArray(body.selectedExerciseCodes);
       const markSchemeId =
         typeof body.markSchemeId === 'string' && body.markSchemeId.trim()
           ? body.markSchemeId.trim()
           : null;
-      const includeIntegrity =
-        body.includeIntegrity === true || body.includeIntegrity === 'true';
       const confirmUnreadablePaperCode =
         body.confirmUnreadablePaperCode === true || body.confirmUnreadablePaperCode === 'true';
 

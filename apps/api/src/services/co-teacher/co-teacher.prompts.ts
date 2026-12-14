@@ -225,6 +225,7 @@ export function buildOpeningUserPrompt(params: {
   presetInputMode?: string | null;
   openingPromptOverride?: string | null;
   hasAudioTranscript?: boolean;
+  forbidDescribingImage?: boolean;
 }): string {
   if (params.openingPromptOverride && params.openingPromptOverride.trim()) {
     return params.openingPromptOverride.trim();
@@ -259,9 +260,14 @@ export function buildOpeningUserPrompt(params: {
   }
 
   if (params.exerciseType === 'EX1_PHOTO' && params.stimulusKind === 'PHOTO') {
+    const forbidPart =
+      params.forbidDescribingImage === true
+        ? 'You must NEVER name anything that is in it. '
+        : '';
     return (
       'This is the Exercise 1 photograph. You can see it and you will keep seeing it for the whole session, so you can judge what the student writes against it. ' +
-      'You must NEVER name anything that is in it. Greet the student by their first name, remind them in one line what Exercise 1 asks for, ask them to confirm they can see the photograph on their screen, and ask them what THEY can see. Nothing else.'
+      forbidPart +
+      'Greet the student by their first name, remind them in one line what Exercise 1 asks for, ask them to confirm they can see the photograph on their screen, and ask them what THEY can see. Nothing else.'
     );
   }
 

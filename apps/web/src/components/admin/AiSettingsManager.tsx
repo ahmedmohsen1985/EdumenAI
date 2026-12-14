@@ -1087,9 +1087,17 @@ export function AiSettingsManager(): React.ReactElement {
                 const fallbackProviderCfg = providers.find(
                   (p) => p.provider === form.fallbackProvider
                 );
-                const fallbackKeyReady = Boolean(
-                  fallbackProviderCfg ? fallbackProviderCfg.hasApiKey : route.fallbackHasApiKey
+                const fallbackDisabled = Boolean(
+                  fallbackProviderCfg && !fallbackProviderCfg.isEnabled
                 );
+                const fallbackReady =
+                  !fallbackDisabled &&
+                  Boolean(
+                    fallbackProviderCfg ? fallbackProviderCfg.hasApiKey : route.fallbackHasApiKey
+                  );
+                const hasDbOverride =
+                  route.source === 'database' ||
+                  Boolean((route as AiTaskRouteView & { hasDbOverride?: boolean }).hasDbOverride);
                 const status = routeStatus[route.taskType];
                 const isSaving = savingRoute === route.taskType;
                 const isResetting = resettingRoute === route.taskType;
@@ -1309,15 +1317,22 @@ export function AiSettingsManager(): React.ReactElement {
                           {form.fallbackEnabled && (
                             <span
                               className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
-                                fallbackKeyReady
+                                fallbackReady
                                   ? 'border-emerald-200 bg-emerald-50/90 text-emerald-700'
-                                  : 'border-amber-300/80 bg-amber-50/90 text-amber-800'
+                                  : fallbackDisabled
+                                    ? 'border-amber-300/80 bg-amber-50/90 text-amber-800'
+                                    : 'border-amber-300/80 bg-amber-50/90 text-amber-800'
                               }`}
                             >
-                              {fallbackKeyReady ? (
+                              {fallbackReady ? (
                                 <>
                                   <ShieldCheck className="h-3 w-3" />
                                   Fallback Ready
+                                </>
+                              ) : fallbackDisabled ? (
+                                <>
+                                  <ShieldAlert className="h-3 w-3" />
+                                  Fallback Disabled
                                 </>
                               ) : (
                                 <>
@@ -1448,7 +1463,7 @@ export function AiSettingsManager(): React.ReactElement {
                         Save Route
                       </button>
 
-                      {route.source === 'database' && (
+                      {hasDbOverride && (
                         <button
                           type="button"
                           onClick={() => void handleResetRoute(route.taskType)}

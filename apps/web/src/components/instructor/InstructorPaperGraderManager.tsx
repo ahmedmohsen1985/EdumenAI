@@ -18,6 +18,8 @@ import {
   RefreshCw,
   Save,
   Search,
+  ShieldCheck,
+  ShieldOff,
   UserCheck,
   Users
 } from 'lucide-react';
@@ -31,6 +33,7 @@ import { PageEntrance } from '../ui/MotionPrimitives';
 
 interface SkillDraftState {
   isVisible: boolean;
+  integrityEnabled: boolean;
   assignedStudentIds: string[];
   note: string;
   searchQuery: string;
@@ -73,6 +76,7 @@ function buildDraftFromSetting(setting: InstructorPaperGraderSkillSetting): Skil
   const firstNote = setting.assignedStudents.find((s) => s.note && s.note.trim())?.note ?? '';
   return {
     isVisible: setting.isVisible,
+    integrityEnabled: setting.skill === 'WRITING' ? Boolean(setting.integrityEnabled) : false,
     assignedStudentIds: setting.assignedStudents.map((s) => s.studentId),
     note: firstNote,
     searchQuery: ''
@@ -151,6 +155,7 @@ export function InstructorPaperGraderManager(): React.ReactElement {
     setDraftsBySkill((prev) => {
       const current = prev[skill] ?? {
         isVisible: true,
+        integrityEnabled: false,
         assignedStudentIds: [],
         note: '',
         searchQuery: ''
@@ -183,6 +188,7 @@ export function InstructorPaperGraderManager(): React.ReactElement {
     try {
       const res = await updateInstructorPaperGraderSettings(skill, {
         isVisible: draft.isVisible,
+        ...(skill === 'WRITING' ? { integrityEnabled: draft.integrityEnabled } : {}),
         assignedStudentIds: draft.assignedStudentIds,
         note: draft.note.trim() ? draft.note.trim() : null
       });
@@ -263,6 +269,7 @@ export function InstructorPaperGraderManager(): React.ReactElement {
             const saved = settingsBySkill[skill];
             const draft = draftsBySkill[skill] ?? {
               isVisible: true,
+              integrityEnabled: false,
               assignedStudentIds: [],
               note: '',
               searchQuery: ''
@@ -274,6 +281,8 @@ export function InstructorPaperGraderManager(): React.ReactElement {
             const isDirty =
               saved !== undefined &&
               (draft.isVisible !== saved.isVisible ||
+                (skill === 'WRITING' &&
+                  draft.integrityEnabled !== Boolean(saved.integrityEnabled)) ||
                 !areArraysEqualUnordered(draft.assignedStudentIds, savedIds) ||
                 draft.note.trim() !== savedNote.trim());
 
@@ -389,6 +398,95 @@ export function InstructorPaperGraderManager(): React.ReactElement {
                     )}
                   </button>
                 </div>
+
+                {/* Writing AI Content Detection Opt-In */}
+                {skill === 'WRITING' && (
+                  <div className="mt-4 rounded-2xl border border-zinc-900/[0.08] bg-white/80 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex min-w-0 items-start gap-3">
+                        <span
+                          className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border ${
+                            draft.integrityEnabled
+                              ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                              : 'border-zinc-200 bg-zinc-100 text-zinc-600'
+                          }`}
+                        >
+                          {draft.integrityEnabled ? (
+                            <ShieldCheck className="h-4 w-4" />
+                          ) : (
+                            <ShieldOff className="h-4 w-4" />
+                          )}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-sm font-bold text-zinc-950">
+                              AI Content Detection (Writing Full-Paper)
+                            </span>
+                            <span
+                              className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
+                                draft.integrityEnabled
+                                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                                  : 'border-zinc-200 bg-zinc-100 text-zinc-600'
+                              }`}
+                            >
+                              {draft.integrityEnabled ? 'Active' : 'Off · Default'}
+                            </span>
+                          </div>
+                          <p className="mt-0.5 text-xs text-zinc-500">
+                            Controls background AI content screening when your students select you on
+                            Writing Full-Paper PDFs and for your Partner API Writing Paper calls
+                            (independent of the platform global setting).
+                          </p>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateDraft(skill, (prev) => ({
+                            ...prev,
+                            integrityEnabled: !prev.integrityEnabled
+                          }))
+                        }
+                        className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition ${
+                          draft.integrityEnabled
+                            ? 'border-zinc-300 bg-white text-zinc-800 hover:border-amber-400 hover:bg-amber-50'
+                            : 'border-brand-navy bg-brand-navy text-white hover:bg-brand-navyHover'
+                        }`}
+                      >
+                        {draft.integrityEnabled ? (
+                          <>
+                            <ShieldOff className="h-3.5 w-3.5" />
+                            Disable AI Detection
+                          </>
+                        ) : (
+                          <>
+                            <ShieldCheck className="h-3.5 w-3.5" />
+                            Enable AI Detection
+                          </>
+                        )}
+                      </button>
+                    </div>
+
+                    {draft.integrityEnabled ? (
+                      <div className="mt-3 flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50/90 px-3.5 py-2.5 text-xs text-amber-950">
+                        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+                        <div>
+                          <span className="font-bold">Credit Billing Notice:</span> AI Content
+                          Detection credits will be deducted from your instructor credit balance
+                          whenever your students submit a Writing Full-Paper PDF selecting you (and
+                          on your Partner API Writing Paper requests with{' '}
+                          <code className="font-mono text-[11px]">includeIntegrity: true</code>).
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="mt-2.5 text-[11px] text-zinc-500">
+                        Off by default — zero AI Content Detection credits are deducted from your
+                        balance unless you enable this.
+                      </p>
+                    )}
+                  </div>
+                )}
 
                 {/* Student Assignment Section */}
                 <div className="mt-4 rounded-2xl border border-zinc-900/[0.08] bg-white/75 p-4">

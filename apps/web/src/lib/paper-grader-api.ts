@@ -1,5 +1,7 @@
 import type {
   CustomMarkSchemeSummary,
+  PaperGraderIntegrityConfig,
+  PaperGraderIntegrityItem,
   PaperGraderSkillVisibility,
   PaperGraderVisibilitySummary,
   PersistedReport,
@@ -37,6 +39,7 @@ export interface PaperGraderConfigPayload {
   exercises: UniversalPromptExerciseView[];
   markSchemes: ReadingMarkSchemeView[];
   visibility?: PaperGraderSkillVisibility;
+  integrityEnabled?: boolean;
 }
 
 export interface InstructorAssignedStudentView {
@@ -61,6 +64,7 @@ export interface InstructorPaperGraderSkillSetting {
   skill: UniversalPaperSkill;
   globalVisible: boolean;
   isVisible: boolean;
+  integrityEnabled?: boolean;
   assignedStudents: InstructorAssignedStudentView[];
 }
 
@@ -154,6 +158,25 @@ export async function updateAdminPaperGraderVisibility(
     }
   );
   return unwrap<PaperGraderSkillVisibility>(res);
+}
+
+export async function fetchAdminPaperGraderIntegrity(): Promise<PaperGraderIntegrityConfig> {
+  const res = await adminFetch<unknown>('/api/paper-grader/admin/integrity');
+  return unwrap<PaperGraderIntegrityConfig>(res);
+}
+
+export async function updateAdminPaperGraderIntegrity(
+  skill: UniversalPaperSkill,
+  integrityEnabled: boolean
+): Promise<PaperGraderIntegrityItem> {
+  const res = await adminFetch<unknown>(
+    `/api/paper-grader/admin/integrity/${encodeURIComponent(skill.toLowerCase())}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ integrityEnabled })
+    }
+  );
+  return unwrap<PaperGraderIntegrityItem>(res);
 }
 
 export async function fetchInstructorPaperGraderSettings(): Promise<InstructorPaperGraderSettingsPayload> {

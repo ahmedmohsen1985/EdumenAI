@@ -1,5 +1,6 @@
 import { Router, type NextFunction, type Request, type RequestHandler, type Response } from 'express';
 import multer from 'multer';
+import { z } from 'zod';
 import {
   CoTeacherRLSkillSchema,
   CreateCoTeacherExtractSchema,
@@ -51,7 +52,8 @@ import {
   sendCoTeacherMessage,
   startOrResumeCoTeacherSession,
   transcribeCoTeacherHandwriting,
-  updateCoTeacherConfig
+  updateCoTeacherConfig,
+  updateCoTeacherExtractStatus
 } from '../services/co-teacher/co-teacher.service.js';
 import {
   getDefaultCoTeacherClosingPromptTemplate,
@@ -73,6 +75,7 @@ import {
   listAdminRLPaperQuestions,
   listAdminRLPapers,
   listPublicRLPapers,
+  setAdminRLPaperQuestionActive,
   startOrResumeRLSession,
   updateAdminRLPaper,
   uploadAdminRLPaperAudio,
@@ -601,6 +604,20 @@ router.post(
   }
 );
 
+router.patch(
+  '/admin/past-paper-extracts/:id',
+  adminAuthMiddleware,
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const { isActive } = z.object({ isActive: z.boolean() }).parse(req.body ?? {});
+      const data = await updateCoTeacherExtractStatus(String(req.params.id || ''), isActive);
+      res.json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
 router.delete(
   '/admin/extracts/:id',
   adminAuthMiddleware,
@@ -709,9 +726,12 @@ router.get(
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const user = requireActiveUser(res);
+      const isAdmin = user.role === 'ADMIN';
+      const cfg = isAdmin ? undefined : await getCoTeacherAdminConfig();
       const asset = await getRLPaperAudioAsset(
         String(req.params.paperId || ''),
-        user.role === 'ADMIN'
+        isAdmin,
+        cfg
       );
       res.setHeader('X-Content-Type-Options', 'nosniff');
       await streamAudioAsset(
@@ -733,22 +753,9 @@ router.get(
       const user = requireActiveUser(res);
       const rawSkill = typeof req.query.skill === 'string' ? req.query.skill.toUpperCase() : undefined;
       const skill = rawSkill ? CoTeacherRLSkillSchema.parse(rawSkill) : undefined;
-      if (user.role !== 'ADMIN') {
-        const cfg = await getCoTeacherAdminConfig();
-        if (!cfg.isEnabled) {
-          res.json({ success: true, data: [] });
-          return;
-        }
-        if (skill === 'READING' && !cfg.enableReading) {
-          res.json({ success: true, data: [] });
-          return;
-        }
-        if (skill === 'LISTENING' && !cfg.enableListening) {
-          res.json({ success: true, data: [] });
-          return;
-        }
-      }
-      const data = await listPublicRLPapers(skill);
+      const isAdmin = user.role === 'ADMIN';
+      const cfg = isAdmin ? undefined : await getCoTeacherAdminConfig();
+      const data = await listPublicRLPapers(skill, { isAdmin, config: cfg });
       res.json({ success: true, data });
     } catch (err) {
       next(err);
@@ -762,21 +769,12 @@ router.get(
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const user = requireActiveUser(res);
-      const data = await getPublicRLPaperDetail(String(req.params.paperId || ''));
-      if (user.role !== 'ADMIN') {
-        const cfg = await getCoTeacherAdminConfig();
-        if (
-          !cfg.isEnabled ||
-          (data.paper.skill === 'READING' && !cfg.enableReading) ||
-          (data.paper.skill === 'LISTENING' && !cfg.enableListening)
-        ) {
-          res.status(403).json({
-            success: false,
-            error: 'This Reading & Listening Co-Teacher module is currently disabled.'
-          });
-          return;
-        }
-      }
+      const isAdmin = user.role === 'ADMIN';
+      const cfg = isAdmin ? undefined : await getCoTeacherAdminConfig();
+      const data = await getPublicRLPaperDetail(String(req.params.paperId || ''), {
+        isAdmin,
+        config: cfg
+      });
       res.json({ success: true, data });
     } catch (err) {
       next(err);
@@ -913,6 +911,23 @@ router.post(
       const parsed = UpsertCoTeacherPaperQuestionSchema.parse(req.body ?? {});
       const data = await upsertAdminRLPaperQuestion(String(req.params.id || ''), parsed);
       res.status(201).json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.patch(
+  '/admin/rl/questions/:questionId',
+  adminAuthMiddleware,
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const { isActive } = z.object({ isActive: z.boolean() }).parse(req.body ?? {});
+      const data = await setAdminRLPaperQuestionActive(
+        String(req.params.questionId || ''),
+        isActive
+      );
+      res.json({ success: true, data });
     } catch (err) {
       next(err);
     }

@@ -7,7 +7,8 @@ export const PARTNER_API_SCOPES = [
   'catalog:read',
   'ocr',
   'grade:single',
-  'grade:paper'
+  'grade:paper',
+  'integrity'
 ] as const;
 
 export const PartnerApiScopeSchema = z.enum(PARTNER_API_SCOPES);

@@ -23,7 +23,10 @@ import { evaluateAssessment, runDynamicOcr } from '../ai-gateway/evaluation.pipe
 import type { AiFilePayload } from '../ai-gateway/index.js';
 import { prisma } from '../lib/prisma.js';
 import { sha256Hex } from '../middleware/partner-auth.middleware.js';
-import { runStatelessAiDetection } from './ai-detector.service.js';
+import {
+  buildSkippedStatelessAiDetection,
+  runStatelessAiDetection
+} from './ai-detector.service.js';
 import { checkCreditEligibility, deductCreditsForAiUsage } from './credits.service.js';
 import {
   HttpError,
@@ -35,7 +38,10 @@ import {
   gradeUniversalPaperStateless,
   type GradeUniversalPaperStatelessOutput
 } from './paper-grader.service.js';
-import { listUniversalPromptExercises } from './universal-paper.service.js';
+import {
+  listUniversalPromptExercises,
+  SYSTEM_PAPER_EXERCISE_CODES
+} from './universal-paper.service.js';
 
 type PartnerKeyWithOwner = PartnerApiKey & {
   owner?: {
@@ -264,8 +270,7 @@ export async function rotatePartnerApiKey(params: {
     where: { id: existing.id },
     data: {
       keyPrefix,
-      keyHash,
-      isActive: true
+      keyHash
     },
     include: { owner: { select: KEY_OWNER_SELECT } }
   });
@@ -358,7 +363,7 @@ export async function getPartnerCatalog(owner: User): Promise<PartnerCatalogPayl
       ? { isActive: true, OR: [{ ownerId: null }, { ownerId: owner.id }] }
       : { isActive: true, ownerId: null };
 
-  const [exerciseRows, paperExercises, markSchemeRows] = await Promise.all([
+  const [exerciseRows, paperExercises, systemPaperRows, markSchemeRows] = await Promise.all([
     prisma.exercise.findMany({
       where: exerciseWhere,
       include: {
@@ -371,6 +376,10 @@ export async function getPartnerCatalog(owner: User): Promise<PartnerCatalogPayl
       orderBy: [{ ownerId: 'asc' }, { sortOrder: 'asc' }, { createdAt: 'asc' }]
     }),
     listUniversalPromptExercises(undefined, { onlyActive: true }),
+    prisma.exercise.findMany({
+      where: { code: { in: Object.values(SYSTEM_PAPER_EXERCISE_CODES) } },
+      select: { code: true, isVisible: true }
+    }),
     prisma.readingMarkScheme.findMany({
       where: schemeWhere,
       select: {
@@ -384,6 +393,21 @@ export async function getPartnerCatalog(owner: User): Promise<PartnerCatalogPayl
       orderBy: [{ ownerId: 'asc' }, { sortOrder: 'asc' }, { createdAt: 'desc' }]
     })
   ]);
+
+  const hiddenPaperSkills = new Set<UniversalPaperSkill>();
+  const codeToSkill = new Map<string, UniversalPaperSkill>([
+    [SYSTEM_PAPER_EXERCISE_CODES.WRITING, 'WRITING'],
+    [SYSTEM_PAPER_EXERCISE_CODES.READING, 'READING'],
+    [SYSTEM_PAPER_EXERCISE_CODES.LISTENING, 'LISTENING']
+  ]);
+  for (const row of systemPaperRows) {
+    if (row.isVisible === false) {
+      const skill = codeToSkill.get(row.code);
+      if (skill) {
+        hiddenPaperSkills.add(skill);
+      }
+    }
+  }
 
   const exercises = exerciseRows
     .filter((ex) => ex.promptVersions.length > 0)
@@ -416,16 +440,18 @@ export async function getPartnerCatalog(owner: User): Promise<PartnerCatalogPayl
 
   return {
     exercises,
-    paperExercises: paperExercises.map((pe) => ({
-      skill: pe.skill,
-      code: pe.code,
-      title: pe.title,
-      subtitle: pe.subtitle ?? null,
-      totalMarks: pe.totalMarks,
-      contentMax: pe.contentMax ?? null,
-      languageMax: pe.languageMax ?? null,
-      questionRange: pe.questionRange ?? null
-    })),
+    paperExercises: paperExercises
+      .filter((pe) => !hiddenPaperSkills.has(pe.skill))
+      .map((pe) => ({
+        skill: pe.skill,
+        code: pe.code,
+        title: pe.title,
+        subtitle: pe.subtitle ?? null,
+        totalMarks: pe.totalMarks,
+        contentMax: pe.contentMax ?? null,
+        languageMax: pe.languageMax ?? null,
+        questionRange: pe.questionRange ?? null
+      })),
     markSchemes: markSchemeRows.map((ms) => ({
       id: ms.id,
       title: ms.title,
@@ -660,24 +686,29 @@ export async function runPartnerGradeSingle(params: {
   let isLowCredit = deduction.isLowCredit;
   let aiDetection: AiDetectionReportView | null | undefined = undefined;
 
-  if (
-    parsed.includeIntegrity &&
-    resolved.exercise.skill === 'WRITING' &&
-    resolved.exercise.integrityEnabled !== false
-  ) {
-    const aiRes = await runStatelessAiDetection({
-      studentText: parsed.studentText,
-      taskPrompt: parsed.taskPrompt,
-      exerciseTitle: resolved.exercise.title,
-      billableUser: params.owner
-    });
-    totalCreditsDeducted += aiRes.creditsDeducted;
-    balanceAfter = aiRes.balanceAfter;
-    isLowCredit = isLowCredit || aiRes.isLowCredit;
-    aiDetection = sanitizeAiDetectionForPartner(
-      aiRes.aiDetection,
-      params.owner.role === 'ADMIN'
-    );
+  if (parsed.includeIntegrity && resolved.exercise.skill === 'WRITING') {
+    if (resolved.exercise.integrityEnabled === false) {
+      const skippedView = await buildSkippedStatelessAiDetection({
+        studentText: parsed.studentText,
+        summary: 'Academic Integrity AI screening is disabled for this exercise.'
+      });
+      aiDetection = sanitizeAiDetectionForPartner(skippedView, params.owner.role === 'ADMIN');
+    } else {
+      const aiRes = await runStatelessAiDetection({
+        studentText: parsed.studentText,
+        taskPrompt: parsed.taskPrompt,
+        exerciseTitle: resolved.exercise.title,
+        billableUser: params.owner,
+        bypassGlobalDisable: params.owner.role === 'INSTRUCTOR'
+      });
+      totalCreditsDeducted += aiRes.creditsDeducted;
+      balanceAfter = aiRes.balanceAfter;
+      isLowCredit = isLowCredit || aiRes.isLowCredit;
+      aiDetection = sanitizeAiDetectionForPartner(
+        aiRes.aiDetection,
+        params.owner.role === 'ADMIN'
+      );
+    }
   }
 
   return {
@@ -720,6 +751,18 @@ export async function runPartnerGradePaper(params: {
   credits?: GradeUniversalPaperStatelessOutput['credits'];
   usage?: GradeUniversalPaperStatelessOutput['usage'];
 }> {
+  const systemPaperExercise = await prisma.exercise.findUnique({
+    where: { code: SYSTEM_PAPER_EXERCISE_CODES[params.skill] },
+    select: { isVisible: true }
+  });
+  if (systemPaperExercise && systemPaperExercise.isVisible === false) {
+    throw new HttpError(
+      403,
+      `The ${params.skill} Full Paper Grader is currently hidden by the administrator.`,
+      'PAPER_GRADER_HIDDEN'
+    );
+  }
+
   const stateless = await gradeUniversalPaperStateless({
     user: params.owner,
     skill: params.skill,
@@ -753,7 +796,7 @@ export function buildPartnerOpenApiSpec(baseUrl: string): Record<string, unknown
       title: 'EdumenAI Stateless Partner Grading API',
       version: '1.0.0',
       description:
-        'Stateless ESL & Academic Assessment API for external LMS and course partners. Zero student essays, names, or reports are stored in EdumenAI.'
+        'Stateless ESL & Academic Assessment API for external LMS and course partners. Zero student essays, names, or reports are stored in EdumenAI. Available scopes: catalog:read, ocr, grade:single, grade:paper, integrity (required when includeIntegrity: true).'
     },
     servers: [{ url: `${cleanBaseUrl}/api/v1/partner` }],
     security: [{ bearerAuth: [] }, { apiKeyAuth: [] }],
@@ -762,15 +805,18 @@ export function buildPartnerOpenApiSpec(baseUrl: string): Record<string, unknown
         bearerAuth: {
           type: 'http',
           scheme: 'bearer',
-          description: 'Pass your partner API key: Authorization: Bearer edai_live_...'
+          description:
+            'Pass your partner API key: Authorization: Bearer edai_live_... (scopes: catalog:read, ocr, grade:single, grade:paper, integrity)'
         },
         apiKeyAuth: {
           type: 'apiKey',
           in: 'header',
           name: 'X-API-Key',
-          description: 'Alternative header: X-API-Key: edai_live_...'
+          description:
+            'Alternative header: X-API-Key: edai_live_... (scopes: catalog:read, ocr, grade:single, grade:paper, integrity)'
         }
-      }
+      },
+      'x-scopes': [...PARTNER_API_SCOPES]
     },
     paths: {
       '/catalog': {
@@ -823,7 +869,11 @@ export function buildPartnerOpenApiSpec(baseUrl: string): Record<string, unknown
                     studentText: { type: 'string' },
                     taskPrompt: { type: 'string' },
                     studentFirstName: { type: 'string' },
-                    includeIntegrity: { type: 'boolean' }
+                    includeIntegrity: {
+                      type: 'boolean',
+                      description:
+                        'Run AI content screening on Writing responses (requires "integrity" scope and honors the key owner exercise integrity setting).'
+                    }
                   }
                 }
               },
@@ -836,7 +886,11 @@ export function buildPartnerOpenApiSpec(baseUrl: string): Record<string, unknown
                     studentText: { type: 'string' },
                     taskPrompt: { type: 'string' },
                     studentFirstName: { type: 'string' },
-                    includeIntegrity: { type: 'boolean' },
+                    includeIntegrity: {
+                      type: 'boolean',
+                      description:
+                        'Run AI content screening on Writing responses (requires "integrity" scope and honors the key owner exercise integrity setting).'
+                    },
                     stimulus: { type: 'string', format: 'binary' }
                   }
                 }
@@ -845,7 +899,11 @@ export function buildPartnerOpenApiSpec(baseUrl: string): Record<string, unknown
           },
           responses: {
             '200': { description: 'Marking report, optional AI detection, and credit summary' },
-            '402': { description: 'Insufficient credits' }
+            '402': { description: 'Insufficient credits' },
+            '403': {
+              description:
+                'Insufficient scope (requires "grade:single", and "integrity" when includeIntegrity is true)'
+            }
           }
         }
       },
@@ -867,7 +925,11 @@ export function buildPartnerOpenApiSpec(baseUrl: string): Record<string, unknown
                       description: 'JSON array or comma-separated codes e.g. ex1,ex2'
                     },
                     markSchemeId: { type: 'string' },
-                    includeIntegrity: { type: 'boolean' }
+                    includeIntegrity: {
+                      type: 'boolean',
+                      description:
+                        'Run AI content screening on Writing papers (requires "integrity" scope and honors the key owner Writing Paper Grader integrity setting).'
+                    }
                   }
                 }
               }
@@ -875,7 +937,11 @@ export function buildPartnerOpenApiSpec(baseUrl: string): Record<string, unknown
           },
           responses: {
             '200': { description: 'Full-paper structured breakdown and credit summary' },
-            '402': { description: 'Insufficient credits' }
+            '402': { description: 'Insufficient credits' },
+            '403': {
+              description:
+                'Insufficient scope (requires "grade:paper", and "integrity" when includeIntegrity is true) or Paper Grader skill globally hidden'
+            }
           }
         }
       },

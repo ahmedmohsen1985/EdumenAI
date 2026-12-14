@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import type { Prisma } from '@prisma/client';
+import { z } from 'zod';
 import {
   AccountStatusSchema,
   CreateUserAdminSchema,
@@ -188,12 +189,16 @@ export async function createUserAdmin(rawInput: unknown): Promise<AdminUserView>
   return mapAdminUser(created);
 }
 
+const UpdateUserAdminWithSecuritySchema = UpdateUserAdminSchema.extend({
+  twoFactorEnabled: z.boolean().optional()
+});
+
 export async function updateUserAdmin(
   id: string,
   rawInput: unknown,
   actorUserId?: string
 ): Promise<AdminUserView> {
-  const input = UpdateUserAdminSchema.parse(rawInput);
+  const input = UpdateUserAdminWithSecuritySchema.parse(rawInput);
 
   const existing = await prisma.user.findUnique({
     where: { id },
@@ -264,6 +269,16 @@ export async function updateUserAdmin(
         ...(input.bio !== undefined ? { bio: input.bio } : {}),
         ...(input.sponsorStudentCredits !== undefined
           ? { sponsorStudentCredits: input.sponsorStudentCredits }
+          : {}),
+        ...(input.twoFactorEnabled !== undefined
+          ? input.twoFactorEnabled
+            ? { twoFactorEnabled: true }
+            : {
+                twoFactorEnabled: false,
+                totpSecretEncrypted: null,
+                totpPendingSecretEncrypted: null,
+                twoFactorMethod: 'EMAIL_OTP'
+              }
           : {})
       },
       select: ADMIN_USER_SELECT

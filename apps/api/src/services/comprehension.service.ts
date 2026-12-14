@@ -1070,7 +1070,7 @@ export async function submitInteractiveComprehension(params: {
           interactiveAnswers: params.answers,
           skill: resolved.exercise.skill
         } as unknown as Prisma.InputJsonValue,
-        ...(params.integrityLog
+        ...(resolved.exercise.integrityEnabled !== false && params.integrityLog
           ? { integrityLog: params.integrityLog as unknown as Prisma.InputJsonValue }
           : {}),
         status: 'COMPLETED'

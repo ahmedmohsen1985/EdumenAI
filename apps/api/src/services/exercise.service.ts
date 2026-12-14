@@ -568,10 +568,10 @@ export async function listPublishedExercises(options?: {
   let ownerWhere: Prisma.ExerciseWhereInput = { ownerId: null };
 
   if (viewerUser) {
-    if (viewerUser.role === 'ADMIN') {
+    if (viewerUser.role === 'ADMIN' && viewerUser.accountStatus === 'ACTIVE') {
       scopeKey = 'admin';
       ownerWhere = {};
-    } else if (viewerUser.role === 'INSTRUCTOR') {
+    } else if (viewerUser.role === 'INSTRUCTOR' && viewerUser.accountStatus === 'ACTIVE') {
       scopeKey = `instructor:${viewerUser.id}`;
       ownerWhere = {
         OR: [{ ownerId: null }, { ownerId: viewerUser.id }]
@@ -740,7 +740,8 @@ export async function getPublishedExerciseByCode(
     }
 
     const isOwnerOrAdmin =
-      viewerUser.role === 'ADMIN' || detail.owner.id === viewerUser.id;
+      viewerUser.accountStatus === 'ACTIVE' &&
+      (viewerUser.role === 'ADMIN' || detail.owner.id === viewerUser.id);
     if (!isOwnerOrAdmin) {
       if (viewerUser.role !== 'STUDENT') {
         throw new HttpError(
@@ -1251,6 +1252,7 @@ async function saveExerciseDraftCore(
     : rawDetail;
 
   appCache.delPrefix('exercises:');
+  appCache.delPrefix('audio:');
   if (expectedOwnerId === undefined) {
     appCache.set(`exercises:admin:code:${code}`, exerciseDetail, 60_000);
   }
@@ -1357,6 +1359,7 @@ async function publishExerciseCore(
     : rawDetail;
 
   appCache.delPrefix('exercises:');
+  appCache.delPrefix('audio:');
   if (expectedOwnerId === undefined) {
     appCache.set(`exercises:admin:code:${code}`, exerciseDetail, 60_000);
   }
@@ -2029,6 +2032,7 @@ async function setExerciseVisibilityCore(
     : rawDetail;
 
   appCache.delPrefix('exercises:');
+  appCache.delPrefix('audio:');
   if (expectedOwnerId === undefined) {
     appCache.set(`exercises:admin:code:${code}`, detail, 60_000);
   }

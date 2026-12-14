@@ -14,10 +14,13 @@ import {
   KeyRound,
   Loader2,
   MessageSquare,
+  Pencil,
   Phone,
   Plus,
   RefreshCw,
+  Save,
   Search,
+  ShieldCheck,
   Trash2,
   UserCheck,
   UserPlus,
@@ -28,6 +31,7 @@ import type {
   AccountStatus,
   AdminUserView,
   CreateUserAdminRequest,
+  UpdateUserAdminRequest,
   UserRole
 } from '@edumenai/shared';
 import {
@@ -219,6 +223,49 @@ export function AdminUsersManager(): React.ReactElement {
   const [creditNoteInput, setCreditNoteInput] = useState<string>('');
   const [creditModalError, setCreditModalError] = useState<string | null>(null);
   const [isAdjustingCredits, setIsAdjustingCredits] = useState<boolean>(false);
+
+  // Edit User Settings modal (role, status, sponsorStudentCredits, twoFactorEnabled)
+  const [editModalUser, setEditModalUser] = useState<AdminUserView | null>(null);
+  const [editRole, setEditRole] = useState<UserRole>('STUDENT');
+  const [editStatus, setEditStatus] = useState<AccountStatus>('ACTIVE');
+  const [editSponsorCredits, setEditSponsorCredits] = useState<boolean>(false);
+  const [editTwoFactorEnabled, setEditTwoFactorEnabled] = useState<boolean>(true);
+  const [editModalError, setEditModalError] = useState<string | null>(null);
+  const [isSavingEditUser, setIsSavingEditUser] = useState<boolean>(false);
+
+  const openEditModal = (u: AdminUserView): void => {
+    setEditModalUser(u);
+    setEditRole(u.role);
+    setEditStatus(u.accountStatus);
+    setEditSponsorCredits(u.sponsorStudentCredits);
+    setEditTwoFactorEnabled(u.twoFactorEnabled);
+    setEditModalError(null);
+  };
+
+  const handleEditUserSubmit = async (e: React.FormEvent): Promise<void> => {
+    e.preventDefault();
+    if (!editModalUser) return;
+    const isSelf = currentUserId !== null && editModalUser.id === currentUserId;
+    setIsSavingEditUser(true);
+    setEditModalError(null);
+    try {
+      const payload: UpdateUserAdminRequest & { twoFactorEnabled?: boolean } = {
+        ...(!isSelf ? { role: editRole, accountStatus: editStatus } : {}),
+        ...(editRole === 'INSTRUCTOR' ? { sponsorStudentCredits: editSponsorCredits } : {}),
+        twoFactorEnabled: editTwoFactorEnabled
+      };
+      await updateAdminUser(editModalUser.id, payload);
+      setEditModalUser(null);
+      await loadData({ silent: true });
+      if (isSelf) {
+        void refreshAuth();
+      }
+    } catch (err: unknown) {
+      setEditModalError(formatError(err, 'Failed to update user settings.'));
+    } finally {
+      setIsSavingEditUser(false);
+    }
+  };
 
   const openCreditModal = (u: AdminUserView): void => {
     setCreditModalUser(u);
@@ -605,6 +652,16 @@ export function AdminUsersManager(): React.ReactElement {
       <span className="glass-pill">
         {u.submissionCount} {u.submissionCount === 1 ? 'submission' : 'submissions'}
       </span>
+      {u.role === 'INSTRUCTOR' && u.sponsorStudentCredits && (
+        <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-emerald-200/90 bg-emerald-50/85 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
+          Sponsoring Credits
+        </span>
+      )}
+      {!u.twoFactorEnabled && (
+        <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-amber-200/90 bg-amber-50/85 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+          2FA Off
+        </span>
+      )}
     </div>
   );
 
@@ -725,6 +782,18 @@ export function AdminUsersManager(): React.ReactElement {
             </option>
           ))}
         </select>
+
+        <button
+          type="button"
+          onClick={() => openEditModal(u)}
+          disabled={isBusy}
+          title="Edit user settings (2FA, sponsor credits, role & status)"
+          aria-label={`Edit settings for ${u.name || u.email || 'user'}`}
+          className="glass-btn-secondary !rounded-xl !px-2.5 !py-1.5 !text-xs"
+        >
+          <Pencil className="h-3.5 w-3.5" />
+          <span>Edit</span>
+        </button>
 
         <button
           type="button"
@@ -1508,6 +1577,164 @@ export function AdminUsersManager(): React.ReactElement {
                   <span>Create User</span>
                 </>
               )}
+            </button>
+          </div>
+        </form>
+      </AnimatedModal>
+
+      {/* Edit User Settings Modal */}
+      <AnimatedModal
+        open={editModalUser !== null}
+        onClose={() => {
+          if (!isSavingEditUser) setEditModalUser(null);
+        }}
+        ariaLabelledBy="edit-user-modal-title"
+        maxWidthClassName="max-w-md"
+      >
+        <form onSubmit={(e) => void handleEditUserSubmit(e)} className="space-y-4 p-4 sm:p-6">
+          <div className="flex items-center justify-between border-b border-zinc-900/[0.06] pb-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-brand-navy text-white">
+                <ShieldCheck className="h-4 w-4 text-brand-goldLight" />
+              </span>
+              <div>
+                <h2
+                  id="edit-user-modal-title"
+                  className="text-base font-extrabold tracking-tight text-zinc-950"
+                >
+                  Edit User Settings
+                </h2>
+                <p className="text-xs text-zinc-500">
+                  {editModalUser?.name || editModalUser?.email || 'User'}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={isSavingEditUser}
+              onClick={() => setEditModalUser(null)}
+              aria-label="Close edit user modal"
+              className="rounded-lg p-1.5 text-zinc-500 hover:bg-zinc-900/[0.06]"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          {editModalError && (
+            <div
+              role="alert"
+              className="rounded-xl border border-rose-200/80 bg-rose-50/85 px-3.5 py-2.5 text-xs text-rose-800"
+            >
+              {editModalError}
+            </div>
+          )}
+
+          {(() => {
+            const isSelfEdit =
+              editModalUser !== null && currentUserId !== null && editModalUser.id === currentUserId;
+            return (
+              <div className="space-y-4">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label
+                      htmlFor="edit-user-role"
+                      className="mb-1 block text-xs font-semibold text-zinc-600"
+                    >
+                      Role
+                    </label>
+                    <select
+                      id="edit-user-role"
+                      value={editRole}
+                      disabled={isSelfEdit}
+                      onChange={(e) => setEditRole(e.target.value as UserRole)}
+                      className="glass-input disabled:opacity-60"
+                    >
+                      {ROLE_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="edit-user-status"
+                      className="mb-1 block text-xs font-semibold text-zinc-600"
+                    >
+                      Account Status
+                    </label>
+                    <select
+                      id="edit-user-status"
+                      value={editStatus}
+                      disabled={isSelfEdit}
+                      onChange={(e) => setEditStatus(e.target.value as AccountStatus)}
+                      className="glass-input disabled:opacity-60"
+                    >
+                      {STATUS_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {editRole === 'INSTRUCTOR' && (
+                  <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/80 px-3.5 py-3 text-xs text-zinc-800">
+                    <input
+                      type="checkbox"
+                      checked={editSponsorCredits}
+                      onChange={(e) => setEditSponsorCredits(e.target.checked)}
+                      className="mt-0.5 h-4 w-4 rounded border-zinc-300 text-brand-navy focus:ring-brand-navy/20"
+                    />
+                    <div>
+                      <div className="font-bold text-zinc-950">Sponsor Student Credits</div>
+                      <div className="mt-0.5 text-[11px] text-zinc-500">
+                        Bill AI evaluations, OCR, and Co-Teacher sessions for approved students to
+                        this instructor&apos;s balance.
+                      </div>
+                    </div>
+                  </label>
+                )}
+
+                <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/80 px-3.5 py-3 text-xs text-zinc-800">
+                  <input
+                    type="checkbox"
+                    checked={editTwoFactorEnabled}
+                    onChange={(e) => setEditTwoFactorEnabled(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-zinc-300 text-brand-navy focus:ring-brand-navy/20"
+                  />
+                  <div>
+                    <div className="font-bold text-zinc-950">
+                      Two-Factor Authentication (2FA) Enabled
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-zinc-500">
+                      Disabling 2FA clears any bound TOTP authenticator and resets the user to
+                      Email OTP so they can sign in and re-enroll.
+                    </div>
+                  </div>
+                </label>
+              </div>
+            );
+          })()}
+
+          <div className="flex flex-wrap justify-end gap-2 pt-2">
+            <button
+              type="button"
+              disabled={isSavingEditUser}
+              onClick={() => setEditModalUser(null)}
+              className="glass-btn-secondary"
+            >
+              Cancel
+            </button>
+            <button type="submit" disabled={isSavingEditUser} className="glass-btn-primary">
+              {isSavingEditUser ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Save className="h-4 w-4" />
+              )}
+              Save Changes
             </button>
           </div>
         </form>

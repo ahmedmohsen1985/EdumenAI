@@ -905,7 +905,9 @@ router.post(
         transcriptionMeta: parsedBody.transcriptionMeta,
         isPreview,
         formData: persistedFormData,
-        ...(parsedBody.integrityLog ? { integrityLog: parsedBody.integrityLog } : {}),
+        ...(resolved.exercise.integrityEnabled !== false && parsedBody.integrityLog
+          ? { integrityLog: parsedBody.integrityLog }
+          : {}),
         includeInternalAiMeta: authorized,
         evaluationResult
       });

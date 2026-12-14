@@ -11,6 +11,7 @@ import {
   dispatchGuardianAndInstructorTelegramReports,
   dispatchStudentTelegramReport,
   hasTeacherTelegramTargets,
+  isTelegramDeliveryEnabled,
   type TelegramApiResult,
   type TelegramAssessmentMeta,
   type TelegramStudentInfo
@@ -140,6 +141,15 @@ export async function dispatchReportToTelegramById(params: {
   const privilegedCtx = await getReportAccessContext(params.reportId, null, true);
 
   if (params.respectTemplateDisable && !privilegedCtx.templateEnableTelegramSend) {
+    return {
+      skipped: true,
+      targets: [],
+      student: null,
+      parent: null
+    };
+  }
+
+  if (!(await isTelegramDeliveryEnabled())) {
     return {
       skipped: true,
       targets: [],

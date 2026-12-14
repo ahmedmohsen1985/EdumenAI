@@ -272,6 +272,8 @@ export interface DynamicOcrResponseData {
 }
 
 export interface TelegramDispatchResult {
+  skipped?: boolean;
+  skipReason?: 'TELEGRAM_DISABLED' | 'TEMPLATE_DISABLED' | null;
   targets: Array<{
     chatId: string;
     ok: boolean;

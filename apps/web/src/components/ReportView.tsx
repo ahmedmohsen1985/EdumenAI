@@ -84,6 +84,13 @@ function buildDispatchStatus(
           'Telegram PDF delivery did not succeed for any configured recipients.'
       };
     }
+    if (result.skipReason === 'TELEGRAM_DISABLED') {
+      return {
+        ok: false,
+        message:
+          'Telegram delivery is disabled or no Bot Token is configured in Admin → Telegram Settings.'
+      };
+    }
     return {
       ok: true,
       message: automatic

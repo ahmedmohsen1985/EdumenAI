@@ -14,7 +14,8 @@ import {
   isTelegramDeliveryEnabled,
   type TelegramApiResult,
   type TelegramAssessmentMeta,
-  type TelegramStudentInfo
+  type TelegramStudentInfo,
+  type TelegramTargetScope
 } from './telegram.service.js';
 
 const AI_SETTLEMENT_POLL_MS = 750;
@@ -127,6 +128,7 @@ function buildAssessmentMeta(report: PersistedReport): TelegramAssessmentMeta {
 
 export interface DispatchReportToTelegramResult {
   skipped?: boolean;
+  skipReason?: 'TELEGRAM_DISABLED' | 'TEMPLATE_DISABLED';
   targets: Array<{ chatId: string; ok: boolean; error?: string }>;
   student: TelegramApiResult | null;
   parent: TelegramApiResult | null;
@@ -143,6 +145,7 @@ export async function dispatchReportToTelegramById(params: {
   if (params.respectTemplateDisable && !privilegedCtx.templateEnableTelegramSend) {
     return {
       skipped: true,
+      skipReason: 'TEMPLATE_DISABLED',
       targets: [],
       student: null,
       parent: null
@@ -152,6 +155,7 @@ export async function dispatchReportToTelegramById(params: {
   if (!(await isTelegramDeliveryEnabled())) {
     return {
       skipped: true,
+      skipReason: 'TELEGRAM_DISABLED',
       targets: [],
       student: null,
       parent: null
@@ -173,20 +177,51 @@ export async function dispatchReportToTelegramById(params: {
   const allowSameParentAndStudentId =
     privilegedCtx.studentRole === 'ADMIN' || privilegedCtx.studentRole === 'INSTRUCTOR';
 
-  const ownerIds: Array<string | null> =
-    privilegedCtx.submissionInstructorIds.length > 0
-      ? Array.from(
-          new Set([
-            ...privilegedCtx.submissionInstructorIds,
-            ...(privilegedCtx.exerciseOwnerId ? [privilegedCtx.exerciseOwnerId] : [])
-          ])
-        )
-      : [privilegedCtx.submissionInstructorId ?? privilegedCtx.exerciseOwnerId ?? null];
-  const ownerId = ownerIds[0] ?? null;
-  const effectiveTargetIds =
+  const exerciseOwnerId = privilegedCtx.exerciseOwnerId ?? null;
+  const submissionInstructorIds = privilegedCtx.submissionInstructorIds;
+  const templateTargetIds = privilegedCtx.templateTelegramTargetIds;
+  const hasExplicitOverride = Boolean(
     params.targetIdsOverride && params.targetIdsOverride.length > 0
-      ? params.targetIdsOverride
-      : privilegedCtx.templateTelegramTargetIds;
+  );
+
+  const targetScopes: TelegramTargetScope[] = [];
+  if (hasExplicitOverride) {
+    targetScopes.push({
+      ownerId: exerciseOwnerId,
+      targetIds: params.targetIdsOverride
+    });
+    if (
+      privilegedCtx.submissionInstructorId &&
+      privilegedCtx.submissionInstructorId !== exerciseOwnerId
+    ) {
+      targetScopes.push({
+        ownerId: privilegedCtx.submissionInstructorId,
+        targetIds: params.targetIdsOverride
+      });
+    }
+    if (exerciseOwnerId === null && submissionInstructorIds.length > 0) {
+      for (const instId of submissionInstructorIds) {
+        targetScopes.push({ ownerId: instId });
+      }
+    }
+  } else if (submissionInstructorIds.length > 0) {
+    for (const instId of submissionInstructorIds) {
+      const instTargetIds =
+        exerciseOwnerId !== null && exerciseOwnerId === instId ? templateTargetIds : undefined;
+      targetScopes.push({ ownerId: instId, targetIds: instTargetIds });
+    }
+    if (exerciseOwnerId !== null && !submissionInstructorIds.includes(exerciseOwnerId)) {
+      targetScopes.push({ ownerId: exerciseOwnerId, targetIds: templateTargetIds });
+    }
+    if (exerciseOwnerId === null && templateTargetIds && templateTargetIds.length > 0) {
+      targetScopes.push({ ownerId: null, targetIds: templateTargetIds });
+    }
+  } else {
+    targetScopes.push({
+      ownerId: exerciseOwnerId,
+      targetIds: templateTargetIds
+    });
+  }
 
   const exerciseTitle = baseReport.exerciseTitle || baseReport.exerciseCode.toUpperCase();
   const assessmentMeta = buildAssessmentMeta(baseReport);
@@ -236,9 +271,8 @@ export async function dispatchReportToTelegramById(params: {
       /^-?\d+$/.test(cleanedParent) &&
       (allowSameParentAndStudentId || cleanedParent !== (studentTelegram?.trim() || ''))
   );
-  const hasInstructorTargets = await hasTeacherTelegramTargets(effectiveTargetIds, {
-    ownerId,
-    ownerIds
+  const hasInstructorTargets = await hasTeacherTelegramTargets(undefined, {
+    targetScopes
   });
 
   const staffAndGuardianPromise = (async (): Promise<{
@@ -288,10 +322,8 @@ export async function dispatchReportToTelegramById(params: {
           }
         : {}),
       integrityReport: settledReport,
-      targetIds: effectiveTargetIds,
       exerciseTitle,
-      ownerId,
-      ownerIds,
+      targetScopes,
       allowSameParentAndStudentId,
       assessmentMeta
     });

@@ -614,7 +614,6 @@ export async function importRLPapersIntoDb(
                 series,
                 subject,
                 sortOrder,
-                isActive: true,
                 ...(savedAudioAssetId ? { audioAssetId: savedAudioAssetId } : {}),
                 ...(audioCues
                   ? { audioCuesJson: audioCues as unknown as Prisma.InputJsonValue }

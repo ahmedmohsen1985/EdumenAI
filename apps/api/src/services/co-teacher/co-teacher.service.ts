@@ -835,6 +835,9 @@ async function persistCoTeacherTask(params: {
   } else if (input.presetSlug) {
     preset = await prisma.coTeacherPreset.findUnique({ where: { slug: input.presetSlug } });
   }
+  if (preset && !preset.isActive && createdByRole !== 'ADMIN') {
+    throw new HttpError(400, 'Selected preset is currently disabled.', 'PRESET_INACTIVE');
+  }
 
   const exerciseType = inferLegacyExerciseType(preset?.slug, input.exerciseType);
   const meta = CO_TEACHER_EXERCISE_META[exerciseType];
@@ -930,21 +933,26 @@ async function persistCoTeacherTask(params: {
   return toTaskView(created, true, allowTeacherFields);
 }
 
-export async function createCoTeacherTask(
-  user: User,
-  input: CreateCoTeacherTaskInput
-): Promise<CoTeacherTaskView> {
-  const cfg = await getCoTeacherAdminConfig();
-  if (!cfg.isEnabled && user.role !== 'ADMIN') {
+function assertWritingCoTeacherEnabled(user: User, cfg: CoTeacherAdminConfigView): void {
+  if (user.role === 'ADMIN') return;
+  if (!cfg.isEnabled) {
     throw new HttpError(403, 'EdumenAI Co-Teacher is currently disabled.', 'CO_TEACHER_DISABLED');
   }
-  if (!cfg.enableWriting && user.role !== 'ADMIN') {
+  if (!cfg.enableWriting) {
     throw new HttpError(
       403,
       'Writing Co-Teacher is currently disabled by the administrator.',
       'WRITING_DISABLED'
     );
   }
+}
+
+export async function createCoTeacherTask(
+  user: User,
+  input: CreateCoTeacherTaskInput
+): Promise<CoTeacherTaskView> {
+  const cfg = await getCoTeacherAdminConfig();
+  assertWritingCoTeacherEnabled(user, cfg);
   if (user.role === 'STUDENT' && !cfg.allowStudentSelfSetup) {
     throw new HttpError(
       403,
@@ -1000,6 +1008,8 @@ export async function getCoTeacherTaskAudioAsset(
   user: User,
   shareCode: string
 ): Promise<{ id: string }> {
+  const cfg = await getCoTeacherAdminConfig();
+  assertWritingCoTeacherEnabled(user, cfg);
   const task = await prisma.coTeacherTask.findUnique({
     where: { shareCode },
     select: {
@@ -1021,6 +1031,8 @@ export async function getCoTeacherTaskByShareCode(
   user: User,
   shareCode: string
 ): Promise<CoTeacherTaskView> {
+  const cfg = await getCoTeacherAdminConfig();
+  assertWritingCoTeacherEnabled(user, cfg);
   const task = await prisma.coTeacherTask.findUnique({
     where: { shareCode },
     include: { owner: { select: { name: true } }, preset: true }
@@ -1062,6 +1074,12 @@ const TASK_LIST_SELECT = {
 } as const;
 
 export async function listStudentAvailableTasks(user: User): Promise<CoTeacherTaskView[]> {
+  if (user.role !== 'ADMIN') {
+    const cfg = await getCoTeacherAdminConfig();
+    if (!cfg.isEnabled || !cfg.enableWriting) {
+      return [];
+    }
+  }
   const instructorIds =
     user.role === 'STUDENT'
       ? (
@@ -1287,7 +1305,8 @@ export async function startOrResumeCoTeacherSession(
     stimulusKind: task.stimulusKind,
     presetInputMode: task.preset?.inputMode ?? null,
     openingPromptOverride: task.preset?.openingPromptOverride ?? null,
-    hasAudioTranscript: Boolean(task.audioTranscript?.trim())
+    hasAudioTranscript: Boolean(task.audioTranscript?.trim()),
+    forbidDescribingImage: task.preset ? task.preset.forbidDescribingImage : true
   });
 
   const { staticSystemPrompt, dynamicSystemContext } = buildCoTeacherSystemPrompt({
@@ -1573,10 +1592,14 @@ async function sendCoTeacherMessageUnlocked(
   if (session.status !== 'ACTIVE') {
     throw new HttpError(400, 'This session is already closed.', 'SESSION_CLOSED');
   }
+  if (user.role !== 'ADMIN' && !cfg.isEnabled) {
+    throw new HttpError(403, 'EdumenAI Co-Teacher is currently disabled.', 'CO_TEACHER_DISABLED');
+  }
   if (session.sessionMode === 'RL_QUESTION') {
     const updatedSession = await sendRLMessage(user, cfg, session, input);
     return { session: updatedSession, autoFinished: false };
   }
+  assertWritingCoTeacherEnabled(user, cfg);
   if (!session.task) {
     throw new HttpError(404, 'Co-Teacher task not found for this session.', 'TASK_NOT_FOUND');
   }
@@ -2017,6 +2040,7 @@ export async function transcribeCoTeacherHandwriting(
   }
 
   const cfg = await getCoTeacherAdminConfig();
+  assertWritingCoTeacherEnabled(user, cfg);
   const session = await prisma.coTeacherSession.findUnique({
     where: { id: sessionId },
     include: { task: { include: { preset: true } } }
@@ -2284,9 +2308,13 @@ async function finishCoTeacherSessionUnlocked(
   if (session.studentId !== user.id && user.role !== 'ADMIN') {
     throw new HttpError(403, 'Only the session owner can finish this session.', 'FORBIDDEN');
   }
+  if (user.role !== 'ADMIN' && !cfg.isEnabled) {
+    throw new HttpError(403, 'EdumenAI Co-Teacher is currently disabled.', 'CO_TEACHER_DISABLED');
+  }
   if (session.sessionMode === 'RL_QUESTION') {
     return finishRLSession(user, cfg, session);
   }
+  assertWritingCoTeacherEnabled(user, cfg);
   if (!session.task) {
     throw new HttpError(404, 'Co-Teacher task not found for this session.', 'TASK_NOT_FOUND');
   }
@@ -2779,6 +2807,30 @@ export async function createCoTeacherExtract(
     text: created.text,
     isActive: created.isActive,
     createdAt: created.createdAt.toISOString()
+  };
+}
+
+export async function updateCoTeacherExtractStatus(
+  id: string,
+  isActive: boolean
+): Promise<CoTeacherExtractView> {
+  const existing = await prisma.coTeacherPastPaperExtract.findUnique({ where: { id } });
+  if (!existing) {
+    throw new HttpError(404, 'Past-paper extract not found.', 'EXTRACT_NOT_FOUND');
+  }
+  const updated = await prisma.coTeacherPastPaperExtract.update({
+    where: { id },
+    data: { isActive }
+  });
+  appCache.del(CO_TEACHER_EXTRACTS_CACHE_KEY);
+  return {
+    id: updated.id,
+    externalKey: updated.externalKey,
+    source: updated.source,
+    topics: normalizeStringArray(updated.topics),
+    text: updated.text,
+    isActive: updated.isActive,
+    createdAt: updated.createdAt.toISOString()
   };
 }
 

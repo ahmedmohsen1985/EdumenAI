@@ -20,6 +20,8 @@ import {
   ChevronRight,
   Copy,
   Edit3,
+  Eye,
+  EyeOff,
   FileCode2,
   Info,
   Layers,
@@ -38,6 +40,7 @@ import {
 import { AdminCoTeacherRLBankPanel } from '../../../components/admin/AdminCoTeacherRLBankPanel';
 import { CoTeacherConfirmModal } from '../../../components/co-teacher/CoTeacherConfirmModal';
 import { CoTeacherTaskBuilderForm } from '../../../components/co-teacher/CoTeacherTaskBuilderForm';
+import { adminFetch } from '../../../lib/admin-auth';
 import {
   createCoTeacherExtractAdmin,
   createCoTeacherPresetAdmin,
@@ -188,6 +191,7 @@ export default function AdminCoTeacherPage(): React.ReactElement {
   const [extTopics, setExtTopics] = useState('');
   const [extText, setExtText] = useState('');
   const [addingExtract, setAddingExtract] = useState(false);
+  const [togglingExtractId, setTogglingExtractId] = useState<string | null>(null);
 
   // Confirm modal state
   const [confirmState, setConfirmState] = useState<ConfirmDialogState>(null);
@@ -455,6 +459,31 @@ export default function AdminCoTeacherPage(): React.ReactElement {
       setError(err instanceof Error ? err.message : 'Failed to add extract.');
     } finally {
       setAddingExtract(false);
+    }
+  };
+
+  const handleToggleExtract = async (ext: CoTeacherExtractView) => {
+    setTogglingExtractId(ext.id);
+    setError(null);
+    setMessage(null);
+    try {
+      const nextActive = !ext.isActive;
+      const res = await adminFetch<{ success?: boolean; data?: CoTeacherExtractView }>(
+        `/api/co-teacher/admin/past-paper-extracts/${encodeURIComponent(ext.id)}`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ isActive: nextActive })
+        }
+      );
+      const updated = res?.data ?? { ...ext, isActive: nextActive };
+      setExtracts((prev) => prev.map((x) => (x.id === ext.id ? updated : x)));
+      setMessage(
+        `Past-paper extract "${ext.source}" is now ${updated.isActive ? 'Active' : 'Hidden'}.`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to toggle extract visibility.');
+    } finally {
+      setTogglingExtractId(null);
     }
   };
 
@@ -1137,20 +1166,40 @@ export default function AdminCoTeacherPage(): React.ReactElement {
                           ))}
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setConfirmState({
-                            kind: 'delete-extract',
-                            id: ext.id,
-                            source: ext.source
-                          })
-                        }
-                        className="rounded-lg p-1.5 text-zinc-400 hover:bg-red-50 hover:text-red-600"
-                        title="Delete extract"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={togglingExtractId === ext.id}
+                          onClick={() => void handleToggleExtract(ext)}
+                          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold transition disabled:opacity-50 ${
+                            ext.isActive
+                              ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
+                              : 'bg-zinc-200 text-zinc-600 hover:bg-zinc-300'
+                          }`}
+                          title="Toggle extract visibility in Co-Teacher prompts"
+                        >
+                          {ext.isActive ? (
+                            <Eye className="h-3 w-3" />
+                          ) : (
+                            <EyeOff className="h-3 w-3" />
+                          )}
+                          {ext.isActive ? 'Active' : 'Hidden'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setConfirmState({
+                              kind: 'delete-extract',
+                              id: ext.id,
+                              source: ext.source
+                            })
+                          }
+                          className="rounded-lg p-1.5 text-zinc-400 hover:bg-red-50 hover:text-red-600"
+                          title="Delete extract"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>

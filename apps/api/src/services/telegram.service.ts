@@ -117,6 +117,19 @@ function escapeTelegramHtml(str: string | null | undefined): string {
     .replace(/>/g, '&gt;');
 }
 
+function formatTelegramUserLink(
+  label: string | null | undefined,
+  telegramId: string | null | undefined,
+  fallbackLabel = 'Unknown'
+): string {
+  const safeLabel = escapeTelegramHtml((label || '').trim() || fallbackLabel);
+  const cleanId = String(telegramId || '').trim();
+  if (/^\d+$/.test(cleanId)) {
+    return `<a href="tg://user?id=${cleanId}">${safeLabel}</a>`;
+  }
+  return safeLabel;
+}
+
 async function resolveBotToken(): Promise<string> {
   const cached = appCache.get<string>('telegram:bot-token');
   if (cached !== undefined) {
@@ -744,6 +757,7 @@ export function buildIntegrityTelegramSummary(
 
 export function formatStudentTelegramNotification(params: {
   studentName: string;
+  studentTelegramId?: string | null;
   exerciseTitle: string;
   evaluation: Partial<MarkingReport>;
   hasPdf: boolean;
@@ -762,7 +776,7 @@ export function formatStudentTelegramNotification(params: {
 
   const lines = [
     `🎓 <b>EdumenAI — Student Assessment Copy</b>`,
-    `👤 <b>Recipient Role:</b> Student (${escapeTelegramHtml(firstName)})`,
+    `👤 <b>Recipient Role:</b> Student (${formatTelegramUserLink(firstName, params.studentTelegramId, 'Student')})`,
     `📘 <b>Exercise:</b> ${safeTitle}${skillTag ? ` (${escapeTelegramHtml(skillTag)})` : ''}`,
     ``
   ];
@@ -812,6 +826,8 @@ export function formatStudentTelegramNotification(params: {
 
 export function formatParentTelegramNotification(params: {
   studentName: string;
+  studentTelegramId?: string | null;
+  parentTelegramId?: string | null;
   className?: string;
   school?: string;
   exerciseTitle: string;
@@ -835,7 +851,7 @@ export function formatParentTelegramNotification(params: {
 
   const lines = [
     `👨‍👩‍👧 <b>EdumenAI — Parent / Guardian Copy</b>`,
-    `👤 <b>Recipient Role:</b> Parent / Guardian (Student: ${escapeTelegramHtml(displayName)})`,
+    `👤 <b>Recipient Role:</b> ${formatTelegramUserLink('Parent / Guardian', params.parentTelegramId, 'Parent / Guardian')} (Student: ${formatTelegramUserLink(displayName, params.studentTelegramId, 'Student')})`,
     `🏫 <b>Group / School:</b> ${escapeTelegramHtml(groupLabel)}`,
     `📘 <b>Exercise:</b> ${safeTitle}${skillTag ? ` (${escapeTelegramHtml(skillTag)})` : ''}`,
     ``
@@ -899,6 +915,8 @@ export function formatInstructorTelegramNotification(params: {
   const { studentInfo } = params;
   const classLabel = studentInfo.className || studentInfo.class || 'General';
   const schoolLabel = studentInfo.school || 'General';
+  const studentTelegramId = studentInfo.telegramId || studentInfo.telegram;
+  const parentTelegramId = studentInfo.parentTelegramId ? String(studentInfo.parentTelegramId).trim() : '';
   const errorCount = Array.isArray(params.evaluation.errors) ? params.evaluation.errors.length : 0;
   const marks = params.evaluation.marks;
   const safeTitle = escapeTelegramHtml(params.exerciseTitle || 'Assessment');
@@ -912,7 +930,12 @@ export function formatInstructorTelegramNotification(params: {
   const lines = [
     `🧑‍🏫 <b>EdumenAI — Instructor Audit Copy</b>`,
     `👤 <b>Recipient Role:</b> Instructor`,
-    `🎓 <b>Student:</b> ${escapeTelegramHtml(studentInfo.name || 'Unknown')} (${escapeTelegramHtml(classLabel)} · ${escapeTelegramHtml(schoolLabel)})`,
+    `🎓 <b>Student:</b> ${formatTelegramUserLink(studentInfo.name, studentTelegramId, 'Unknown')} (${escapeTelegramHtml(classLabel)} · ${escapeTelegramHtml(schoolLabel)})`,
+    ...(/^\d+$/.test(parentTelegramId)
+      ? [
+          `👨‍👩‍👧 <b>Parent / Guardian:</b> ${formatTelegramUserLink('Parent / Guardian', parentTelegramId, 'Parent / Guardian')}`
+        ]
+      : []),
     `📘 <b>Exercise:</b> ${safeTitle}${skillTag ? ` (${escapeTelegramHtml(skillTag)})` : ''}`
   ];
 
@@ -965,6 +988,7 @@ export async function notifyStudent(
 
   const msg = formatStudentTelegramNotification({
     studentName,
+    studentTelegramId: telegramId,
     exerciseTitle,
     evaluation,
     hasPdf: false
@@ -979,6 +1003,7 @@ export async function notifyParent(
   evaluation: Partial<MarkingReport>,
   exerciseTitle = 'Assessment',
   options?: {
+    studentTelegramId?: string | null;
     className?: string;
     school?: string;
     integrityLog?: IntegrityLog | null;
@@ -998,6 +1023,8 @@ export async function notifyParent(
 
   const msg = formatParentTelegramNotification({
     studentName,
+    studentTelegramId: options?.studentTelegramId,
+    parentTelegramId: cleanId,
     className: options?.className,
     school: options?.school,
     exerciseTitle,
@@ -1075,6 +1102,7 @@ export async function dispatchStudentTelegramReport(params: {
 
   const studentCaption = formatStudentTelegramNotification({
     studentName: params.studentInfo.name || 'Student',
+    studentTelegramId: cleanedStudentTelegram,
     exerciseTitle: params.exerciseTitle || 'Assessment',
     evaluation: params.evaluation,
     hasPdf: Boolean(params.pdfBuffer),
@@ -1170,6 +1198,8 @@ export async function dispatchGuardianAndInstructorTelegramReports(params: {
       : null;
     const parentCaption = formatParentTelegramNotification({
       studentName: params.studentInfo.name || 'Student',
+      studentTelegramId: cleanedStudentTelegram || null,
+      parentTelegramId: cleanedParentTelegram,
       className: params.studentInfo.className || params.studentInfo.class,
       school: params.studentInfo.school,
       exerciseTitle,
@@ -1329,11 +1359,18 @@ export async function sendTeacherError(
   }
 
   const safeTitle = escapeTelegramHtml(exerciseTitle || 'Assessment');
+  const studentTelegramId = studentInfo?.telegramId || studentInfo?.telegram;
+  const parentTelegramId = studentInfo?.parentTelegramId
+    ? String(studentInfo.parentTelegramId).trim()
+    : '';
+  const parentLine = /^\d+$/.test(parentTelegramId)
+    ? `\n👨‍👩‍👧 <b>Parent / Guardian:</b> ${formatTelegramUserLink('Parent / Guardian', parentTelegramId, 'Parent / Guardian')}`
+    : '';
   const msg = `
 ⚠️ <b>EdumenAI Error - ${safeTitle}</b>
 👤 <b>Recipient Role:</b> Instructor / Admin
-🎓 <b>Student:</b> ${escapeTelegramHtml(studentInfo?.name || 'Unknown')} (${escapeTelegramHtml(studentInfo?.school || 'General')})
-📱 <b>Telegram:</b> ${escapeTelegramHtml(studentInfo?.telegram || studentInfo?.telegramId || 'N/A')}
+🎓 <b>Student:</b> ${formatTelegramUserLink(studentInfo?.name, studentTelegramId, 'Unknown')} (${escapeTelegramHtml(studentInfo?.school || 'General')})${parentLine}
+📱 <b>Telegram:</b> ${escapeTelegramHtml(studentTelegramId || 'N/A')}
 
 ❌ <b>Error:</b> ${escapeTelegramHtml(errorMessage)}
 `;
@@ -1348,6 +1385,8 @@ export async function sendTeacherError(
 
 export async function sendTeacherAiIntegrityAlert(params: {
   studentName: string;
+  studentTelegramId?: string | null;
+  parentTelegramId?: string | null;
   exerciseTitle: string;
   score: number;
   threshold: number;
@@ -1362,14 +1401,22 @@ export async function sendTeacherAiIntegrityAlert(params: {
   }
 
   const safeTitle = escapeTelegramHtml(params.exerciseTitle || 'Assessment');
-  const safeStudent = escapeTelegramHtml(params.studentName || 'Unknown');
+  const studentLink = formatTelegramUserLink(
+    params.studentName,
+    params.studentTelegramId,
+    'Unknown'
+  );
+  const cleanParentId = String(params.parentTelegramId || '').trim();
+  const parentLine = /^\d+$/.test(cleanParentId)
+    ? `\n👨‍👩‍👧 <b>Parent / Guardian:</b> ${formatTelegramUserLink('Parent / Guardian', cleanParentId, 'Parent / Guardian')}`
+    : '';
   const safeSummary = escapeTelegramHtml(params.summary || '');
   const safeDisclaimer = escapeTelegramHtml(SOW_AI_DETECTION_DISCLAIMER);
 
   const msg = `
 ⚠️ <b>EdumenAI Academic Integrity Alert — ${safeTitle}</b>
 👤 <b>Recipient Role:</b> Instructor
-🎓 <b>Student:</b> ${safeStudent}
+🎓 <b>Student:</b> ${studentLink}${parentLine}
 🧪 <b>Estimated AI Signal:</b> <b>${params.score}%</b> (Alert threshold: ${params.threshold}%)
 🆔 <b>Report ID:</b> <code>${escapeTelegramHtml(params.reportId)}</code>
 
@@ -1416,7 +1463,7 @@ export async function sendLowCreditTelegramAlert(params: {
 
   const msg = `
 ${header}
-👤 <b>Recipient Role:</b> ${roleLabel} (${escapeTelegramHtml(params.userName || 'User')})
+👤 <b>Recipient Role:</b> ${roleLabel} (${formatTelegramUserLink(params.userName, cleanId, 'User')})
 💳 <b>Remaining Credits:</b> <b>${params.balanceAfter}</b> (alert threshold: ${params.lowCreditThreshold})
 
 ${actionLine}

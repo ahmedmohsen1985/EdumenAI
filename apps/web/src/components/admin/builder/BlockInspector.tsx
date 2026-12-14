@@ -1009,11 +1009,18 @@ export function BlockInspector({
                           className="h-3.5 w-3.5 rounded border-zinc-300 text-zinc-900"
                         />
                         <span className="truncate">{target.name}</span>
-                        {target.isDefault && (
-                          <span className="ml-auto text-[10px] font-semibold text-emerald-700">
-                            Default
-                          </span>
-                        )}
+                        <span className="ml-auto flex shrink-0 items-center gap-1">
+                          {!target.isActive && (
+                            <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                              Paused
+                            </span>
+                          )}
+                          {target.isDefault && (
+                            <span className="text-[10px] font-semibold text-emerald-700">
+                              Default
+                            </span>
+                          )}
+                        </span>
                       </label>
                     );
                   })}

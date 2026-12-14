@@ -250,6 +250,8 @@ router.post(
       res.json({
         success: true,
         data: {
+          skipped: Boolean(dispatched.skipped),
+          skipReason: dispatched.skipReason ?? null,
           targets: dispatched.targets,
           student: dispatched.student,
           parent: dispatched.parent

@@ -171,10 +171,56 @@ async function resolveTargetChatIds(
   return ids;
 }
 
+export interface TelegramTargetScope {
+  ownerId: string | null;
+  targetIds?: string[];
+}
+
 async function resolveTargetChatIdsForOwners(
   targetIds?: string[],
-  options?: { ownerId?: string | null; ownerIds?: Array<string | null> }
+  options?: {
+    ownerId?: string | null;
+    ownerIds?: Array<string | null>;
+    targetScopes?: TelegramTargetScope[];
+  }
 ): Promise<string[]> {
+  const rawScopes = options?.targetScopes;
+  if (Array.isArray(rawScopes) && rawScopes.length > 0) {
+    const uniqueScopes: TelegramTargetScope[] = [];
+    const seenScopes = new Set<string>();
+    for (const rawScope of rawScopes) {
+      const normalizedOwnerId = rawScope.ownerId?.trim() || null;
+      const cleanedIds = Array.isArray(rawScope.targetIds)
+        ? Array.from(new Set(rawScope.targetIds.map((id) => id.trim()).filter(Boolean)))
+        : undefined;
+      const normalizedIds = cleanedIds && cleanedIds.length > 0 ? cleanedIds : undefined;
+      const scopeKey = `${normalizedOwnerId ?? 'platform'}:${
+        normalizedIds ? [...normalizedIds].sort().join(',') : ''
+      }`;
+      if (seenScopes.has(scopeKey)) continue;
+      seenScopes.add(scopeKey);
+      uniqueScopes.push({
+        ownerId: normalizedOwnerId,
+        targetIds: normalizedIds
+      });
+    }
+
+    const perScopeResults = await Promise.all(
+      uniqueScopes.map((scope) => resolveTargetChatIds(scope.targetIds, { ownerId: scope.ownerId }))
+    );
+
+    const dedupedChatIds: string[] = [];
+    const seenChatIds = new Set<string>();
+    for (const chatIds of perScopeResults) {
+      for (const chatId of chatIds) {
+        if (!chatId || seenChatIds.has(chatId)) continue;
+        seenChatIds.add(chatId);
+        dedupedChatIds.push(chatId);
+      }
+    }
+    return dedupedChatIds;
+  }
+
   const rawOwnerIds = options?.ownerIds;
   if (Array.isArray(rawOwnerIds) && rawOwnerIds.length > 0) {
     const uniqueOwners: Array<string | null> = [];
@@ -627,7 +673,11 @@ function clampPlainText(str: string | null | undefined, maxLen: number): string 
 
 export async function hasTeacherTelegramTargets(
   targetIds?: string[],
-  options?: { ownerId?: string | null; ownerIds?: Array<string | null> }
+  options?: {
+    ownerId?: string | null;
+    ownerIds?: Array<string | null>;
+    targetScopes?: TelegramTargetScope[];
+  }
 ): Promise<boolean> {
   const resolved = await resolveTargetChatIdsForOwners(targetIds, options);
   return resolved.length > 0;
@@ -1053,6 +1103,7 @@ export async function dispatchGuardianAndInstructorTelegramReports(params: {
   exerciseTitle?: string;
   ownerId?: string | null;
   ownerIds?: Array<string | null>;
+  targetScopes?: TelegramTargetScope[];
   allowSameParentAndStudentId?: boolean;
   assessmentMeta?: TelegramAssessmentMeta;
 }): Promise<{
@@ -1065,7 +1116,8 @@ export async function dispatchGuardianAndInstructorTelegramReports(params: {
 
   const resolvedTargets = await resolveTargetChatIdsForOwners(params.targetIds, {
     ownerId: params.ownerId,
-    ownerIds: params.ownerIds
+    ownerIds: params.ownerIds,
+    targetScopes: params.targetScopes
   });
   if (resolvedTargets.length > 0) {
     const instructorIntegritySummary = params.integrityReport

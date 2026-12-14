@@ -7,6 +7,7 @@
   ChangePasswordRequest,
   CreateUserAdminRequest,
   CreditTransactionView,
+  EnrollmentStatus,
   EnrollmentView,
   MyCreditsPayload,
   NotificationView,
@@ -669,9 +670,37 @@ export async function changeMyPassword(payload: ChangePasswordRequest): Promise<
   });
 }
 
+export interface PaginatedEnrollmentsPayload {
+  items: EnrollmentView[];
+  total: number;
+  limit: number;
+  offset: number;
+  counts: {
+    pending: number;
+    approved: number;
+    rejected: number;
+  };
+}
+
 export async function fetchMyEnrollments(): Promise<EnrollmentView[]> {
   const res = await apiFetch<unknown>('/api/enrollments/my');
   return unwrapData<EnrollmentView[]>(res);
+}
+
+export async function fetchMyEnrollmentsPaginated(params: {
+  status?: EnrollmentStatus;
+  search?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<PaginatedEnrollmentsPayload> {
+  const searchParams = new URLSearchParams();
+  searchParams.set('paginated', 'true');
+  if (params.status) searchParams.set('status', params.status);
+  if (params.search && params.search.trim()) searchParams.set('search', params.search.trim());
+  if (params.limit !== undefined) searchParams.set('limit', String(params.limit));
+  if (params.offset !== undefined) searchParams.set('offset', String(params.offset));
+  const res = await apiFetch<unknown>(`/api/enrollments/my?${searchParams.toString()}`);
+  return unwrapData<PaginatedEnrollmentsPayload>(res);
 }
 
 export async function requestEnrollment(

@@ -66,6 +66,25 @@ function mapEnrollmentWithStudent(row: EnrollmentWithStudent): EnrollmentView {
   };
 }
 
+export interface ListMyEnrollmentsPaginatedParams {
+  status?: 'PENDING' | 'APPROVED' | 'REJECTED';
+  search?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface PaginatedEnrollmentsResult {
+  items: EnrollmentView[];
+  total: number;
+  limit: number;
+  offset: number;
+  counts: {
+    pending: number;
+    approved: number;
+    rejected: number;
+  };
+}
+
 export async function listMyEnrollments(user: User): Promise<EnrollmentView[]> {
   if (user.role === 'STUDENT') {
     const rows = await prisma.studentInstructor.findMany({
@@ -86,6 +105,143 @@ export async function listMyEnrollments(user: User): Promise<EnrollmentView[]> {
     orderBy: [{ status: 'asc' }, { requestedAt: 'desc' }]
   });
   return rows.map(mapEnrollmentWithStudent);
+}
+
+export async function listMyEnrollmentsPaginated(
+  user: User,
+  params: ListMyEnrollmentsPaginatedParams
+): Promise<PaginatedEnrollmentsResult> {
+  const limitRaw = Number(params.limit);
+  const limit = Number.isFinite(limitRaw)
+    ? Math.min(100, Math.max(1, Math.trunc(limitRaw)))
+    : 20;
+  const offsetRaw = Number(params.offset);
+  const offset = Number.isFinite(offsetRaw) ? Math.max(0, Math.trunc(offsetRaw)) : 0;
+  const trimmedSearch = params.search?.trim() || '';
+
+  if (user.role === 'STUDENT') {
+    const baseWhere: Prisma.StudentInstructorWhereInput = { studentId: user.id };
+    const where: Prisma.StudentInstructorWhereInput = {
+      ...baseWhere,
+      ...(params.status ? { status: params.status } : {}),
+      ...(trimmedSearch
+        ? {
+            OR: [
+              { note: { contains: trimmedSearch, mode: 'insensitive' } },
+              {
+                instructor: {
+                  OR: [
+                    { name: { contains: trimmedSearch, mode: 'insensitive' } },
+                    { school: { contains: trimmedSearch, mode: 'insensitive' } }
+                  ]
+                }
+              }
+            ]
+          }
+        : {})
+    };
+    const orderBy: Prisma.StudentInstructorOrderByWithRelationInput[] =
+      params.status === 'PENDING'
+        ? [{ requestedAt: 'desc' }]
+        : params.status === 'APPROVED'
+          ? [{ respondedAt: 'desc' }, { requestedAt: 'desc' }]
+          : [{ status: 'asc' }, { requestedAt: 'desc' }];
+
+    const [rows, total, grouped] = await Promise.all([
+      prisma.studentInstructor.findMany({
+        where,
+        include: { instructor: { select: INSTRUCTOR_PUBLIC_SELECT } },
+        orderBy,
+        take: limit,
+        skip: offset
+      }),
+      prisma.studentInstructor.count({ where }),
+      prisma.studentInstructor.groupBy({
+        by: ['status'],
+        where: baseWhere,
+        _count: { _all: true }
+      })
+    ]);
+
+    const counts = { pending: 0, approved: 0, rejected: 0 };
+    for (const g of grouped) {
+      if (g.status === 'PENDING') counts.pending = g._count._all;
+      else if (g.status === 'APPROVED') counts.approved = g._count._all;
+      else if (g.status === 'REJECTED') counts.rejected = g._count._all;
+    }
+
+    return {
+      items: rows.map(mapEnrollmentWithInstructor),
+      total,
+      limit,
+      offset,
+      counts
+    };
+  }
+
+  const baseWhere: Prisma.StudentInstructorWhereInput = { instructorId: user.id };
+  const where: Prisma.StudentInstructorWhereInput = {
+    ...baseWhere,
+    ...(params.status ? { status: params.status } : {}),
+    ...(trimmedSearch
+      ? {
+          OR: [
+            { note: { contains: trimmedSearch, mode: 'insensitive' } },
+            {
+              student: {
+                OR: [
+                  { name: { contains: trimmedSearch, mode: 'insensitive' } },
+                  { email: { contains: trimmedSearch, mode: 'insensitive' } },
+                  { school: { contains: trimmedSearch, mode: 'insensitive' } },
+                  { className: { contains: trimmedSearch, mode: 'insensitive' } },
+                  { phone: { contains: trimmedSearch, mode: 'insensitive' } },
+                  { telegramId: { contains: trimmedSearch, mode: 'insensitive' } },
+                  { parentPhone: { contains: trimmedSearch, mode: 'insensitive' } },
+                  { parentTelegramId: { contains: trimmedSearch, mode: 'insensitive' } }
+                ]
+              }
+            }
+          ]
+        }
+      : {})
+  };
+  const orderBy: Prisma.StudentInstructorOrderByWithRelationInput[] =
+    params.status === 'PENDING'
+      ? [{ requestedAt: 'desc' }]
+      : params.status === 'APPROVED'
+        ? [{ respondedAt: 'desc' }, { requestedAt: 'desc' }]
+        : [{ status: 'asc' }, { requestedAt: 'desc' }];
+
+  const [rows, total, grouped] = await Promise.all([
+    prisma.studentInstructor.findMany({
+      where,
+      include: { student: { select: STUDENT_ROSTER_SELECT } },
+      orderBy,
+      take: limit,
+      skip: offset
+    }),
+    prisma.studentInstructor.count({ where }),
+    prisma.studentInstructor.groupBy({
+      by: ['status'],
+      where: baseWhere,
+      _count: { _all: true }
+    })
+  ]);
+
+  const counts = { pending: 0, approved: 0, rejected: 0 };
+  for (const g of grouped) {
+    if (g.status === 'PENDING') counts.pending = g._count._all;
+    else if (g.status === 'APPROVED') counts.approved = g._count._all;
+    else if (g.status === 'REJECTED') counts.rejected = g._count._all;
+  }
+
+  return {
+    items: rows.map(mapEnrollmentWithStudent),
+    total,
+    limit,
+    offset,
+    counts
+  };
 }
 
 export async function requestInstructorEnrollment(

@@ -60,9 +60,13 @@ export interface TelegramStudentInfo {
   school?: string;
   className?: string;
   class?: string;
+  phone?: string;
+  parentPhone?: string;
   telegram?: string;
   telegramId?: string;
   parentTelegramId?: string;
+  studentContactUrl?: string;
+  parentContactUrl?: string;
 }
 
 export interface TelegramAssessmentMeta {
@@ -117,15 +121,120 @@ function escapeTelegramHtml(str: string | null | undefined): string {
     .replace(/>/g, '&gt;');
 }
 
+const TELEGRAM_CHAT_LOOKUP_KNOWN_TTL_MS = 10 * 60 * 1000;
+const TELEGRAM_CHAT_LOOKUP_UNKNOWN_TTL_MS = 2 * 60 * 1000;
+
+function buildTelegramPhoneUrl(rawPhone: string | null | undefined): string | null {
+  const cleaned = String(rawPhone || '')
+    .trim()
+    .replace(/[\s\-().]+/g, '');
+  if (!cleaned) return null;
+  if (/^\+\d{8,15}$/.test(cleaned)) {
+    return `https://t.me/${cleaned}`;
+  }
+  if (/^00\d{8,15}$/.test(cleaned)) {
+    return `https://t.me/+${cleaned.slice(2)}`;
+  }
+  if (/^01[0125]\d{8}$/.test(cleaned)) {
+    return `https://t.me/+2${cleaned}`;
+  }
+  return null;
+}
+
+function extractDirectTelegramUrl(rawId: string | null | undefined): string | null {
+  const trimmed = String(rawId || '').trim();
+  if (!trimmed) return null;
+  const atMatch = trimmed.match(/^@([A-Za-z0-9_]{3,64})$/);
+  if (atMatch) {
+    return `https://t.me/${atMatch[1]}`;
+  }
+  const urlMatch = trimmed.match(/^(?:https?:\/\/)?(?:t\.me|telegram\.me)\/([A-Za-z0-9_]{3,64})\/?$/i);
+  if (urlMatch) {
+    return `https://t.me/${urlMatch[1]}`;
+  }
+  return null;
+}
+
+async function lookupTelegramUserChat(
+  numericUserId: string
+): Promise<{ known: boolean; username: string | null }> {
+  const cacheKey = `telegram:user-chat:${numericUserId}`;
+  const cached = appCache.get<{ known: boolean; username: string | null }>(cacheKey);
+  if (cached !== undefined) {
+    return cached;
+  }
+
+  const token = await resolveBotToken();
+  if (!token) {
+    return { known: false, username: null };
+  }
+
+  try {
+    const res = await fetch(
+      `https://api.telegram.org/bot${token}/getChat?chat_id=${encodeURIComponent(numericUserId)}`,
+      { signal: AbortSignal.timeout(4000) }
+    );
+    const data = (await res.json()) as {
+      ok?: boolean;
+      result?: { username?: unknown };
+    };
+    if (res.ok && data.ok === true) {
+      const rawUsername =
+        typeof data.result?.username === 'string' ? data.result.username.trim() : '';
+      const username = /^[A-Za-z0-9_]{3,64}$/.test(rawUsername) ? rawUsername : null;
+      const entry = { known: true, username };
+      appCache.set(cacheKey, entry, TELEGRAM_CHAT_LOOKUP_KNOWN_TTL_MS);
+      return entry;
+    }
+
+    const entry = { known: false, username: null };
+    appCache.set(cacheKey, entry, TELEGRAM_CHAT_LOOKUP_UNKNOWN_TTL_MS);
+    return entry;
+  } catch {
+    return { known: false, username: null };
+  }
+}
+
+export async function resolveTelegramContactUrl(params: {
+  telegramId?: string | null;
+  phone?: string | null;
+}): Promise<string | null> {
+  const direct = extractDirectTelegramUrl(params.telegramId);
+  if (direct) return direct;
+
+  const phoneUrl = buildTelegramPhoneUrl(params.phone);
+  const cleanId = String(params.telegramId || '').trim();
+  if (/^\d+$/.test(cleanId)) {
+    const chat = await lookupTelegramUserChat(cleanId);
+    if (chat.username) {
+      return `https://t.me/${chat.username}`;
+    }
+    if (chat.known) {
+      return `tg://user?id=${cleanId}`;
+    }
+    if (phoneUrl) {
+      return phoneUrl;
+    }
+    return `tg://user?id=${cleanId}`;
+  }
+
+  return phoneUrl;
+}
+
 function formatTelegramUserLink(
   label: string | null | undefined,
   telegramId: string | null | undefined,
-  fallbackLabel = 'Unknown'
+  fallbackLabel = 'Unknown',
+  contactUrl?: string | null
 ): string {
   const safeLabel = escapeTelegramHtml((label || '').trim() || fallbackLabel);
   const cleanId = String(telegramId || '').trim();
-  if (/^\d+$/.test(cleanId)) {
-    return `<a href="tg://user?id=${cleanId}">${safeLabel}</a>`;
+  const href =
+    (contactUrl && contactUrl.trim()) ||
+    extractDirectTelegramUrl(cleanId) ||
+    (/^\d+$/.test(cleanId) ? `tg://user?id=${cleanId}` : null);
+  if (href) {
+    return `<a href="${escapeTelegramHtml(href)}">${safeLabel}</a>`;
   }
   return safeLabel;
 }
@@ -758,6 +867,7 @@ export function buildIntegrityTelegramSummary(
 export function formatStudentTelegramNotification(params: {
   studentName: string;
   studentTelegramId?: string | null;
+  studentContactUrl?: string | null;
   exerciseTitle: string;
   evaluation: Partial<MarkingReport>;
   hasPdf: boolean;
@@ -776,7 +886,7 @@ export function formatStudentTelegramNotification(params: {
 
   const lines = [
     `🎓 <b>EdumenAI — Student Assessment Copy</b>`,
-    `👤 <b>Recipient Role:</b> Student (${formatTelegramUserLink(firstName, params.studentTelegramId, 'Student')})`,
+    `👤 <b>Recipient Role:</b> Student (${formatTelegramUserLink(firstName, params.studentTelegramId, 'Student', params.studentContactUrl)})`,
     `📘 <b>Exercise:</b> ${safeTitle}${skillTag ? ` (${escapeTelegramHtml(skillTag)})` : ''}`,
     ``
   ];
@@ -827,7 +937,9 @@ export function formatStudentTelegramNotification(params: {
 export function formatParentTelegramNotification(params: {
   studentName: string;
   studentTelegramId?: string | null;
+  studentContactUrl?: string | null;
   parentTelegramId?: string | null;
+  parentContactUrl?: string | null;
   className?: string;
   school?: string;
   exerciseTitle: string;
@@ -851,7 +963,7 @@ export function formatParentTelegramNotification(params: {
 
   const lines = [
     `👨‍👩‍👧 <b>EdumenAI — Parent / Guardian Copy</b>`,
-    `👤 <b>Recipient Role:</b> ${formatTelegramUserLink('Parent / Guardian', params.parentTelegramId, 'Parent / Guardian')} (Student: ${formatTelegramUserLink(displayName, params.studentTelegramId, 'Student')})`,
+    `👤 <b>Recipient Role:</b> ${formatTelegramUserLink('Parent / Guardian', params.parentTelegramId, 'Parent / Guardian', params.parentContactUrl)} (Student: ${formatTelegramUserLink(displayName, params.studentTelegramId, 'Student', params.studentContactUrl)})`,
     `🏫 <b>Group / School:</b> ${escapeTelegramHtml(groupLabel)}`,
     `📘 <b>Exercise:</b> ${safeTitle}${skillTag ? ` (${escapeTelegramHtml(skillTag)})` : ''}`,
     ``
@@ -917,6 +1029,12 @@ export function formatInstructorTelegramNotification(params: {
   const schoolLabel = studentInfo.school || 'General';
   const studentTelegramId = studentInfo.telegramId || studentInfo.telegram;
   const parentTelegramId = studentInfo.parentTelegramId ? String(studentInfo.parentTelegramId).trim() : '';
+  const parentHref =
+    (studentInfo.parentContactUrl && studentInfo.parentContactUrl.trim()) ||
+    extractDirectTelegramUrl(parentTelegramId) ||
+    (/^\d+$/.test(parentTelegramId)
+      ? `tg://user?id=${parentTelegramId}`
+      : buildTelegramPhoneUrl(studentInfo.parentPhone));
   const errorCount = Array.isArray(params.evaluation.errors) ? params.evaluation.errors.length : 0;
   const marks = params.evaluation.marks;
   const safeTitle = escapeTelegramHtml(params.exerciseTitle || 'Assessment');
@@ -930,10 +1048,10 @@ export function formatInstructorTelegramNotification(params: {
   const lines = [
     `🧑‍🏫 <b>EdumenAI — Instructor Audit Copy</b>`,
     `👤 <b>Recipient Role:</b> Instructor`,
-    `🎓 <b>Student:</b> ${formatTelegramUserLink(studentInfo.name, studentTelegramId, 'Unknown')} (${escapeTelegramHtml(classLabel)} · ${escapeTelegramHtml(schoolLabel)})`,
-    ...(/^\d+$/.test(parentTelegramId)
+    `🎓 <b>Student:</b> ${formatTelegramUserLink(studentInfo.name, studentTelegramId, 'Unknown', studentInfo.studentContactUrl)} (${escapeTelegramHtml(classLabel)} · ${escapeTelegramHtml(schoolLabel)})`,
+    ...(parentHref
       ? [
-          `👨‍👩‍👧 <b>Parent / Guardian:</b> ${formatTelegramUserLink('Parent / Guardian', parentTelegramId, 'Parent / Guardian')}`
+          `👨‍👩‍👧 <b>Parent / Guardian:</b> ${formatTelegramUserLink('Parent / Guardian', parentTelegramId, 'Parent / Guardian', parentHref)}`
         ]
       : []),
     `📘 <b>Exercise:</b> ${safeTitle}${skillTag ? ` (${escapeTelegramHtml(skillTag)})` : ''}`
@@ -986,9 +1104,11 @@ export async function notifyStudent(
 ): Promise<TelegramApiResult | null> {
   if (!telegramId) return null;
 
+  const studentContactUrl = await resolveTelegramContactUrl({ telegramId });
   const msg = formatStudentTelegramNotification({
     studentName,
     studentTelegramId: telegramId,
+    studentContactUrl,
     exerciseTitle,
     evaluation,
     hasPdf: false
@@ -1021,10 +1141,19 @@ export async function notifyParent(
       )
     : null;
 
+  const [studentContactUrl, parentContactUrl] = await Promise.all([
+    options?.studentTelegramId
+      ? resolveTelegramContactUrl({ telegramId: options.studentTelegramId })
+      : Promise.resolve(null),
+    resolveTelegramContactUrl({ telegramId: cleanId })
+  ]);
+
   const msg = formatParentTelegramNotification({
     studentName,
     studentTelegramId: options?.studentTelegramId,
+    studentContactUrl,
     parentTelegramId: cleanId,
+    parentContactUrl,
     className: options?.className,
     school: options?.school,
     exerciseTitle,
@@ -1069,8 +1198,23 @@ export async function sendTeacherAudit(
     ? buildIntegrityTelegramSummary({ integrityLog, aiDetection: null }, 'instructor')
     : null;
 
+  const [studentContactUrl, parentContactUrl] = await Promise.all([
+    resolveTelegramContactUrl({
+      telegramId: studentInfo.telegramId || studentInfo.telegram,
+      phone: studentInfo.phone
+    }),
+    resolveTelegramContactUrl({
+      telegramId: studentInfo.parentTelegramId,
+      phone: studentInfo.parentPhone
+    })
+  ]);
+
   const auditMsg = formatInstructorTelegramNotification({
-    studentInfo,
+    studentInfo: {
+      ...studentInfo,
+      ...(studentContactUrl ? { studentContactUrl } : {}),
+      ...(parentContactUrl ? { parentContactUrl } : {})
+    },
     exerciseTitle,
     evaluation,
     integritySummary,
@@ -1100,9 +1244,14 @@ export async function dispatchStudentTelegramReport(params: {
     return null;
   }
 
+  const studentContactUrl = await resolveTelegramContactUrl({
+    telegramId: cleanedStudentTelegram
+  });
+
   const studentCaption = formatStudentTelegramNotification({
     studentName: params.studentInfo.name || 'Student',
     studentTelegramId: cleanedStudentTelegram,
+    studentContactUrl,
     exerciseTitle: params.exerciseTitle || 'Assessment',
     evaluation: params.evaluation,
     hasPdf: Boolean(params.pdfBuffer),
@@ -1147,12 +1296,34 @@ export async function dispatchGuardianAndInstructorTelegramReports(params: {
     ownerIds: params.ownerIds,
     targetScopes: params.targetScopes
   });
+
+  const rawStudentTelegram = params.studentInfo.telegramId || params.studentInfo.telegram;
+  const cleanedStudentTelegram = rawStudentTelegram ? String(rawStudentTelegram).trim() : '';
+  const cleanedParentTelegram = params.studentInfo.parentTelegramId
+    ? String(params.studentInfo.parentTelegramId).trim()
+    : '';
+
+  const [studentContactUrl, parentContactUrl] = await Promise.all([
+    resolveTelegramContactUrl({
+      telegramId: cleanedStudentTelegram || null,
+      phone: params.studentInfo.phone
+    }),
+    resolveTelegramContactUrl({
+      telegramId: cleanedParentTelegram || null,
+      phone: params.studentInfo.parentPhone
+    })
+  ]);
+
   if (resolvedTargets.length > 0) {
     const instructorIntegritySummary = params.integrityReport
       ? buildIntegrityTelegramSummary(params.integrityReport, 'instructor')
       : null;
     const teacherCaption = formatInstructorTelegramNotification({
-      studentInfo: params.studentInfo,
+      studentInfo: {
+        ...params.studentInfo,
+        ...(studentContactUrl ? { studentContactUrl } : {}),
+        ...(parentContactUrl ? { parentContactUrl } : {})
+      },
       exerciseTitle,
       evaluation: params.evaluation,
       integritySummary: instructorIntegritySummary,
@@ -1182,12 +1353,6 @@ export async function dispatchGuardianAndInstructorTelegramReports(params: {
     );
   }
 
-  const rawStudentTelegram = params.studentInfo.telegramId || params.studentInfo.telegram;
-  const cleanedStudentTelegram = rawStudentTelegram ? String(rawStudentTelegram).trim() : '';
-  const cleanedParentTelegram = params.studentInfo.parentTelegramId
-    ? String(params.studentInfo.parentTelegramId).trim()
-    : '';
-
   if (
     cleanedParentTelegram &&
     /^-?\d+$/.test(cleanedParentTelegram) &&
@@ -1199,7 +1364,9 @@ export async function dispatchGuardianAndInstructorTelegramReports(params: {
     const parentCaption = formatParentTelegramNotification({
       studentName: params.studentInfo.name || 'Student',
       studentTelegramId: cleanedStudentTelegram || null,
+      studentContactUrl,
       parentTelegramId: cleanedParentTelegram,
+      parentContactUrl,
       className: params.studentInfo.className || params.studentInfo.class,
       school: params.studentInfo.school,
       exerciseTitle,
@@ -1363,13 +1530,23 @@ export async function sendTeacherError(
   const parentTelegramId = studentInfo?.parentTelegramId
     ? String(studentInfo.parentTelegramId).trim()
     : '';
-  const parentLine = /^\d+$/.test(parentTelegramId)
-    ? `\n👨‍👩‍👧 <b>Parent / Guardian:</b> ${formatTelegramUserLink('Parent / Guardian', parentTelegramId, 'Parent / Guardian')}`
+  const [studentContactUrl, parentContactUrl] = await Promise.all([
+    resolveTelegramContactUrl({
+      telegramId: studentTelegramId,
+      phone: studentInfo?.phone
+    }),
+    resolveTelegramContactUrl({
+      telegramId: parentTelegramId,
+      phone: studentInfo?.parentPhone
+    })
+  ]);
+  const parentLine = parentContactUrl
+    ? `\n👨‍👩‍👧 <b>Parent / Guardian:</b> ${formatTelegramUserLink('Parent / Guardian', parentTelegramId, 'Parent / Guardian', parentContactUrl)}`
     : '';
   const msg = `
 ⚠️ <b>EdumenAI Error - ${safeTitle}</b>
 👤 <b>Recipient Role:</b> Instructor / Admin
-🎓 <b>Student:</b> ${formatTelegramUserLink(studentInfo?.name, studentTelegramId, 'Unknown')} (${escapeTelegramHtml(studentInfo?.school || 'General')})${parentLine}
+🎓 <b>Student:</b> ${formatTelegramUserLink(studentInfo?.name, studentTelegramId, 'Unknown', studentContactUrl)} (${escapeTelegramHtml(studentInfo?.school || 'General')})${parentLine}
 📱 <b>Telegram:</b> ${escapeTelegramHtml(studentTelegramId || 'N/A')}
 
 ❌ <b>Error:</b> ${escapeTelegramHtml(errorMessage)}
@@ -1386,7 +1563,9 @@ export async function sendTeacherError(
 export async function sendTeacherAiIntegrityAlert(params: {
   studentName: string;
   studentTelegramId?: string | null;
+  studentPhone?: string | null;
   parentTelegramId?: string | null;
+  parentPhone?: string | null;
   exerciseTitle: string;
   score: number;
   threshold: number;
@@ -1400,15 +1579,26 @@ export async function sendTeacherAiIntegrityAlert(params: {
     return null;
   }
 
+  const [studentContactUrl, parentContactUrl] = await Promise.all([
+    resolveTelegramContactUrl({
+      telegramId: params.studentTelegramId,
+      phone: params.studentPhone
+    }),
+    resolveTelegramContactUrl({
+      telegramId: params.parentTelegramId,
+      phone: params.parentPhone
+    })
+  ]);
+
   const safeTitle = escapeTelegramHtml(params.exerciseTitle || 'Assessment');
   const studentLink = formatTelegramUserLink(
     params.studentName,
     params.studentTelegramId,
-    'Unknown'
+    'Unknown',
+    studentContactUrl
   );
-  const cleanParentId = String(params.parentTelegramId || '').trim();
-  const parentLine = /^\d+$/.test(cleanParentId)
-    ? `\n👨‍👩‍👧 <b>Parent / Guardian:</b> ${formatTelegramUserLink('Parent / Guardian', cleanParentId, 'Parent / Guardian')}`
+  const parentLine = parentContactUrl
+    ? `\n👨‍👩‍👧 <b>Parent / Guardian:</b> ${formatTelegramUserLink('Parent / Guardian', params.parentTelegramId, 'Parent / Guardian', parentContactUrl)}`
     : '';
   const safeSummary = escapeTelegramHtml(params.summary || '');
   const safeDisclaimer = escapeTelegramHtml(SOW_AI_DETECTION_DISCLAIMER);
@@ -1461,9 +1651,11 @@ export async function sendLowCreditTelegramAlert(params: {
         : 'Please contact a platform administrator to top up your credits to avoid interruptions.'
       : 'Please contact your instructor or platform administrator to top up your credits to avoid interruptions.';
 
+  const userContactUrl = await resolveTelegramContactUrl({ telegramId: cleanId });
+
   const msg = `
 ${header}
-👤 <b>Recipient Role:</b> ${roleLabel} (${formatTelegramUserLink(params.userName, cleanId, 'User')})
+👤 <b>Recipient Role:</b> ${roleLabel} (${formatTelegramUserLink(params.userName, cleanId, 'User', userContactUrl)})
 💳 <b>Remaining Credits:</b> <b>${params.balanceAfter}</b> (alert threshold: ${params.lowCreditThreshold})
 
 ${actionLine}

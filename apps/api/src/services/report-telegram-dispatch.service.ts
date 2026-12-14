@@ -174,6 +174,8 @@ export async function dispatchReportToTelegramById(params: {
   const studentTelegram =
     params.studentTelegramOverride?.trim() || privilegedCtx.studentTelegramId?.trim() || undefined;
   const parentTelegramId = privilegedCtx.parentTelegramId?.trim() || undefined;
+  const studentPhone = privilegedCtx.studentPhone?.trim() || undefined;
+  const parentPhone = privilegedCtx.parentPhone?.trim() || undefined;
   const allowSameParentAndStudentId =
     privilegedCtx.studentRole === 'ADMIN' || privilegedCtx.studentRole === 'INSTRUCTOR';
 
@@ -230,6 +232,8 @@ export async function dispatchReportToTelegramById(params: {
     name: baseReport.studentName,
     ...(baseReport.studentClass ? { className: baseReport.studentClass } : {}),
     ...(baseReport.studentSchool ? { school: baseReport.studentSchool } : {}),
+    ...(studentPhone ? { phone: studentPhone } : {}),
+    ...(parentPhone ? { parentPhone } : {}),
     ...(studentTelegram ? { telegram: studentTelegram } : {}),
     ...(parentTelegramId ? { parentTelegramId } : {})
   };

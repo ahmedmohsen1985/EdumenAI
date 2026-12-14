@@ -8,6 +8,8 @@ import {
   UpsertUniversalPromptExerciseSchema,
   type CustomMarkSchemeSummary,
   type PaperGraderAssignedInstructor,
+  type PaperGraderIntegrityConfig,
+  type PaperGraderIntegrityItem,
   type PaperGraderSkillVisibility,
   type PaperGraderVisibilitySummary,
   type ReadingMarkSchemeSection,
@@ -23,6 +25,7 @@ import { AiServiceError, invokeAiModel } from '../ai-gateway/index.js';
 import { appCache } from '../lib/cache.js';
 import { logger } from '../lib/logger.js';
 import { prisma, TX_OPTIONS } from '../lib/prisma.js';
+import { getIntegrityConfig } from './ai-detector.service.js';
 import { checkCreditEligibility, deductCreditsForAiUsage } from './credits.service.js';
 import { HttpError } from './exercise.service.js';
 import { createNotification } from './notification.service.js';
@@ -1054,6 +1057,10 @@ type UniversalSeedResult = {
 let cachedSeedResult: UniversalSeedResult | null = null;
 let pendingSeedPromise: Promise<UniversalSeedResult> | null = null;
 
+export function clearUniversalSeedCache(): void {
+  cachedSeedResult = null;
+}
+
 /**
  * Idempotently ensure Writing/Reading/Listening system exercises, official Universal Prompt slots,
  * and the official June 2026 Reading Mark Scheme are ready in PostgreSQL.
@@ -1755,13 +1762,67 @@ export async function setAdminPaperGraderVisibility(
   };
 }
 
+export async function getPaperGraderIntegrityConfig(): Promise<PaperGraderIntegrityConfig> {
+  const [seeded, integrityCfg] = await Promise.all([
+    ensureUniversalPaperSeeded(),
+    getIntegrityConfig()
+  ]);
+
+  return {
+    globalAiDetectorEnabled: integrityCfg.aiDetectorEnabled,
+    items: [
+      {
+        skill: 'WRITING',
+        code: seeded.writingExercise.code,
+        title: seeded.writingExercise.title,
+        integrityEnabled: seeded.writingExercise.integrityEnabled
+      },
+      {
+        skill: 'READING',
+        code: seeded.readingExercise.code,
+        title: seeded.readingExercise.title,
+        integrityEnabled: seeded.readingExercise.integrityEnabled
+      },
+      {
+        skill: 'LISTENING',
+        code: seeded.listeningExercise.code,
+        title: seeded.listeningExercise.title,
+        integrityEnabled: seeded.listeningExercise.integrityEnabled
+      }
+    ]
+  };
+}
+
+export async function setPaperGraderIntegrityEnabled(
+  skill: UniversalPaperSkill,
+  integrityEnabled: boolean
+): Promise<PaperGraderIntegrityItem> {
+  await ensureUniversalPaperSeeded();
+  const updated = await prisma.exercise.update({
+    where: { code: SYSTEM_PAPER_EXERCISE_CODES[skill] },
+    data: { integrityEnabled },
+    select: {
+      code: true,
+      title: true,
+      integrityEnabled: true
+    }
+  });
+  clearUniversalSeedCache();
+  return {
+    skill,
+    code: updated.code,
+    title: updated.title,
+    integrityEnabled: updated.integrityEnabled
+  };
+}
+
 export async function getPaperGraderVisibilityForViewer(
   viewerUser: User | null,
   isAdmin: boolean
 ): Promise<PaperGraderVisibilitySummary> {
   const globalVisibleMap = await loadGlobalPaperGraderVisibilityMap();
 
-  if (isAdmin || viewerUser?.role === 'ADMIN') {
+  if (isAdmin || (viewerUser?.role === 'ADMIN' && viewerUser.accountStatus === 'ACTIVE')) {
     return {
       skills: UNIVERSAL_PAPER_SKILLS.map((skill) => {
         const globalVisible = globalVisibleMap.get(skill) ?? true;
@@ -1775,7 +1836,7 @@ export async function getPaperGraderVisibilityForViewer(
     };
   }
 
-  if (viewerUser?.role === 'INSTRUCTOR') {
+  if (viewerUser?.role === 'INSTRUCTOR' && viewerUser.accountStatus === 'ACTIVE') {
     const [settings, assignmentGroups] = await Promise.all([
       prisma.paperGraderInstructorSetting.findMany({
         where: { instructorId: viewerUser.id },
@@ -1969,7 +2030,30 @@ export interface InstructorPaperGraderSkillSettings {
   skill: UniversalPaperSkill;
   globalVisible: boolean;
   isVisible: boolean;
+  integrityEnabled: boolean;
   assignedStudents: InstructorPaperGraderAssignedStudent[];
+}
+
+export async function resolveOptedInWritingPaperInstructorId(
+  instructorIds: string[]
+): Promise<string | null> {
+  const uniqueIds = Array.from(
+    new Set(instructorIds.map((id) => id.trim()).filter(Boolean))
+  );
+  if (uniqueIds.length === 0) {
+    return null;
+  }
+
+  const rows = await prisma.paperGraderInstructorSetting.findMany({
+    where: {
+      instructorId: { in: uniqueIds },
+      skill: 'WRITING',
+      integrityEnabled: true
+    },
+    select: { instructorId: true }
+  });
+  const optedInSet = new Set(rows.map((row) => row.instructorId));
+  return uniqueIds.find((id) => optedInSet.has(id)) ?? null;
 }
 
 export interface InstructorPaperGraderSettingsPayload {
@@ -1990,7 +2074,7 @@ export async function getInstructorPaperGraderSettings(
     loadGlobalPaperGraderVisibilityMap(),
     prisma.paperGraderInstructorSetting.findMany({
       where: { instructorId },
-      select: { skill: true, isVisible: true }
+      select: { skill: true, isVisible: true, integrityEnabled: true }
     }),
     prisma.paperGraderAssignment.findMany({
       where: { instructorId },
@@ -2013,9 +2097,11 @@ export async function getInstructorPaperGraderSettings(
   ]);
 
   const settingMap = new Map<UniversalPaperSkill, boolean>();
+  const integrityMap = new Map<UniversalPaperSkill, boolean>();
   for (const s of settings) {
     if (s.skill === 'WRITING' || s.skill === 'READING' || s.skill === 'LISTENING') {
       settingMap.set(s.skill, s.isVisible);
+      integrityMap.set(s.skill, Boolean(s.integrityEnabled));
     }
   }
 
@@ -2024,6 +2110,7 @@ export async function getInstructorPaperGraderSettings(
       skill,
       globalVisible: globalVisibleMap.get(skill) ?? true,
       isVisible: settingMap.get(skill) ?? true,
+      integrityEnabled: skill === 'WRITING' ? (integrityMap.get(skill) ?? false) : false,
       assignedStudents: assignments
         .filter((a) => a.skill === skill)
         .map((a) => ({
@@ -2080,8 +2167,18 @@ export async function updateInstructorPaperGraderSettings(
   await prisma.$transaction(async (tx) => {
     await tx.paperGraderInstructorSetting.upsert({
       where: { instructorId_skill: { instructorId, skill } },
-      create: { instructorId, skill, isVisible: parsed.isVisible },
-      update: { isVisible: parsed.isVisible }
+      create: {
+        instructorId,
+        skill,
+        isVisible: parsed.isVisible,
+        integrityEnabled: skill === 'WRITING' ? Boolean(parsed.integrityEnabled) : false
+      },
+      update: {
+        isVisible: parsed.isVisible,
+        ...(skill === 'WRITING' && parsed.integrityEnabled !== undefined
+          ? { integrityEnabled: parsed.integrityEnabled }
+          : {})
+      }
     });
 
     if (requestedStudentIds !== undefined) {

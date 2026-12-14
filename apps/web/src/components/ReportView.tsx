@@ -34,12 +34,14 @@ import {
   Trash2
 } from 'lucide-react';
 import {
+  ApiError,
   deleteReport,
   fetchReportById,
   rerunReportAiDetection,
   sendReportToTelegram,
   type TelegramDispatchResult
 } from '../lib/api';
+import { fetchIntegrityConfig } from '../lib/admin-settings-api';
 import { generateReportPdf } from '../lib/pdf';
 import { fetchMarkedPdfBlob } from '../lib/paper-grader-api';
 import { useAuth } from './auth/AuthProvider';
@@ -145,6 +147,7 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [isRescanningAi, setIsRescanningAi] = useState<boolean>(false);
   const [aiRescanError, setAiRescanError] = useState<string | null>(null);
+  const [aiDetectorDisabled, setAiDetectorDisabled] = useState<boolean>(false);
   const [isDownloadingPdf, setIsDownloadingPdf] = useState<boolean>(false);
   const [showMarkedPreview, setShowMarkedPreview] = useState<boolean>(false);
   const [markedPreviewUrl, setMarkedPreviewUrl] = useState<string | null>(null);
@@ -162,6 +165,23 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
   const aiStatus = report?.aiDetection?.status;
   const shouldPollAiDetection =
     isStaff && (aiStatus === 'PENDING' || aiStatus === 'PROCESSING');
+
+  useEffect(() => {
+    if (user?.role !== 'ADMIN') return undefined;
+    let cancelled = false;
+    void fetchIntegrityConfig()
+      .then((cfg) => {
+        if (!cancelled) {
+          setAiDetectorDisabled(!cfg.aiDetectorEnabled);
+        }
+      })
+      .catch(() => {
+        // Non-blocking check for admin UI convenience
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.role]);
 
   // Auto-poll background AI Content Detector while PENDING / PROCESSING (every 2.5s, max 15 polls)
   useEffect(() => {
@@ -199,16 +219,23 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
   }, [report?.id, shouldPollAiDetection]);
 
   const handleRescanAiDetection = async (): Promise<void> => {
-    if (!report || !isStaff || isRescanningAi) return;
+    if (!report || !isStaff || isRescanningAi || aiDetectorDisabled) return;
     setIsRescanningAi(true);
     setAiRescanError(null);
     try {
       const updated = await rerunReportAiDetection(report.id);
       setReport((prev) => (prev ? { ...prev, aiDetection: updated } : prev));
     } catch (err: unknown) {
-      setAiRescanError(
-        err instanceof Error ? err.message : 'Failed to re-run AI content screening.'
-      );
+      if (err instanceof ApiError && err.code === 'AI_DETECTOR_DISABLED') {
+        setAiDetectorDisabled(true);
+        setAiRescanError(
+          'AI Content Detector is currently disabled in Platform Integrity settings.'
+        );
+      } else {
+        setAiRescanError(
+          err instanceof Error ? err.message : 'Failed to re-run AI content screening.'
+        );
+      }
     } finally {
       setIsRescanningAi(false);
     }
@@ -914,10 +941,13 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
                     <button
                       type="button"
                       disabled={
-                        isRescanningAi || ai?.status === 'PENDING' || ai?.status === 'PROCESSING'
+                        aiDetectorDisabled ||
+                        isRescanningAi ||
+                        ai?.status === 'PENDING' ||
+                        ai?.status === 'PROCESSING'
                       }
                       onClick={() => void handleRescanAiDetection()}
-                      className="glass-btn-secondary !rounded-xl !px-3 !py-1.5 !text-xs"
+                      className="glass-btn-secondary !rounded-xl !px-3 !py-1.5 !text-xs disabled:opacity-50"
                     >
                       {isRescanningAi ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -929,6 +959,18 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
                   )}
                 </div>
               </div>
+
+              {aiDetectorDisabled && !aiRescanError && (
+                <div
+                  role="status"
+                  className="mt-4 flex items-center gap-2 rounded-xl border border-amber-200/80 bg-amber-50/85 px-3.5 py-2.5 text-xs font-medium text-amber-900"
+                >
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  <span>
+                    AI Content Detector is currently disabled in Platform Integrity settings.
+                  </span>
+                </div>
+              )}
 
               {aiRescanError && (
                 <div
@@ -987,7 +1029,18 @@ export function ReportView({ reportId }: ReportViewProps): React.ReactElement {
                   </div>
                 ) : ai.status === 'SKIPPED' ? (
                   <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/80 px-4 py-3 text-xs text-zinc-600">
-                    <span className="font-semibold text-zinc-800">Short Text — Screening Skipped: </span>
+                    <span className="font-semibold text-zinc-800">
+                      {(() => {
+                        const summaryLower = (aiResult?.summary ?? '').toLowerCase();
+                        if (summaryLower.includes('disabled')) {
+                          return 'Integrity Disabled — Screening Skipped: ';
+                        }
+                        if (summaryLower.includes('credit')) {
+                          return 'Skipped (Credits) — Screening Skipped: ';
+                        }
+                        return 'Short Text — Screening Skipped: ';
+                      })()}
+                    </span>
                     {aiResult?.summary ||
                       'Submission was shorter than the minimum word count required for reliable stylometric screening.'}
                   </div>

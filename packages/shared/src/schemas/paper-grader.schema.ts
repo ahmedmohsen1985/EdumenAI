@@ -214,6 +214,7 @@ export type UpdatePaperGraderGlobalVisibility = z.infer<typeof UpdatePaperGrader
 
 export const UpdateInstructorPaperGraderSettingsSchema = z.object({
   isVisible: z.boolean(),
+  integrityEnabled: z.boolean().optional(),
   assignedStudentIds: z.array(z.string().min(1)).max(500).optional(),
   note: z.string().trim().max(300).nullable().optional()
 });
@@ -231,3 +232,22 @@ export const CustomMarkSchemeSummarySchema = z.object({
   questionCount: z.number().int().nonnegative()
 });
 export type CustomMarkSchemeSummary = z.infer<typeof CustomMarkSchemeSummarySchema>;
+
+export const PaperGraderIntegrityItemSchema = z.object({
+  skill: UniversalPaperSkillSchema,
+  code: z.string(),
+  title: z.string(),
+  integrityEnabled: z.boolean()
+});
+export type PaperGraderIntegrityItem = z.infer<typeof PaperGraderIntegrityItemSchema>;
+
+export const PaperGraderIntegrityConfigSchema = z.object({
+  globalAiDetectorEnabled: z.boolean(),
+  items: z.array(PaperGraderIntegrityItemSchema)
+});
+export type PaperGraderIntegrityConfig = z.infer<typeof PaperGraderIntegrityConfigSchema>;
+
+export const UpdatePaperGraderIntegritySchema = z.object({
+  integrityEnabled: z.boolean()
+});
+export type UpdatePaperGraderIntegrity = z.infer<typeof UpdatePaperGraderIntegritySchema>;

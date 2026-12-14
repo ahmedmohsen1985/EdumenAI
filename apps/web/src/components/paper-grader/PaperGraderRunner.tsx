@@ -95,6 +95,7 @@ export function PaperGraderRunner({ skill }: PaperGraderRunnerProps): React.Reac
   } = useAuth();
 
   const [visibility, setVisibility] = useState<PaperGraderSkillVisibility | null>(null);
+  const [effectiveIntegrityEnabled, setEffectiveIntegrityEnabled] = useState<boolean>(false);
   const [isHiddenForStudent, setIsHiddenForStudent] = useState<boolean>(false);
   const [selectedInstructorIds, setSelectedInstructorIds] = useState<string[] | null>(null);
 
@@ -251,6 +252,7 @@ export function PaperGraderRunner({ skill }: PaperGraderRunnerProps): React.Reac
 
     try {
       const cfg = await fetchPaperGraderConfig(skill, resolvedInstructorIds);
+      setEffectiveIntegrityEnabled(Boolean(cfg.integrityEnabled));
       if (cfg.visibility) {
         setVisibility(cfg.visibility);
         if (user?.role === 'STUDENT' && !cfg.visibility.effectiveVisible) {
@@ -928,7 +930,7 @@ export function PaperGraderRunner({ skill }: PaperGraderRunnerProps): React.Reac
             </span>
           </div>
 
-          {isWriting && (
+          {isWriting && effectiveIntegrityEnabled && (
             <span className="glass-pill text-xs">
               <ShieldCheck className="h-3.5 w-3.5 text-zinc-600" />
               Staff Academic Integrity Active

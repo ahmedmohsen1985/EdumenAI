@@ -31,6 +31,7 @@ import { appCache } from '../lib/cache.js';
 import { logger } from '../lib/logger.js';
 import { prisma } from '../lib/prisma.js';
 import {
+  buildSkippedStatelessAiDetection,
   runStatelessAiDetection,
   triggerBackgroundAiScreening
 } from './ai-detector.service.js';
@@ -48,7 +49,8 @@ import {
   listReadingMarkSchemes,
   listUniversalPromptExercises,
   markSchemeMatchesSkill,
-  resolveCustomMarkSchemeForGrading
+  resolveCustomMarkSchemeForGrading,
+  resolveOptedInWritingPaperInstructorId
 } from './universal-paper.service.js';
 
 const MAX_PAPER_PDF_BYTES = 20 * 1024 * 1024;
@@ -2306,17 +2308,48 @@ async function runPaperGradingPipeline(
       logger.warn({ err: billingErr, userId: user.id }, 'Partner stateless paper grader credit deduction failed');
     }
 
-    if (params.includeIntegrity && skill === 'WRITING' && systemExercise.integrityEnabled !== false) {
-      const statelessAi = await runStatelessAiDetection({
-        studentText: combinedText,
-        taskPrompt: `Full Paper PDF Grader — ${skill} (${selectedExercises.map((e) => e.code.toUpperCase()).join(', ')})`,
-        exerciseTitle: systemExercise.title,
-        billableUser: user
-      });
-      aiDetection = statelessAi.aiDetection;
-      totalCreditsDeducted += statelessAi.creditsDeducted;
-      latestBalance = statelessAi.balanceAfter;
-      isLowCredit = isLowCredit || statelessAi.isLowCredit;
+    if (params.includeIntegrity && skill === 'WRITING') {
+      const taskPromptLabel = `Full Paper PDF Grader — ${skill} (${selectedExercises.map((e) => e.code.toUpperCase()).join(', ')})`;
+      if (user.role === 'INSTRUCTOR') {
+        const instructorOptedIn =
+          (await resolveOptedInWritingPaperInstructorId([user.id])) !== null;
+        if (instructorOptedIn) {
+          const statelessAi = await runStatelessAiDetection({
+            studentText: combinedText,
+            taskPrompt: taskPromptLabel,
+            exerciseTitle: systemExercise.title,
+            billableUser: user,
+            bypassGlobalDisable: true
+          });
+          aiDetection = statelessAi.aiDetection;
+          totalCreditsDeducted += statelessAi.creditsDeducted;
+          latestBalance = statelessAi.balanceAfter;
+          isLowCredit = isLowCredit || statelessAi.isLowCredit;
+        } else {
+          aiDetection = await buildSkippedStatelessAiDetection({
+            studentText: combinedText,
+            summary:
+              'Academic Integrity AI screening is disabled in your Instructor Writing Full-Paper Grader settings. Enable it in Instructor → Full-Paper Grader to run screening.'
+          });
+        }
+      } else if (systemExercise.integrityEnabled === false) {
+        aiDetection = await buildSkippedStatelessAiDetection({
+          studentText: combinedText,
+          summary: 'Academic Integrity AI screening is disabled for Writing Full-Paper Grader.'
+        });
+      } else {
+        const statelessAi = await runStatelessAiDetection({
+          studentText: combinedText,
+          taskPrompt: taskPromptLabel,
+          exerciseTitle: systemExercise.title,
+          billableUser: user,
+          bypassGlobalDisable: false
+        });
+        aiDetection = statelessAi.aiDetection;
+        totalCreditsDeducted += statelessAi.creditsDeducted;
+        latestBalance = statelessAi.balanceAfter;
+        isLowCredit = isLowCredit || statelessAi.isLowCredit;
+      }
     }
 
     return {
@@ -2458,7 +2491,7 @@ async function runPaperGradingPipeline(
   // Trigger Academic Integrity AI Content Screening (WRITING only) and dispatch Marked PDF to Telegram
   void (async () => {
     try {
-      if (skill === 'WRITING' && systemExercise.integrityEnabled !== false) {
+      if (skill === 'WRITING') {
         await triggerBackgroundAiScreening(persisted.reportId).catch((bgErr: unknown) => {
           logger.warn(
             { err: bgErr, reportId: persisted.reportId },

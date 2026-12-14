@@ -1005,9 +1005,16 @@ export function buildReportPdfDocument(
       const prob = ai.score ?? aiRes?.overallProbability ?? 0;
       const threshold = ai.threshold ?? 65;
 
+      const skippedSummary = (aiRes?.summary ?? '').toLowerCase();
+      const skippedLabel = skippedSummary.includes('disabled')
+        ? 'DISABLED (SKIPPED)'
+        : skippedSummary.includes('credit')
+          ? 'SKIPPED (CREDITS)'
+          : 'SHORT TEXT (SKIPPED)';
+
       const verdictLabel =
         ai.status === 'SKIPPED'
-          ? 'SHORT TEXT (SKIPPED)'
+          ? skippedLabel
           : ai.flagged || aiRes?.verdict === 'FLAGGED_AI_ASSISTED'
             ? 'FLAGGED AI-ASSISTED'
             : aiRes?.verdict === 'MIXED_SIGNALS'

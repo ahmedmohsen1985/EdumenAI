@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import type {
+  PaperGraderIntegrityConfig,
   PaperGraderSkillVisibility,
   UniversalPaperSkill,
   UniversalPromptExerciseView,
@@ -22,6 +23,8 @@ import {
   Plus,
   RefreshCw,
   Save,
+  ShieldAlert,
+  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Trash2,
@@ -30,8 +33,10 @@ import {
 import {
   createAdminUniversalPrompt,
   deleteAdminUniversalPrompt,
+  fetchAdminPaperGraderIntegrity,
   fetchAdminUniversalPrompts,
   fetchPaperGraderVisibility,
+  updateAdminPaperGraderIntegrity,
   updateAdminPaperGraderVisibility,
   updateAdminUniversalPrompt
 } from '../../lib/paper-grader-api';
@@ -119,6 +124,8 @@ export function UniversalPromptsManager(): React.ReactElement {
   >({});
   const [isLoadingVisibility, setIsLoadingVisibility] = useState<boolean>(true);
   const [togglingSkill, setTogglingSkill] = useState<UniversalPaperSkill | null>(null);
+  const [integrityConfig, setIntegrityConfig] = useState<PaperGraderIntegrityConfig | null>(null);
+  const [togglingWritingIntegrity, setTogglingWritingIntegrity] = useState<boolean>(false);
 
   const loadVisibility = useCallback(async () => {
     setIsLoadingVisibility(true);
@@ -133,6 +140,15 @@ export function UniversalPromptsManager(): React.ReactElement {
       // Visibility defaults remain usable if endpoint is temporarily unavailable
     } finally {
       setIsLoadingVisibility(false);
+    }
+  }, []);
+
+  const loadIntegrity = useCallback(async () => {
+    try {
+      const cfg = await fetchAdminPaperGraderIntegrity();
+      setIntegrityConfig(cfg);
+    } catch {
+      // Integrity defaults remain usable if endpoint is temporarily unavailable
     }
   }, []);
 
@@ -152,7 +168,44 @@ export function UniversalPromptsManager(): React.ReactElement {
   useEffect(() => {
     void loadPrompts();
     void loadVisibility();
-  }, [loadPrompts, loadVisibility]);
+    void loadIntegrity();
+  }, [loadPrompts, loadVisibility, loadIntegrity]);
+
+  const handleToggleWritingIntegrity = async (): Promise<void> => {
+    const writingItem = integrityConfig?.items.find((i) => i.skill === 'WRITING');
+    const currentEnabled = writingItem?.integrityEnabled ?? false;
+    const nextEnabled = !currentEnabled;
+    setTogglingWritingIntegrity(true);
+    setError(null);
+    setStatusMessage(null);
+    try {
+      const updated = await updateAdminPaperGraderIntegrity('WRITING', nextEnabled);
+      setIntegrityConfig((prev) =>
+        prev
+          ? {
+              ...prev,
+              items: prev.items.some((i) => i.skill === 'WRITING')
+                ? prev.items.map((i) => (i.skill === 'WRITING' ? updated : i))
+                : [...prev.items, updated]
+            }
+          : {
+              globalAiDetectorEnabled: true,
+              items: [updated]
+            }
+      );
+      setStatusMessage(
+        `Academic Integrity (Writing Paper Grader) is now ${
+          updated.integrityEnabled ? 'Active' : 'Off'
+        }.`
+      );
+    } catch (err: unknown) {
+      setError(
+        err instanceof Error ? err.message : 'Failed to update Writing Paper Grader integrity.'
+      );
+    } finally {
+      setTogglingWritingIntegrity(false);
+    }
+  };
 
   const handleToggleSkillVisibility = async (skill: UniversalPaperSkill): Promise<void> => {
     const currentVisible = visibilityBySkill[skill]?.globalVisible ?? true;
@@ -986,6 +1039,7 @@ export function UniversalPromptsManager(): React.ReactElement {
               onClick={() => {
                 void loadPrompts();
                 void loadVisibility();
+                void loadIntegrity();
               }}
               disabled={isLoading}
               title="Refresh prompts"
@@ -1085,6 +1139,71 @@ export function UniversalPromptsManager(): React.ReactElement {
             );
           })}
         </div>
+
+        {/* Academic Integrity (Writing Paper Grader) Toggle */}
+        {(() => {
+          const writingIntegrity = integrityConfig?.items.find((i) => i.skill === 'WRITING');
+          const integrityActive = writingIntegrity?.integrityEnabled ?? false;
+          const globalDetectorOff = integrityConfig
+            ? !integrityConfig.globalAiDetectorEnabled
+            : false;
+
+          return (
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-zinc-900/[0.08] bg-white/80 px-4 py-3">
+              <div className="flex min-w-0 items-center gap-3">
+                <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-navy text-white">
+                  <ShieldCheck className="h-4 w-4 text-brand-goldLight" />
+                </span>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-bold text-zinc-950">
+                      Academic Integrity (Writing Paper Grader)
+                    </span>
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
+                        integrityActive
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                          : 'border-zinc-200 bg-zinc-100 text-zinc-600'
+                      }`}
+                    >
+                      {integrityActive ? 'Active' : 'Off'}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-xs text-zinc-600">
+                    Controls background AI content screening for Self-Study &amp; Admin Partner
+                    API Writing Full-Paper submissions. Instructors manage their own Writing
+                    Full-Paper AI Detection opt-in independently under Instructor → Full-Paper
+                    Grader.
+                  </p>
+                  {globalDetectorOff && (
+                    <p className="mt-1 inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-medium text-amber-900">
+                      <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-amber-700" />
+                      Global AI Detector is currently turned off in Platform Integrity settings — Self-Study &amp; Admin Partner Writing screening will be skipped until Global AI Detector is enabled.
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                disabled={togglingWritingIntegrity || !integrityConfig}
+                onClick={() => void handleToggleWritingIntegrity()}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition disabled:opacity-50 ${
+                  integrityActive
+                    ? 'border-zinc-300 bg-white text-zinc-800 hover:border-amber-400 hover:bg-amber-50 hover:text-amber-950'
+                    : 'border-brand-navy bg-brand-navy text-white hover:bg-brand-navyHover'
+                }`}
+              >
+                {togglingWritingIntegrity ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                )}
+                {integrityActive ? 'Turn Off' : 'Turn On'}
+              </button>
+            </div>
+          );
+        })()}
       </section>
 
       {activeTab === 'mark-schemes' ? (

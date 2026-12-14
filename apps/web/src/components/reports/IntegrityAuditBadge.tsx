@@ -45,9 +45,15 @@ export function IntegrityAuditBadge({
     }
 
     if (aiDetection.status === 'SKIPPED') {
+      const summaryLower = (aiDetection.result?.summary ?? '').toLowerCase();
+      const skipLabel = summaryLower.includes('disabled')
+        ? 'Integrity Disabled'
+        : summaryLower.includes('credit')
+          ? 'Skipped (Credits)'
+          : 'Short Text';
       return (
         <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full border border-zinc-200/80 bg-zinc-100/80 px-2 py-0.5 text-[11px] font-semibold text-zinc-600">
-          Short Text
+          {skipLabel}
         </span>
       );
     }

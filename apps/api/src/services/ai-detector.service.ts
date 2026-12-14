@@ -350,11 +350,157 @@ function toReportView(
 
 type IntegrityBillingScope = 'INSTRUCTOR' | 'SELF_STUDY_PLATFORM' | 'ADMIN_PLATFORM';
 
+interface IntegrityPolicySubject {
+  instructorId: string | null;
+  instructors: Array<{ instructorId: string }>;
+  student: { id: string; role: User['role'] } | null;
+  exercise: {
+    code: string;
+    ownerId: string | null;
+    isSystemPaperTool: boolean;
+    integrityEnabled: boolean;
+    owner: { id: string; role: User['role'] } | null;
+  };
+}
+
+type ReportIntegrityPolicyResult =
+  | { allow: true; forcedBilledInstructorId: string | null }
+  | { allow: false; throw403: boolean; reason: string };
+
+function collectAttachedInstructorIds(submission: {
+  instructorId: string | null;
+  instructors: Array<{ instructorId: string }>;
+  student: { id: string; role: User['role'] } | null;
+}): string[] {
+  const ordered: string[] = [];
+  const push = (id: string | null | undefined) => {
+    const trimmed = id?.trim();
+    if (trimmed && !ordered.includes(trimmed)) {
+      ordered.push(trimmed);
+    }
+  };
+  for (const row of submission.instructors) {
+    push(row.instructorId);
+  }
+  push(submission.instructorId);
+  if (ordered.length === 0 && submission.student?.role === 'INSTRUCTOR') {
+    push(submission.student.id);
+  }
+  return ordered;
+}
+
+async function evaluateReportIntegrityPolicy(params: {
+  submission: IntegrityPolicySubject;
+  config: PlatformIntegrityConfigView;
+  manual?: boolean;
+  requestedByUser?: User | null;
+  isAdminOverride?: boolean;
+}): Promise<ReportIntegrityPolicyResult> {
+  const { submission, config, manual, requestedByUser, isAdminOverride } = params;
+  const { exercise } = submission;
+
+  const isInstructorManual = Boolean(manual && requestedByUser?.role === 'INSTRUCTOR');
+  const isAdminManual = Boolean(
+    manual && (isAdminOverride || requestedByUser?.role === 'ADMIN')
+  );
+  const isWritingPaperGrader =
+    exercise.isSystemPaperTool && exercise.code === 'universal-paper-writing';
+  const isInstructorOwnedExercise =
+    !exercise.isSystemPaperTool &&
+    exercise.ownerId !== null &&
+    exercise.owner?.role === 'INSTRUCTOR';
+
+  if (isInstructorManual) {
+    return { allow: true, forcedBilledInstructorId: null };
+  }
+
+  if (isAdminManual) {
+    if (!config.aiDetectorEnabled) {
+      return {
+        allow: false,
+        throw403: true,
+        reason: 'AI Content Detector is currently disabled in Platform Integrity settings.'
+      };
+    }
+    return { allow: true, forcedBilledInstructorId: null };
+  }
+
+  if (isWritingPaperGrader) {
+    const attachedInstructorIds = collectAttachedInstructorIds(submission);
+    if (attachedInstructorIds.length > 0) {
+      const optedInRows = await prisma.paperGraderInstructorSetting.findMany({
+        where: {
+          instructorId: { in: attachedInstructorIds },
+          skill: 'WRITING',
+          integrityEnabled: true
+        },
+        select: { instructorId: true }
+      });
+      const optedInSet = new Set(optedInRows.map((row) => row.instructorId));
+      const optedInId = attachedInstructorIds.find((id) => optedInSet.has(id)) ?? null;
+      if (optedInId) {
+        return { allow: true, forcedBilledInstructorId: optedInId };
+      }
+      return {
+        allow: false,
+        throw403: false,
+        reason:
+          'Academic Integrity AI screening is disabled by the selected instructor(s) for Writing Full-Paper Grader.'
+      };
+    }
+
+    if (!config.aiDetectorEnabled) {
+      return {
+        allow: false,
+        throw403: false,
+        reason: 'AI content screening is disabled in Platform Integrity settings.'
+      };
+    }
+    if (exercise.integrityEnabled === false) {
+      return {
+        allow: false,
+        throw403: false,
+        reason: 'Academic Integrity AI screening is disabled for Writing Full-Paper Grader.'
+      };
+    }
+    return { allow: true, forcedBilledInstructorId: null };
+  }
+
+  if (isInstructorOwnedExercise) {
+    if (exercise.integrityEnabled === false) {
+      return {
+        allow: false,
+        throw403: false,
+        reason: 'Academic Integrity AI screening is disabled for this exercise.'
+      };
+    }
+    return { allow: true, forcedBilledInstructorId: null };
+  }
+
+  if (!config.aiDetectorEnabled) {
+    return {
+      allow: false,
+      throw403: false,
+      reason: 'AI content screening is disabled in Platform Integrity settings.'
+    };
+  }
+  if (exercise.integrityEnabled === false) {
+    return {
+      allow: false,
+      throw403: false,
+      reason: 'Academic Integrity AI screening is disabled for this exercise.'
+    };
+  }
+  return { allow: true, forcedBilledInstructorId: null };
+}
+
 async function resolveIntegrityBillingTarget(params: {
   manual?: boolean;
   requestedByUser?: User | null;
   isAdminOverride?: boolean;
+  forcedBilledInstructorId?: string | null;
   submissionInstructorId?: string | null;
+  submissionInstructorIds?: string[];
   exerciseOwnerId?: string | null;
 }): Promise<{ scope: IntegrityBillingScope; billedInstructor: User | null }> {
   if (params.manual && (params.isAdminOverride || params.requestedByUser?.role === 'ADMIN')) {
@@ -365,11 +511,31 @@ async function resolveIntegrityBillingTarget(params: {
     return { scope: 'INSTRUCTOR', billedInstructor: params.requestedByUser };
   }
 
-  const candidateInstructorId =
-    params.submissionInstructorId?.trim() || params.exerciseOwnerId?.trim() || null;
-  if (candidateInstructorId) {
+  if (params.forcedBilledInstructorId) {
+    const forcedUser = await prisma.user.findUnique({
+      where: { id: params.forcedBilledInstructorId }
+    });
+    if (forcedUser && forcedUser.role === 'INSTRUCTOR') {
+      return { scope: 'INSTRUCTOR', billedInstructor: forcedUser };
+    }
+  }
+
+  const candidateIds: string[] = [];
+  const pushCandidate = (id: string | null | undefined) => {
+    const trimmed = id?.trim();
+    if (trimmed && !candidateIds.includes(trimmed)) {
+      candidateIds.push(trimmed);
+    }
+  };
+  pushCandidate(params.submissionInstructorId);
+  pushCandidate(params.exerciseOwnerId);
+  for (const id of params.submissionInstructorIds ?? []) {
+    pushCandidate(id);
+  }
+
+  for (const candidateId of candidateIds) {
     const ownerUser = await prisma.user.findUnique({
-      where: { id: candidateInstructorId }
+      where: { id: candidateId }
     });
     if (ownerUser && ownerUser.role === 'INSTRUCTOR') {
       return { scope: 'INSTRUCTOR', billedInstructor: ownerUser };
@@ -393,7 +559,20 @@ export async function runAiContentScreeningForReport(
     include: {
       submission: {
         include: {
-          exercise: true
+          exercise: {
+            include: {
+              owner: {
+                select: { id: true, role: true }
+              }
+            }
+          },
+          student: {
+            select: { id: true, role: true }
+          },
+          instructors: {
+            orderBy: { createdAt: 'asc' },
+            select: { instructorId: true }
+          }
         }
       }
     }
@@ -404,27 +583,29 @@ export async function runAiContentScreeningForReport(
   }
 
   const config = await getIntegrityConfig();
+  const policy = await evaluateReportIntegrityPolicy({
+    submission: record.submission,
+    config,
+    manual: options?.manual,
+    requestedByUser: options?.requestedByUser ?? null,
+    isAdminOverride: options?.isAdminOverride ?? false
+  });
 
-  if (
-    record.aiDetectionStatus === 'PROCESSING' &&
-    record.aiDetectedAt &&
-    Date.now() - record.aiDetectedAt.getTime() < PROCESSING_STALE_MS
-  ) {
-    return toReportView(record, config.includeInInstructorPdf);
-  }
+  if (!policy.allow) {
+    if (policy.throw403) {
+      throw new HttpError(403, policy.reason, 'AI_DETECTOR_DISABLED');
+    }
 
-  const localMetrics = computeLocalStylometrics(record.submission.finalText);
-
-  if (!options?.manual && record.submission.exercise.integrityEnabled === false) {
-    const disabledResult: AiDetectionResult = {
+    const skippedMetrics = computeLocalStylometrics(record.submission.finalText);
+    const skippedResult: AiDetectionResult = {
       verdict: 'INSUFFICIENT_TEXT',
       confidence: 'LOW',
       overallProbability: 0,
       stylometricScore: 0,
       burstinessScore: 0,
       perplexityScore: 0,
-      localMetrics,
-      summary: 'Academic Integrity AI screening is disabled for this exercise.',
+      localMetrics: skippedMetrics,
+      summary: policy.reason,
       flaggedSections: [],
       disclaimer: SOW_AI_DETECTION_DISCLAIMER
     };
@@ -436,7 +617,7 @@ export async function runAiContentScreeningForReport(
         aiDetectionScore: null,
         aiDetectionFlagged: false,
         aiDetectionThreshold: config.sensitivityThreshold,
-        aiDetectionResult: disabledResult as never,
+        aiDetectionResult: skippedResult as never,
         aiDetectionProvider: null,
         aiDetectionModel: null,
         aiDetectionTokens: null,
@@ -453,6 +634,16 @@ export async function runAiContentScreeningForReport(
 
     return toReportView(saved, config.includeInInstructorPdf);
   }
+
+  if (
+    record.aiDetectionStatus === 'PROCESSING' &&
+    record.aiDetectedAt &&
+    Date.now() - record.aiDetectedAt.getTime() < PROCESSING_STALE_MS
+  ) {
+    return toReportView(record, config.includeInInstructorPdf);
+  }
+
+  const localMetrics = computeLocalStylometrics(record.submission.finalText);
 
   if (localMetrics.wordCount < config.minWordCount) {
     const skippedResult: AiDetectionResult = {
@@ -498,7 +689,9 @@ export async function runAiContentScreeningForReport(
       manual: options?.manual,
       requestedByUser: options?.requestedByUser ?? null,
       isAdminOverride: options?.isAdminOverride ?? false,
+      forcedBilledInstructorId: policy.forcedBilledInstructorId,
       submissionInstructorId: record.submission.instructorId,
+      submissionInstructorIds: record.submission.instructors.map((i) => i.instructorId),
       exerciseOwnerId: record.submission.exercise.ownerId
     }),
     getBillingConfig()
@@ -752,7 +945,12 @@ CRITICAL ESL CALIBRATION RULES:
       !record.submission.isPreview &&
       !options?.suppressTelegram
     ) {
-      const ownerId = record.submission.instructorId ?? record.submission.exercise.ownerId ?? null;
+      const ownerId =
+        policy.forcedBilledInstructorId ??
+        record.submission.instructorId ??
+        record.submission.exercise.ownerId ??
+        record.submission.instructors[0]?.instructorId ??
+        null;
       await sendTeacherAiIntegrityAlert({
         studentName: record.submission.studentName,
         exerciseTitle: record.submission.exercise.title,
@@ -811,9 +1009,23 @@ export async function triggerBackgroundAiScreening(reportId: string): Promise<vo
         id: true,
         submission: {
           select: {
+            instructorId: true,
+            instructors: {
+              orderBy: { createdAt: 'asc' },
+              select: { instructorId: true }
+            },
+            student: {
+              select: { id: true, role: true }
+            },
             exercise: {
               select: {
-                integrityEnabled: true
+                code: true,
+                ownerId: true,
+                isSystemPaperTool: true,
+                integrityEnabled: true,
+                owner: {
+                  select: { id: true, role: true }
+                }
               }
             }
           }
@@ -822,7 +1034,15 @@ export async function triggerBackgroundAiScreening(reportId: string): Promise<vo
     })
   ]);
 
-  if (!config.aiDetectorEnabled || !report || report.submission.exercise.integrityEnabled === false) {
+  if (!report) {
+    return;
+  }
+
+  const policy = await evaluateReportIntegrityPolicy({
+    submission: report.submission,
+    config
+  });
+  if (!policy.allow) {
     return;
   }
 
@@ -837,11 +1057,45 @@ export async function triggerBackgroundAiScreening(reportId: string): Promise<vo
   enqueueBackgroundScreening(reportId);
 }
 
+export async function buildSkippedStatelessAiDetection(params: {
+  studentText: string;
+  summary: string;
+  config?: PlatformIntegrityConfigView;
+}): Promise<AiDetectionReportView> {
+  const config = params.config ?? (await getIntegrityConfig());
+  const localMetrics = computeLocalStylometrics(params.studentText);
+  return {
+    status: 'SKIPPED',
+    score: null,
+    flagged: false,
+    threshold: config.sensitivityThreshold,
+    includeInInstructorPdf: config.includeInInstructorPdf,
+    provider: null,
+    model: null,
+    tokens: null,
+    latencyMs: null,
+    detectedAt: new Date().toISOString(),
+    result: {
+      verdict: 'INSUFFICIENT_TEXT',
+      confidence: 'LOW',
+      overallProbability: 0,
+      stylometricScore: 0,
+      burstinessScore: 0,
+      perplexityScore: 0,
+      localMetrics,
+      summary: params.summary,
+      flaggedSections: [],
+      disclaimer: SOW_AI_DETECTION_DISCLAIMER
+    }
+  };
+}
+
 export async function runStatelessAiDetection(params: {
   studentText: string;
   taskPrompt?: string;
   exerciseTitle: string;
   billableUser: User;
+  bypassGlobalDisable?: boolean;
 }): Promise<{
   aiDetection: AiDetectionReportView;
   creditsDeducted: number;
@@ -849,7 +1103,6 @@ export async function runStatelessAiDetection(params: {
   isLowCredit: boolean;
 }> {
   const config = await getIntegrityConfig();
-  const billingConfig = await getBillingConfig();
   const localMetrics = computeLocalStylometrics(params.studentText);
 
   const freshUser = await prisma.user.findUnique({
@@ -857,6 +1110,21 @@ export async function runStatelessAiDetection(params: {
     select: { creditBalance: true }
   });
   const currentBalance = freshUser?.creditBalance ?? params.billableUser.creditBalance;
+
+  if (!config.aiDetectorEnabled && !params.bypassGlobalDisable) {
+    return {
+      aiDetection: await buildSkippedStatelessAiDetection({
+        studentText: params.studentText,
+        summary: 'AI content screening is disabled in Platform Integrity settings.',
+        config
+      }),
+      creditsDeducted: 0,
+      balanceAfter: currentBalance,
+      isLowCredit: false
+    };
+  }
+
+  const billingConfig = await getBillingConfig();
 
   if (
     billingConfig.enforceCredits &&

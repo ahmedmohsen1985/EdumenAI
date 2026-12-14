@@ -944,13 +944,14 @@ model CoTeacherPaperQuestion {
 }
 
 model PaperGraderInstructorSetting {
-  id           String        @id @default(cuid())
-  instructorId String
-  instructor   User          @relation("PaperGraderInstructorSettings", fields: [instructorId], references: [id], onDelete: Cascade)
-  skill        ExerciseSkill
-  isVisible    Boolean       @default(true)
-  createdAt    DateTime      @default(now())
-  updatedAt    DateTime      @updatedAt
+  id               String        @id @default(cuid())
+  instructorId     String
+  instructor       User          @relation("PaperGraderInstructorSettings", fields: [instructorId], references: [id], onDelete: Cascade)
+  skill            ExerciseSkill
+  isVisible        Boolean       @default(true)
+  integrityEnabled Boolean       @default(false)
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
 
   @@unique([instructorId, skill])
   @@index([skill, isVisible])

@@ -4,11 +4,13 @@ import type { User } from '@prisma/client';
 import multer from 'multer';
 import {
   UpdatePaperGraderGlobalVisibilitySchema,
+  UpdatePaperGraderIntegritySchema,
   type UniversalPaperSkill
 } from '@edumenai/shared';
 import { adminAuthMiddleware, isExplicitAdminAuthorized } from '../middleware/admin-auth.middleware.js';
 import { requireAuth, requireRole } from '../middleware/auth.middleware.js';
 import { prisma } from '../lib/prisma.js';
+import { getIntegrityConfig } from '../services/ai-detector.service.js';
 import { HttpError } from '../services/exercise.service.js';
 import {
   gradeUniversalPaperSubmission,
@@ -20,14 +22,18 @@ import {
   createUniversalPromptExercise,
   deleteReadingMarkScheme,
   deleteUniversalPromptExercise,
+  ensureUniversalPaperSeeded,
   extractAndCacheCustomMarkScheme,
   extractReadingMarkSchemeFromPdf,
   getInstructorPaperGraderSettings,
+  getPaperGraderIntegrityConfig,
   getPaperGraderVisibilityForViewer,
   listReadingMarkSchemes,
   listUniversalPromptExercises,
   reorderReadingMarkSchemes,
+  resolveOptedInWritingPaperInstructorId,
   setAdminPaperGraderVisibility,
+  setPaperGraderIntegrityEnabled,
   updateInstructorPaperGraderSettings,
   updateReadingMarkScheme,
   updateUniversalPromptExercise
@@ -136,7 +142,7 @@ router.get('/config/:skill', async (req: Request, res: Response, next: NextFunct
     const hasInstructorIdsParam = req.query.instructorIds !== undefined;
     const instructorIds = hasInstructorIdsParam ? parseCodeArray(req.query.instructorIds) : undefined;
 
-    const [exercises, markSchemes] = await Promise.all([
+    const [exercises, markSchemes, integrityCfg, seeded] = await Promise.all([
       listUniversalPromptExercises(skill, { onlyActive: true, includePrompts: false }),
       skill === 'READING' || skill === 'LISTENING'
         ? listReadingMarkSchemes({
@@ -147,8 +153,38 @@ router.get('/config/:skill', async (req: Request, res: Response, next: NextFunct
             onlyActive: true,
             includeSections: false
           })
-        : Promise.resolve([])
+        : Promise.resolve([]),
+      getIntegrityConfig(),
+      ensureUniversalPaperSeeded()
     ]);
+
+    const systemExercise =
+      skill === 'WRITING'
+        ? seeded.writingExercise
+        : skill === 'LISTENING'
+          ? seeded.listeningExercise
+          : seeded.readingExercise;
+
+    let effectiveInstructorIds =
+      instructorIds !== undefined
+        ? instructorIds
+        : instructorId
+          ? [instructorId]
+          : [];
+    if (effectiveInstructorIds.length === 0 && authUser?.role === 'INSTRUCTOR' && !isAdmin) {
+      effectiveInstructorIds = [authUser.id];
+    }
+
+    let effectiveIntegrityEnabled = false;
+    if (skill === 'WRITING') {
+      if (effectiveInstructorIds.length > 0) {
+        effectiveIntegrityEnabled =
+          (await resolveOptedInWritingPaperInstructorId(effectiveInstructorIds)) !== null;
+      } else {
+        effectiveIntegrityEnabled =
+          integrityCfg.aiDetectorEnabled && systemExercise.integrityEnabled;
+      }
+    }
 
     res.json({
       success: true,
@@ -156,7 +192,8 @@ router.get('/config/:skill', async (req: Request, res: Response, next: NextFunct
         skill,
         exercises: exercises.map((ex) => ({ ...ex, prompts: [] })),
         markSchemes,
-        visibility
+        visibility,
+        integrityEnabled: effectiveIntegrityEnabled
       }
     });
   } catch (err) {
@@ -347,6 +384,34 @@ router.patch(
       const skill = parseSkillParam(req.params.skill);
       const parsed = UpdatePaperGraderGlobalVisibilitySchema.parse(req.body ?? {});
       const data = await setAdminPaperGraderVisibility(skill, parsed.isVisible);
+      res.json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.get(
+  '/admin/integrity',
+  adminAuthMiddleware,
+  async (_req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const data = await getPaperGraderIntegrityConfig();
+      res.json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.patch(
+  '/admin/integrity/:skill',
+  adminAuthMiddleware,
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const skill = parseSkillParam(req.params.skill);
+      const parsed = UpdatePaperGraderIntegritySchema.parse(req.body ?? {});
+      const data = await setPaperGraderIntegrityEnabled(skill, parsed.integrityEnabled);
       res.json({ success: true, data });
     } catch (err) {
       next(err);

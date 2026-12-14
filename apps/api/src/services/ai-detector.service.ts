@@ -567,7 +567,14 @@ export async function runAiContentScreeningForReport(
             }
           },
           student: {
-            select: { id: true, role: true, telegramId: true, parentTelegramId: true }
+            select: {
+              id: true,
+              role: true,
+              phone: true,
+              telegramId: true,
+              parentPhone: true,
+              parentTelegramId: true
+            }
           },
           instructors: {
             orderBy: { createdAt: 'asc' },
@@ -954,7 +961,9 @@ CRITICAL ESL CALIBRATION RULES:
       await sendTeacherAiIntegrityAlert({
         studentName: record.submission.studentName,
         studentTelegramId: record.submission.student?.telegramId ?? null,
+        studentPhone: record.submission.student?.phone ?? null,
         parentTelegramId: record.submission.student?.parentTelegramId ?? null,
+        parentPhone: record.submission.student?.parentPhone ?? null,
         exerciseTitle: record.submission.exercise.title,
         score: overallProbability,
         threshold: config.sensitivityThreshold,

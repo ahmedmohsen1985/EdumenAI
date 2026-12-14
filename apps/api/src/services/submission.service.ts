@@ -100,6 +100,8 @@ export interface ReportAccessContext {
   report: PersistedReport;
   studentTelegramId: string | null;
   parentTelegramId: string | null;
+  studentPhone: string | null;
+  parentPhone: string | null;
   studentRole: User['role'] | null;
   submissionInstructorId: string | null;
   submissionInstructorIds: string[];
@@ -144,6 +146,7 @@ const REPORT_INCLUDE = {
         select: {
           id: true,
           role: true,
+          phone: true,
           telegramId: true,
           parentTelegramId: true,
           parentPhone: true
@@ -207,6 +210,7 @@ const REPORT_LIST_INCLUDE = {
         select: {
           id: true,
           role: true,
+          phone: true,
           telegramId: true,
           parentTelegramId: true,
           parentPhone: true
@@ -877,6 +881,8 @@ export async function getReportAccessContext(
     }),
     studentTelegramId: record.submission.student?.telegramId ?? null,
     parentTelegramId: record.submission.student?.parentTelegramId ?? null,
+    studentPhone: record.submission.student?.phone ?? null,
+    parentPhone: record.submission.student?.parentPhone ?? null,
     studentRole: record.submission.student?.role ?? null,
     submissionInstructorId: record.submission.instructorId,
     submissionInstructorIds,
